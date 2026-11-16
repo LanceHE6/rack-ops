@@ -167,7 +167,7 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
     controls.enableDamping = true;
     controls.dampingFactor = 0.06;
     controls.maxPolarAngle = Math.PI / 2 - 0.04;
-    controls.minDistance = 4;
+    controls.minDistance = 0.25;   // 允许贴近到 1U 设备看清面板细节
     controls.maxDistance = 90;
     controls.enablePan = true;
     controls.screenSpacePanning = true;
@@ -186,10 +186,12 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
     fill.position.set(0, 6, -16);
     scene.add(fill);
 
-    // 布局参数：与 2D 俯视图完全一致（按 pos_x/pos_y + rel_x/rel_y 摆放）
-    const rackW = 1.0;
-    const rackH = 2.4;
-    const rackD = 1.4;
+    // 真实尺寸（1 场景单位 = 1 米）：标准 42U 机柜 600 × 2000 × 1200 mm
+    const rackW = 0.6;
+    const rackH = 2.0;
+    const rackD = 1.2;
+    // 平面图坐标以「机柜位」为单位，1 格 = 600mm
+    const CELL_M = 0.6;
 
     let minGX = Infinity, maxGX = -Infinity, minGZ = Infinity, maxGZ = -Infinity;
     rows.forEach((r) => (r.racks || []).forEach((k) => {
@@ -201,35 +203,43 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
     if (!isFinite(minGX)) { minGX = 0; maxGX = 4; minGZ = 0; maxGZ = 3; }
     const centerGX = (minGX + maxGX) / 2;
     const centerGZ = (minGZ + maxGZ) / 2;
-    const spanX = maxGX - minGX;
+    const spanX = maxGX - minGX;   // 单位：机柜位
     const spanZ = maxGZ - minGZ;
+    const spanXM = spanX * CELL_M; // 单位：米
+    const spanZM = spanZ * CELL_M;
 
-    controls.target.set(0, 1.1, 0);
+    // 内容投影尺寸：横向按机柜排宽度、纵向按“进深 + 机柜高度”估算
+    const tanHalf = Math.tan((45 * Math.PI) / 180 / 2);
+    const elevRad = (30 * Math.PI) / 180;
+    const projH = Math.abs(spanZM * Math.sin(elevRad)) + Math.abs(rackH * Math.cos(elevRad)) + 0.4;
+    const projW = Math.max(spanXM, 1.4) + 0.35;
+    // 视口宽高比决定可见宽度，因此视距按当前画布比例实时计算
+    const fitDistance = (aspect: number) => {
+      const a = Math.max(0.9, aspect);
+      const distH = (projH / 2) / tanHalf;
+      const distW = (projW / 2) / (tanHalf * a);
+      return Math.max(distH, distW) * 1.08;
+    };
+
+    controls.target.set(0, 1.0, 0);
     if (viewRef.current) {
       camera.position.set(...viewRef.current.pos);
       controls.target.set(...viewRef.current.target);
     } else {
-    // 按内容投影尺寸拟合视距：横向按宽度、纵向按“进深+机柜高度”估算，避免机柜房子只占画面一角
-    const fovDeg = 45;
-    const tanHalf = Math.tan((fovDeg * Math.PI) / 180 / 2);
-    const aspect = Math.max(1.2, width / height);
-    const elevRad = 30 * Math.PI / 180;
-    const projH = Math.abs(spanZ * Math.sin(elevRad)) + Math.abs(rackH * Math.cos(elevRad)) + 0.8;
-    const projW = Math.max(spanX, 2.4) + 0.8;
-    const distH = (projH / 2) / tanHalf;
-    const distW = (projW / 2) / (tanHalf * Math.min(aspect, 1.9));
-    // 收紧留白：原来固定加 0.8 的补偿量在机柜少时会让模型显得很小，改为按内容比例留边
-    const fitDist = Math.max(distH, distW) * 1.05 + 0.25;
+    const fitDist = fitDistance(width / height);
+    if (['localhost', '127.0.0.1'].includes(window.location.hostname)) {
+      (window as any).__rackops3dFit = { width, height, aspect: width / height, spanXM: +spanXM.toFixed(3), spanZM: +spanZM.toFixed(3), projW: +projW.toFixed(3), projH: +projH.toFixed(3), fitDist: +fitDist.toFixed(3) };
+    }
     const dir = new THREE.Vector3(0.42, 0.52, 0.86).normalize();
-    camera.position.set(dir.x * fitDist, 1.1 + dir.y * fitDist, dir.z * fitDist);
-    controls.maxDistance = Math.max(60, fitDist * 3);
+    camera.position.set(dir.x * fitDist, rackH * 0.55 + dir.y * fitDist, dir.z * fitDist);
+    controls.maxDistance = Math.max(12, fitDist * 3);
     }
     controls.update();
 
     const disposables: Array<{ dispose: () => void }> = [{ dispose: () => controls.dispose() }];
 
     // 地板：超大网格，铺满视野
-    const floorSize = Math.max(spanX + 40, spanZ + 40, 120);
+    const floorSize = Math.max(spanXM + 8, spanZM + 8, 16);
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(floorSize, floorSize),
       new THREE.MeshStandardMaterial({
@@ -243,25 +253,25 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
     disposables.push(floor.geometry, floor.material as THREE.Material);
     const grid = new THREE.GridHelper(
       floorSize,
-      Math.round(floorSize),
+      Math.round(floorSize * 2),   // 0.5m 一格
       light ? 0x94a9c4 : 0x1d4ed8,
       light ? 0xc3d0e2 : 0x17233c
     );
     (grid.material as THREE.Material).transparent = true;
     (grid.material as THREE.Material).opacity = light ? 0.6 : 0.45;
-    grid.position.y = 0.012;
+    grid.position.y = 0.006;
     scene.add(grid);
 
     // 冷通道发光带（相邻机排之间）
     const rowZ = Array.from(new Set(rows.map((r) => r.pos_y))).sort((a, b) => a - b);
     for (let i = 0; i < rowZ.length - 1; i++) {
-      const z = ((rowZ[i] + rowZ[i + 1]) / 2 - centerGZ);
+      const z = ((rowZ[i] + rowZ[i + 1]) / 2 - centerGZ) * CELL_M;
       const strip = new THREE.Mesh(
-        new THREE.PlaneGeometry(spanX + 5, 0.7),
+        new THREE.PlaneGeometry(spanXM + 1.5, 0.8),
         new THREE.MeshBasicMaterial({ color: 0x0ea5e9, transparent: true, opacity: light ? 0.16 : 0.1 })
       );
       strip.rotation.x = -Math.PI / 2;
-      strip.position.set(0, 0.02, z);
+      strip.position.set(0, 0.01, z);
       scene.add(strip);
       disposables.push(strip.geometry, strip.material as THREE.Material);
     }
@@ -292,8 +302,8 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
 
     rows.forEach((row) => {
       (row.racks || []).forEach((rk) => {
-        const x = row.pos_x + rk.rel_x - centerGX + rackW / 2;
-        const zBase = row.pos_y + rk.rel_y - centerGZ + rackD / 2;
+        const x = (row.pos_x + rk.rel_x - centerGX) * CELL_M + rackW / 2;
+        const zBase = (row.pos_y + rk.rel_y - centerGZ) * CELL_M + rackD / 2;
         const group = new THREE.Group();
         group.position.set(x, 0, zBase);
 
@@ -305,20 +315,25 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
         disposables.push(mat, body.geometry, body.material as THREE.Material);
 
         const devs = devicesByRack[rk.id] || [];
-        const uH = rackH / totalU;
+        const uBase = 0.05;                              // 底座到 U1 的距离
+        const uH = (rackH - uBase - 0.04) / totalU;       // 单 U 高度（42U ≈ 45.5mm）
         devs.forEach((dev) => {
-          const dh = Math.max(dev.u_height * uH - 0.012, 0.026);
+          const dh = Math.max(dev.u_height * uH - 0.003, uH * 0.9);
           const color = typeColor(dev.type, light);
+          // 设备进深按类型：交换机短、存储深
+          const devD =
+            dev.type === 'switch' ? 0.45 : dev.type === 'storage' ? Math.min(rackD - 0.2, 0.8) : dev.type === 'server' ? 0.72 : 0.6;
           const model = buildDeviceModel({
             type: dev.type,
-            w: rackW * 0.86,
+            w: 0.4826,          // 19 英寸标准面板宽度
             h: dh,
-            d: rackD * 0.62,
+            d: devD,
             accent: color,
             statusColor: statusLedColor(dev, light),
             light,
           });
-          model.group.position.set(0, (dev.start_u - 1 + dev.u_height / 2) * uH, 0);
+          // 设备正面贴近机柜前门（按自身进深靠前放置），而不是浮在中间
+          model.group.position.set(0, uBase + (dev.start_u - 1 + dev.u_height / 2) * uH, rackD / 2 - devD / 2 - 0.05);
           model.pick.userData.deviceId = dev.id;
           group.add(model.group);
           devEntries.push({
@@ -340,8 +355,8 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
         const labelTex = makeLabelTexture(rk.code, rk.name);
         const labelMat = new THREE.SpriteMaterial({ map: labelTex, transparent: true, depthWrite: false });
         const label = new THREE.Sprite(labelMat);
-        label.scale.set(1.5, 0.59, 1);
-        label.position.set(0, rackH + 0.55, 0);
+        label.scale.set(0.62, 0.24, 1);
+        label.position.set(0, rackH + 0.18, 0);
         group.add(label);
         disposables.push(labelTex, labelMat);
 
@@ -350,11 +365,11 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
       });
     });
 
-    const ringGeo = new THREE.RingGeometry(0.85, 1.02, 48);
+    const ringGeo = new THREE.RingGeometry(0.42, 0.5, 48);
     const ringMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.6, side: THREE.DoubleSide });
     const ring = new THREE.Mesh(ringGeo, ringMat);
     ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.03;
+    ring.position.y = 0.01;
     ring.visible = false;
     scene.add(ring);
     disposables.push(ringGeo, ringMat);
@@ -530,9 +545,20 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
       const w = container.clientWidth;
       const h = container.clientHeight;
       if (w === 0 || h === 0) return;
+      const prevAspect = camera.aspect;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      // 画布比例变化后按新比例重新贴合，避免窗口变宽后模型缩在画面中间
+      if (Math.abs(camera.aspect - prevAspect) > 0.02) {
+        const dist = fitDistance(camera.aspect);
+        const dir = camera.position.clone().sub(controls.target);
+        if (dir.length() > 0) {
+          dir.setLength(dist);
+          camera.position.copy(controls.target).add(dir);
+          controls.update();
+        }
+      }
     });
     ro.observe(container);
 

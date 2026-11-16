@@ -108,31 +108,37 @@ function box(
   return g;
 }
 
-/** 前面板：服务器（硬盘位 + 耳朵 + 指示灯） */
+/** 前面板：服务器（硬盘位 + 耳朵 + 指示灯）。
+ *  尺寸全部按设备自身宽高比例推导，换任何尺寸都不会失真。 */
 function serverFront(spec: DeviceModelSpec, p: Palette, W: number, H: number, z: number) {
   const geos: THREE.BufferGeometry[] = [];
-  // 两侧耳朵（挂耳）
-  geos.push(box(0.032, H * 0.98, 0.016, -(W / 2 - 0.016), 0, z - 0.004, p.ear));
-  geos.push(box(0.032, H * 0.98, 0.016, W / 2 - 0.016, 0, z - 0.004, p.ear));
-  // 硬盘位：左侧 60% 区域，按高度决定行数
-  const rows = H > 0.11 ? 4 : H > 0.075 ? 2 : 1;
+  const earW = W * 0.037;
+  const earD = W * 0.019;
+  const dz = W * 0.007;
+  const gapX = W * 0.007;
+  const gapY = H * 0.05;
+  // 两侧挂耳
+  geos.push(box(earW, H * 0.98, earD, -(W / 2 - earW / 2), 0, z - dz, p.ear));
+  geos.push(box(earW, H * 0.98, earD, W / 2 - earW / 2, 0, z - dz, p.ear));
+  // 硬盘位：左侧 58% 区域，行数随高度
+  const effRows = H / W > 0.13 ? 4 : H / W > 0.09 ? 2 : 1;
   const cols = 4;
   const zoneW = W * 0.58;
-  const bw = zoneW / cols - 0.006;
-  const bh = (H * 0.82) / rows - 0.004;
-  for (let r = 0; r < rows; r++) {
+  const bw = zoneW / cols - gapX;
+  const bh = (H * 0.82) / effRows - gapY;
+  for (let r = 0; r < effRows; r++) {
     for (let c = 0; c < cols; c++) {
-      const x = -W * 0.42 + bw / 2 + c * (bw + 0.006);
-      const y = -H * 0.41 + bh / 2 + r * (bh + 0.004);
-      geos.push(box(bw, bh, 0.012, x, y, z, p.bay));
-      geos.push(box(bw * 0.92, bh * 0.14, 0.006, x, y + bh / 2 - bh * 0.12, z + 0.008, p.bayEdge));
+      const x = -W * 0.42 + bw / 2 + c * (bw + gapX);
+      const y = -H * 0.41 + bh / 2 + r * (bh + gapY);
+      geos.push(box(bw, bh, W * 0.014, x, y, z, p.bay));
+      geos.push(box(bw * 0.92, bh * 0.14, W * 0.007, x, y + bh / 2 - bh * 0.12, z + W * 0.009, p.bayEdge));
     }
   }
-  // 右侧：散热网格 + 一列状态指示灯（绿=正常 橙=告警）
-  geos.push(box(W * 0.2, H * 0.66, 0.008, W * 0.3, 0, z, p.fan));
+  // 右侧：散热网格 + 一列状态指示灯
+  geos.push(box(W * 0.2, H * 0.66, W * 0.009, W * 0.3, 0, z, p.fan));
   for (let i = 0; i < 4; i++) {
     const y = H * 0.3 - i * (H * 0.2);
-    geos.push(box(0.02, 0.016, 0.01, W * 0.42, y, z + 0.01, i === 0 ? 0x22c55e : i === 1 ? 0x22c55e : i === 2 ? p.label : 0x22c55e));
+    geos.push(box(W * 0.024, H * 0.2, W * 0.012, W * 0.42, y, z + W * 0.012, i < 2 ? 0x22c55e : p.label));
   }
   return geos;
 }
@@ -140,46 +146,53 @@ function serverFront(spec: DeviceModelSpec, p: Palette, W: number, H: number, z:
 /** 前面板：交换机（端口阵列 + 上联笼） */
 function switchFront(spec: DeviceModelSpec, p: Palette, W: number, H: number, z: number) {
   const geos: THREE.BufferGeometry[] = [];
-  geos.push(box(0.03, H * 0.98, 0.014, -(W / 2 - 0.015), 0, z - 0.004, p.ear));
-  geos.push(box(0.03, H * 0.98, 0.014, W / 2 - 0.015, 0, z - 0.004, p.ear));
-  const rows = H > 0.075 ? 2 : 1;
+  const earW = W * 0.035;
+  const earD = W * 0.018;
+  const dz = W * 0.007;
+  geos.push(box(earW, H * 0.98, earD, -(W / 2 - earW / 2), 0, z - dz, p.ear));
+  geos.push(box(earW, H * 0.98, earD, W / 2 - earW / 2, 0, z - dz, p.ear));
+  const rows = H / W > 0.08 ? 2 : 1;
   const cols = 8;
   const zoneW = W * 0.7;
-  const pw = zoneW / cols - 0.004;
-  const ph = (H * 0.72) / rows - 0.004;
+  const pw = zoneW / cols - W * 0.005;
+  const ph = (H * 0.72) / rows - H * 0.04;
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
-      const x = -W * 0.44 + pw / 2 + c * (pw + 0.004);
-      const y = -H * 0.32 + ph / 2 + r * (ph + 0.004);
-      geos.push(box(pw, ph, 0.012, x, y, z, p.slot));
-      geos.push(box(pw * 0.74, ph * 0.2, 0.006, x, y + ph * 0.32, z + 0.008, p.bayEdge)); // 端口卡扣
-      geos.push(box(pw * 0.5, ph * 0.16, 0.005, x, y - ph * 0.3, z + 0.008, 0x22c55e)); // 链路灯
+      const x = -W * 0.44 + pw / 2 + c * (pw + W * 0.005);
+      const y = -H * 0.32 + ph / 2 + r * (ph + H * 0.04);
+      geos.push(box(pw, ph, W * 0.014, x, y, z, p.slot));
+      geos.push(box(pw * 0.74, ph * 0.2, W * 0.007, x, y + ph * 0.32, z + W * 0.009, p.bayEdge));
+      geos.push(box(pw * 0.5, ph * 0.16, W * 0.006, x, y - ph * 0.3, z + W * 0.009, 0x22c55e));
     }
   }
-  // 右侧两个上联光笼 + 指示灯
-  geos.push(box(W * 0.05, H * 0.3, 0.01, W * 0.36, H * 0.14, z, p.slot));
-  geos.push(box(W * 0.05, H * 0.3, 0.01, W * 0.36, -H * 0.24, z, p.slot));
-  geos.push(box(0.016, 0.01, 0.006, W * 0.44, H * 0.3, z + 0.004, 0x22c55e));
+  // 右侧上联光笼 + 指示灯
+  geos.push(box(W * 0.05, H * 0.3, W * 0.012, W * 0.36, H * 0.14, z, p.slot));
+  geos.push(box(W * 0.05, H * 0.3, W * 0.012, W * 0.36, -H * 0.24, z, p.slot));
+  geos.push(box(W * 0.02, H * 0.25, W * 0.007, W * 0.44, H * 0.3, z + W * 0.009, 0x22c55e));
   return geos;
 }
 
 /** 前面板：存储（硬盘托架阵列 + 把手） */
 function storageFront(spec: DeviceModelSpec, p: Palette, W: number, H: number, z: number) {
   const geos: THREE.BufferGeometry[] = [];
-  geos.push(box(0.03, H * 0.98, 0.014, -(W / 2 - 0.015), 0, z - 0.004, p.ear));
-  geos.push(box(0.03, H * 0.98, 0.014, W / 2 - 0.015, 0, z - 0.004, p.ear));
-  const rows = H > 0.11 ? 3 : H > 0.07 ? 2 : 1;
+  const earW = W * 0.035;
+  const earD = W * 0.018;
+  const dz = W * 0.007;
+  geos.push(box(earW, H * 0.98, earD, -(W / 2 - earW / 2), 0, z - dz, p.ear));
+  geos.push(box(earW, H * 0.98, earD, W / 2 - earW / 2, 0, z - dz, p.ear));
+  const ratio = H / W;
+  const rows = ratio > 0.42 ? 3 : ratio > 0.24 ? 2 : 1;
   const cols = 4;
-  const cw = (W * 0.9) / cols - 0.008;
-  const ch = (H * 0.86) / rows - 0.006;
+  const cw = (W * 0.9) / cols - W * 0.01;
+  const ch = (H * 0.86) / rows - H * 0.05;
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
-      const x = -W * 0.45 + cw / 2 + c * (cw + 0.008);
-      const y = -H * 0.43 + ch / 2 + r * (ch + 0.006);
-      geos.push(box(cw, ch, 0.012, x, y, z, p.bay));
-      geos.push(box(cw * 0.26, ch * 0.6, 0.008, x - cw * 0.3, y, z + 0.008, p.bayEdge)); // 把手
-      geos.push(box(0.014, 0.012, 0.006, x + cw * 0.34, y + ch * 0.26, z + 0.01, 0x22c55e)); // 单盘状态灯
-      geos.push(box(cw * 0.5, 0.006, 0.005, x + cw * 0.2, y - ch * 0.32, z + 0.008, p.bayEdge));
+      const x = -W * 0.45 + cw / 2 + c * (cw + W * 0.01);
+      const y = -H * 0.43 + ch / 2 + r * (ch + H * 0.05);
+      geos.push(box(cw, ch, W * 0.014, x, y, z, p.bay));
+      geos.push(box(cw * 0.26, ch * 0.6, W * 0.009, x - cw * 0.3, y, z + W * 0.009, p.bayEdge));
+      geos.push(box(W * 0.018, H * 0.14, W * 0.007, x + cw * 0.34, y + ch * 0.26, z + W * 0.012, 0x22c55e));
+      geos.push(box(cw * 0.5, H * 0.05, W * 0.006, x + cw * 0.2, y - ch * 0.32, z + W * 0.009, p.bayEdge));
     }
   }
   return geos;
@@ -188,43 +201,39 @@ function storageFront(spec: DeviceModelSpec, p: Palette, W: number, H: number, z
 /** 后面板：按类型区分电源 / 风扇 / IO */
 function rearPanel(spec: DeviceModelSpec, p: Palette, W: number, H: number, z: number) {
   const geos: THREE.BufferGeometry[] = [];
+  const depth = W * 0.014;
+  const dz = W * 0.007;
   const kind = spec.type;
   if (kind === 'switch') {
-    // 交换机后部：风扇阵列 + 电源
-    geos.push(box(W * 0.34, H * 0.7, 0.008, -W * 0.28, 0, z, p.fan));
-    geos.push(box(W * 0.03, H * 0.55, 0.012, -W * 0.28, 0, z - 0.004, p.bayEdge));
-    geos.push(box(W * 0.2, H * 0.62, 0.008, W * 0.3, 0, z, p.psu));
-    geos.push(box(W * 0.08, H * 0.3, 0.008, W * 0.05, 0, z, p.slot));
+    geos.push(box(W * 0.34, H * 0.7, depth, -W * 0.28, 0, z, p.fan));
+    geos.push(box(W * 0.03, H * 0.55, W * 0.016, -W * 0.28, 0, z - dz, p.bayEdge));
+    geos.push(box(W * 0.2, H * 0.62, depth, W * 0.3, 0, z, p.psu));
+    geos.push(box(W * 0.08, H * 0.3, depth, W * 0.05, 0, z, p.slot));
     return geos;
   }
   if (kind === 'storage') {
-    // 存储后部：双控制器 + 双电源
     for (const sx of [-0.26, 0.26]) {
-      geos.push(box(W * 0.3, H * 0.78, 0.01, W * sx, 0, z, p.psu));
-      geos.push(box(W * 0.26, H * 0.1, 0.006, W * sx, H * 0.28, z - 0.004, p.bayEdge));
-      geos.push(box(W * 0.1, H * 0.16, 0.006, W * sx, -H * 0.2, z - 0.004, p.slot));
+      geos.push(box(W * 0.3, H * 0.78, W * 0.016, W * sx, 0, z, p.psu));
+      geos.push(box(W * 0.26, H * 0.1, dz, W * sx, H * 0.28, z - dz, p.bayEdge));
+      geos.push(box(W * 0.1, H * 0.16, dz, W * sx, -H * 0.2, z - dz, p.slot));
     }
     return geos;
   }
   if (kind === 'server') {
-    // 服务器后部：双电源 + 风扇墙 + PCIe 挡板
     for (const sx of [-0.36, -0.1]) {
-      geos.push(box(W * 0.22, H * 0.66, 0.012, W * sx, 0, z, p.psu));
-      geos.push(box(W * 0.16, H * 0.16, 0.006, W * sx, H * 0.2, z - 0.004, p.bayEdge));
+      geos.push(box(W * 0.22, H * 0.66, W * 0.019, W * sx, 0, z, p.psu));
+      geos.push(box(W * 0.16, H * 0.16, dz, W * sx, H * 0.2, z - dz, p.bayEdge));
     }
-    // 风扇墙（三格）
     for (let i = 0; i < 3; i++) {
       const x = W * (0.16 + i * 0.11);
-      geos.push(box(W * 0.09, H * 0.72, 0.008, x, 0, z, p.fan));
-      geos.push(box(W * 0.07, H * 0.5, 0.004, x, 0, z - 0.004, p.bayEdge));
+      geos.push(box(W * 0.09, H * 0.72, depth, x, 0, z, p.fan));
+      geos.push(box(W * 0.07, H * 0.5, dz, x, 0, z - dz, p.bayEdge));
     }
-    // PCIe 挡板
-    geos.push(box(W * 0.16, H * 0.3, 0.006, W * 0.44, -H * 0.2, z, p.slot));
+    geos.push(box(W * 0.16, H * 0.3, dz, W * 0.44, -H * 0.2, z, p.slot));
     return geos;
   }
-  // 其他设备：通用散热孔 + 电源接口
-  geos.push(box(W * 0.5, H * 0.6, 0.008, -W * 0.2, 0, z, p.fan));
-  geos.push(box(W * 0.18, H * 0.5, 0.008, W * 0.3, 0, z, p.psu));
+  geos.push(box(W * 0.5, H * 0.6, depth, -W * 0.2, 0, z, p.fan));
+  geos.push(box(W * 0.18, H * 0.5, depth, W * 0.3, 0, z, p.psu));
   return geos;
 }
 
@@ -253,22 +262,24 @@ export function buildDeviceModel(spec: DeviceModelSpec): DeviceModel {
   // 前后盖板与细节：合并为单几何体
   const zFront = D / 2;
   const zRear = -D / 2;
+  const plateD = W * 0.012;
   const parts: THREE.BufferGeometry[] = [
-    box(W * 0.995, H * 0.97, 0.006, 0, 0, zFront, p.bezel),
-    box(W * 0.995, H * 0.97, 0.006, 0, 0, zRear, p.bezel),
+    box(W * 0.995, H * 0.97, plateD, 0, 0, zFront, p.bezel),
+    box(W * 0.995, H * 0.97, plateD, 0, 0, zRear, p.bezel),
   ];
-  if (spec.type === 'switch') parts.push(...switchFront(spec, p, W, H, zFront + 0.004));
-  else if (spec.type === 'storage') parts.push(...storageFront(spec, p, W, H, zFront + 0.004));
-  else if (spec.type === 'server') parts.push(...serverFront(spec, p, W, H, zFront + 0.004));
+  const faceZ = zFront + plateD * 0.75;
+  if (spec.type === 'switch') parts.push(...switchFront(spec, p, W, H, faceZ));
+  else if (spec.type === 'storage') parts.push(...storageFront(spec, p, W, H, faceZ));
+  else if (spec.type === 'server') parts.push(...serverFront(spec, p, W, H, faceZ));
   else {
     // 其他：通风栅
     for (let i = 0; i < 6; i++) {
-      parts.push(box(W * 0.8, H * 0.06, 0.006, 0, -H * 0.3 + i * H * 0.12, zFront + 0.004, p.bayEdge));
+      parts.push(box(W * 0.8, H * 0.06, W * 0.008, 0, -H * 0.3 + i * H * 0.12, faceZ, p.bayEdge));
     }
   }
   // 类型强调条：底部一条类型色，远距离也能一眼区分服务器/交换机/存储
-  parts.push(box(W * 0.94, Math.max(H * 0.14, 0.006), 0.008, 0, -H * 0.42, zFront + 0.009, spec.accent));
-  parts.push(...rearPanel(spec, p, W, H, zRear - 0.004));
+  parts.push(box(W * 0.94, Math.max(H * 0.14, W * 0.01), W * 0.012, 0, -H * 0.42, zFront + plateD, spec.accent));
+  parts.push(...rearPanel(spec, p, W, H, zRear - plateD * 0.75));
 
   const merged = mergeGeometries(parts, false);
   parts.forEach((g) => g.dispose());
@@ -280,9 +291,9 @@ export function buildDeviceModel(spec: DeviceModelSpec): DeviceModel {
 
   // 状态指示灯：正面右侧一条竖灯带（未受光材质，颜色随健康状态变化）
   const ledMat = new THREE.MeshBasicMaterial({ color: spec.statusColor });
-  const ledGeo = new THREE.BoxGeometry(Math.max(W * 0.03, 0.008), Math.max(H * 0.5, 0.012), 0.012);
+  const ledGeo = new THREE.BoxGeometry(Math.max(W * 0.03, W * 0.012), Math.max(H * 0.5, W * 0.02), W * 0.016);
   const led = new THREE.Mesh(ledGeo, ledMat);
-  led.position.set(W * 0.455, 0, zFront + 0.012);
+  led.position.set(W * 0.455, 0, zFront + plateD);
   led.userData.isStatusLed = true;
   group.add(led);
 
@@ -334,7 +345,7 @@ export function buildRackShell(spec: RackShellSpec): RackShell {
     depthWrite: false,
   });
 
-  const post = 0.045;
+  const post = 0.035;                       // 立柱 35mm
   // 四角立柱
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
@@ -344,36 +355,36 @@ export function buildRackShell(spec: RackShellSpec): RackShell {
     }
   }
   // 顶盖与底座
-  const capGeo = new THREE.BoxGeometry(w + 0.06, 0.06, d + 0.06);
+  const capGeo = new THREE.BoxGeometry(w + 0.04, 0.05, d + 0.04);   // 顶/底盖 50mm
   const bottomCap = new THREE.Mesh(capGeo, darkMat);
-  bottomCap.position.y = 0.03;
+  bottomCap.position.y = 0.025;
   group.add(bottomCap);
   const topCap = new THREE.Mesh(capGeo, darkMat);
-  topCap.position.y = h + 0.03;
+  topCap.position.y = h + 0.025;
   group.add(topCap);
 
   // 侧板（半透明，可透视内部设备）
   for (const sx of [-1, 1]) {
-    const side = new THREE.Mesh(new THREE.BoxGeometry(0.012, h * 0.97, d * 0.97), glassMat);
+    const side = new THREE.Mesh(new THREE.BoxGeometry(0.02, h * 0.97, d * 0.97), glassMat);
     side.position.set(sx * (w / 2), h / 2, 0);
     group.add(side);
   }
 
   // 前玻璃门 + 门框
   const frontDoor = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.94, h * 0.94), glassMat);
-  frontDoor.position.set(0, h / 2, d / 2 + 0.01);
+  frontDoor.position.set(0, h / 2, d / 2 + 0.012);
   group.add(frontDoor);
-  const frontFrame = new THREE.Mesh(new THREE.BoxGeometry(w * 0.96, 0.03, 0.02), frameMat);
-  frontFrame.position.set(0, h * 0.03 + 0.03, d / 2 + 0.012);
+  const frontFrame = new THREE.Mesh(new THREE.BoxGeometry(w * 0.96, 0.035, 0.025), frameMat);
+  frontFrame.position.set(0, 0.06, d / 2 + 0.014);
   group.add(frontFrame);
   const frontTopFrame = frontFrame.clone();
-  frontTopFrame.position.y = h - 0.03;
+  frontTopFrame.position.y = h - 0.06;
   group.add(frontTopFrame);
   // 机柜背面保持敞开（不装后罩、走线栏）：可直接看到设备背面
 
   // 内部安装导轨（左右各一条竖向 + 刻度横档示意）
   for (const sx of [-1, 1]) {
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.02, h * 0.95, 0.02), darkMat);
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.025, h * 0.95, 0.025), darkMat);
     rail.position.set(sx * (w * 0.43), h / 2, d * 0.36);
     group.add(rail);
   }
