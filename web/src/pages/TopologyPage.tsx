@@ -643,6 +643,7 @@ export function TopologyPage({ currentUser }: Props) {
           rackId={selectedRackId}
           userRole={currentUser.role}
           highlightDeviceId={highlightDeviceId}
+          onSelectDeviceId={(id) => setHighlightDeviceId(id)}
           onDeviceChange={refreshAll}
         />
       )}

@@ -78,7 +78,7 @@ export function Rack3DView({ rack, selectedDeviceId, onSelectDevice }: Props) {
     const totalU = rack.total_u || 42;
     // 真实尺寸（1 单位 = 1 米）：标准 19 英寸 42U 机柜 600 × 2000 × 1200
     const rackW = 0.6;
-    const rackD = 1.2;
+    const rackD = 0.85;   // 进深与 SAN 设备（800mm）对齐
     const rackH = 2.0;
     const uBase = 0.05;
     const uUnit = (rackH - uBase - 0.04) / totalU;
@@ -160,7 +160,7 @@ export function Rack3DView({ rack, selectedDeviceId, onSelectDevice }: Props) {
       const dh = Math.max(spanH - 0.003, uUnit * 0.9);
       const devY = uBase + (dev.start_u - 1) * uUnit + spanH / 2;
       const devD =
-        dev.type === 'switch' ? 0.45 : dev.type === 'storage' ? Math.min(rackD - 0.2, 0.8) : dev.type === 'server' ? 0.72 : 0.6;
+        dev.type === 'switch' ? 0.45 : dev.type === 'storage' ? Math.min(rackD - 0.05, 0.8) : dev.type === 'server' ? 0.72 : 0.6;
       const accent = typeColor(dev.type, light);
       const model = buildDeviceModel({
         type: dev.type,

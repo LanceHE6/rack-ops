@@ -101,12 +101,20 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
   }, [rows, devicesByRack]);
 
   const viewRef = useRef<{ pos: [number, number, number]; target: [number, number, number] } | null>(null);
-  const renderApiRef = useRef<{ positionPanel: () => void } | null>(null);
+  const [focusRowId, setFocusRowId] = useState<number | null>(null);
+  const renderApiRef = useRef<{ positionPanel: () => void; applyFocus: (rowId: number | null) => void } | null>(null);
+  const focusRef = useRef<number | null>(null);
+  focusRef.current = focusRowId;
   const highlightRef = useRef<number | null | undefined>(null);
   highlightRef.current = highlightRackId;
   const highlightDevRef = useRef<number | null | undefined>(null);
   highlightDevRef.current = highlightDeviceId;
   const hoveredDevIdRef = useRef<number | null>(null);
+
+  // 切换「只看某排」时无需重建场景，只调整可见性并贴合相机
+  useEffect(() => {
+    renderApiRef.current?.applyFocus(focusRowId);
+  }, [focusRowId]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -155,10 +163,10 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
     fill.position.set(0, 6, -16);
     scene.add(fill);
 
-    // 真实尺寸（1 场景单位 = 1 米）：标准 42U 机柜 600 × 2000 × 1200 mm
+    // 真实尺寸（1 场景单位 = 1 米）：42U 机柜面板 600 × 2000，进深按最深设备（SAN 800mm）取 850mm
     const rackW = 0.6;
     const rackH = 2.0;
-    const rackD = 1.2;
+    const rackD = 0.85;
     // 平面图坐标以「机柜位」为单位，1 格 = 600mm
     const CELL_M = 0.6;
 
@@ -249,6 +257,8 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
 
     interface RackEntry {
       rack: Rack;
+      rowId: number;
+      frontDir: string;
       body: THREE.Mesh;
       mat: THREE.MeshStandardMaterial;
       group: THREE.Group;
@@ -293,7 +303,7 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
           const color = typeColor(dev.type, light);
           // 设备进深按类型：交换机短、存储深
           const devD =
-            dev.type === 'switch' ? 0.45 : dev.type === 'storage' ? Math.min(rackD - 0.2, 0.8) : dev.type === 'server' ? 0.72 : 0.6;
+            dev.type === 'switch' ? 0.45 : dev.type === 'storage' ? Math.min(rackD - 0.05, 0.8) : dev.type === 'server' ? 0.72 : 0.6;
           const model = buildDeviceModel({
             type: dev.type,
             w: 0.4826,          // 19 英寸标准面板宽度
@@ -344,9 +354,38 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
         disposables.push(labelTex, labelMat);
 
         scene.add(group);
-        entries.push({ rack: rk, body, mat, group });
+        entries.push({ rack: rk, rowId: row.id, frontDir: row.front_dir || 'up', body, mat, group });
       });
     });
+
+    // 多排遮挡：可只看某一排——其余排整体隐藏（含设备与编号标签），相机自动贴合该排范围
+    const fitRow = (rowId: number | null) => {
+      const sel = rowId ? entries.filter((e) => e.rowId === rowId) : entries;
+      if (!sel.length) return;
+      const xs = sel.map((e) => e.group.position.x);
+      const zs = sel.map((e) => e.group.position.z);
+      const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+      const cz = (Math.min(...zs) + Math.max(...zs)) / 2;
+      const wSpan = Math.max(...xs) - Math.min(...xs) + rackW;
+      const dSpan = Math.max(...zs) - Math.min(...zs) + rackD;
+      const aspect = Math.max(0.9, camera.aspect);
+      const distH = (Math.abs(dSpan * Math.sin(elevRad)) + rackH * Math.cos(elevRad) + 0.5) / 2 / tanHalf;
+      const distW = (Math.max(wSpan, 1.2) + 0.3) / 2 / (tanHalf * aspect);
+      const dist = Math.max(distH, distW) * 1.08;
+      const fd = sel[0].frontDir;
+      const dir = cameraDir(fd, 'back');
+      controls.target.set(cx, 1.0, cz);
+      camera.position.set(cx + dir.x * dist, 1.0 + dir.y * dist, cz + dir.z * dist);
+      controls.update();
+    };
+
+    const applyFocus = (rowId: number | null) => {
+      entries.forEach((e) => {
+        e.group.visible = !rowId || e.rowId === rowId;
+      });
+      fitRow(rowId);
+    };
+    applyFocus(focusRef.current);
 
     const ringGeo = new THREE.RingGeometry(0.42, 0.5, 48);
     const ringMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.6, side: THREE.DoubleSide });
@@ -466,7 +505,7 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
       panelEl.style.top = `${Math.round(py)}px`;
       panelEl.style.opacity = '1';
     };
-    renderApiRef.current = { positionPanel };
+    renderApiRef.current = { positionPanel, applyFocus };
     controls.addEventListener('change', positionPanel);
 
     let animId = 0;
@@ -596,6 +635,33 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
           拖动旋转 · 滚轮缩放 · 右键平移 · 机柜正面色条 = 设备真实 U 位
         </span>
       </div>
+
+      {rows.length > 1 && !webglFailed && (
+        <div className={`absolute top-3 left-3 flex items-center gap-1 rounded-lg border px-2 py-1 backdrop-blur ${
+          light ? 'bg-white/85 border-slate-300' : 'bg-slate-900/80 border-slate-700'
+        }`}>
+          <span className={`text-[11px] ${light ? 'text-slate-500' : 'text-slate-400'}`}>只看</span>
+{([{ id: null as number | null, name: '全部' }, ...rows.map((r) => ({ id: r.id, name: r.name }))]).map((opt) => {
+            const active = focusRowId === opt.id;
+            return (
+              <button
+                key={String(opt.id)}
+                onClick={() => setFocusRowId(opt.id)}
+                className={`px-2 py-0.5 rounded text-[11px] max-w-[9rem] truncate transition ${
+                  active
+                    ? 'bg-sky-600 text-white'
+                    : light
+                    ? 'text-slate-600 hover:bg-slate-200'
+                    : 'text-slate-300 hover:bg-slate-700'
+                }`}
+                title={opt.name}
+              >
+                {opt.name}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       <div className="absolute top-4 right-4 pointer-events-none flex flex-col gap-1 px-3 py-1.5 rounded-lg bg-slate-900/85 border border-slate-800 text-[10px] text-slate-300">
         <div className="flex items-center gap-2.5">

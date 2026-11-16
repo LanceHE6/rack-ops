@@ -34,6 +34,7 @@ import { DeviceModal } from './DeviceModal';
 import { WebTerminalModal } from './WebTerminalModal';
 import { Rack3DView } from './Rack3DView';
 import { PlacementModal } from './PlacementModal';
+import { RackEditModal } from './RackEditModal';
 
 interface Props {
   isOpen: boolean;
@@ -41,6 +42,7 @@ interface Props {
   rackId: number;
   userRole: Role;
   highlightDeviceId?: number | null;
+  onSelectDeviceId?: (id: number | null) => void;
   onDeviceChange: () => void;
 }
 
@@ -50,11 +52,20 @@ export function RackDetailDrawer({
   rackId,
   userRole,
   highlightDeviceId,
+  onSelectDeviceId,
   onDeviceChange,
 }: Props) {
   const [rack, setRack] = useState<Rack | null>(null);
   const [loading, setLoading] = useState(false);
   const [selectedDevice, setSelectedDevice] = useState<Device | null>(null);
+  // 焦点设备：进入抽屉时取外部高亮，之后跟随用户在抽屉内点选的设备
+  const [focusDeviceId, setFocusDeviceId] = useState<number | null>(null);
+
+  const selectDevice = (dev: Device | null) => {
+    setSelectedDevice(dev);
+    setFocusDeviceId(dev?.id ?? null);
+    onSelectDeviceId?.(dev?.id ?? null);
+  };
   const [rackView, setRackView] = useState<'2d' | '3d'>('2d');
 
   // 弹窗状态
@@ -63,6 +74,7 @@ export function RackDetailDrawer({
   const [deviceModalUHeight, setDeviceModalUHeight] = useState<number>(1);
   const [editingDevice, setEditingDevice] = useState<Device | null>(null);
   const [placementOpen, setPlacementOpen] = useState(false);
+  const [rackEditOpen, setRackEditOpen] = useState(false);
   const [placementStartU, setPlacementStartU] = useState<number>(1);
 
   const [termOpen, setTermOpen] = useState(false);
@@ -82,7 +94,12 @@ export function RackDetailDrawer({
       setRack(data);
       if (highlightDeviceId && data.devices) {
         const found = data.devices.find((d) => d.id === highlightDeviceId);
-        if (found) setSelectedDevice(found);
+        if (found) {
+          setSelectedDevice(found);
+          setFocusDeviceId(found.id);
+        }
+      } else {
+        setFocusDeviceId(null);
       }
     } catch (err) {
       console.error(err);
@@ -102,8 +119,10 @@ export function RackDetailDrawer({
     if (!isOpen) {
       setPlacementOpen(false);
       setDeviceModalOpen(false);
+      setRackEditOpen(false);
       setTermOpen(false);
       setSelectedDevice(null);
+      setFocusDeviceId(null);
     }
   }, [isOpen]);
 
@@ -113,7 +132,7 @@ export function RackDetailDrawer({
       await api.deleteDevice(dev.id);
       fetchRack();
       onDeviceChange();
-      if (selectedDevice?.id === dev.id) setSelectedDevice(null);
+      if (selectedDevice?.id === dev.id) selectDevice(null);
     } catch (err: any) {
       alert(err.message || '删除失败');
     }
@@ -229,7 +248,7 @@ export function RackDetailDrawer({
       const entry = uMap[u];
       if (entry) {
         const dev = entry.device;
-        const isHighlight = dev.id === highlightDeviceId || dev.id === selectedDevice?.id;
+        const isHighlight = dev.id === (selectedDevice?.id ?? focusDeviceId);
         // 渲染连续 U 位块
         const uHeight = dev.u_height;
         const blockTopU = u;
@@ -245,7 +264,7 @@ export function RackDetailDrawer({
                 dragMovedRef.current = false;
                 return;
               }
-              setSelectedDevice(dev);
+              selectDevice(dev);
             }}
             className={`relative flex items-center justify-between px-3 py-1.5 my-0.5 rounded cursor-pointer border transition-all ${
               isHighlight
@@ -453,6 +472,17 @@ export function RackDetailDrawer({
               {userRole === 'admin' && (
                 <Button
                   size="sm"
+                  variant="bordered"
+                  className="text-xs border-slate-700 text-slate-300"
+                  startContent={<Edit className="w-3.5 h-3.5" />}
+                  onPress={() => setRackEditOpen(true)}
+                >
+                  编辑机柜
+                </Button>
+              )}
+              {userRole === 'admin' && (
+                <Button
+                  size="sm"
                   color="primary"
                   startContent={<Plus className="w-4 h-4" />}
                   onPress={() => {
@@ -517,8 +547,8 @@ export function RackDetailDrawer({
               {rackView === '3d' && rack ? (
                 <Rack3DView
                   rack={rack}
-                  selectedDeviceId={selectedDevice?.id ?? highlightDeviceId ?? null}
-                  onSelectDevice={(d) => setSelectedDevice(d)}
+                  selectedDeviceId={selectedDevice?.id ?? focusDeviceId ?? null}
+                  onSelectDevice={(d) => selectDevice(d)}
                 />
               ) : (
                 <div className="space-y-0.5">{renderSlotList()}</div>
@@ -711,6 +741,15 @@ export function RackDetailDrawer({
                 </div>
               )}
             </div>
+            <RackEditModal
+              isOpen={rackEditOpen}
+              rack={rack}
+              onClose={() => setRackEditOpen(false)}
+              onSaved={() => {
+                fetchRack();
+                onDeviceChange();
+              }}
+            />
           </DrawerBody>
         </DrawerContent>
       </Drawer>
