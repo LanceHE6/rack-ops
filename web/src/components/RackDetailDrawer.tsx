@@ -35,6 +35,7 @@ import { WebTerminalModal } from './WebTerminalModal';
 import { Rack3DView } from './Rack3DView';
 import { PlacementModal } from './PlacementModal';
 import { RackEditModal } from './RackEditModal';
+import { PortsPanel } from './PortsPanel';
 
 interface Props {
   isOpen: boolean;
@@ -598,6 +599,14 @@ export function RackDetailDrawer({
                       </div>
                     )}
                   </div>
+
+                  {/* 网口与接线 */}
+                  <PortsPanel
+                    deviceId={selectedDevice.id}
+                    deviceName={selectedDevice.name}
+                    role={userRole}
+                    onChanged={() => fetchRack()}
+                  />
 
                   {/* 状态徽标与快捷刷新 */}
                   <div className="flex items-center justify-between p-2.5 rounded bg-slate-850 border border-slate-800">

@@ -165,3 +165,73 @@ export interface AuditLog {
   status: string;
   created_at: string;
 }
+
+/** 端口上的链路（含对端信息） */
+export interface PortLinkView {
+  id: number;
+  status: string;              // up | reserved | fault
+  cable_kind: string;
+  cable_label: string;
+  length_m?: number;
+  note: string;
+  peer_port_id?: number;
+  peer_port_name: string;
+  peer_device_id?: number;
+  peer_device_name: string;
+  peer_rack_code: string;
+  peer_rack_name: string;
+  peer_external: string;
+}
+
+/** 设备物理网口 */
+export interface DevicePort {
+  id: number;
+  device_id: number;
+  name: string;
+  kind: string;                // rj45 | sfp | sfp_plus | sfp28 | qsfp | lc | unknown
+  speed_mbps: number;
+  media: string;               // copper | fiber
+  seq: number;
+  source: string;              // redfish | ssh | template | manual
+  mac: string;
+  adapter: string;
+  link_status: string;         // up | down | unknown
+  note: string;
+  link?: PortLinkView | null;
+}
+
+/** 接线清单行 */
+export interface CablingLinkRow {
+  id: number;
+  status: string;
+  cable_kind: string;
+  cable_label: string;
+  length_m?: number;
+  note: string;
+  a_port_id: number;
+  a_port_name: string;
+  a_port_kind: string;
+  a_port_speed_mbps: number;
+  a_device_id: number;
+  a_device_name: string;
+  a_rack_code: string;
+  a_rack_name: string;
+  a_rack_id: number;
+  a_row_id: number;
+  b_port_id?: number;
+  b_port_name: string;
+  b_port_kind: string;
+  b_port_speed_mbps: number;
+  b_device_id?: number;
+  b_device_name: string;
+  b_rack_code: string;
+  b_rack_name: string;
+  b_rack_id?: number;
+  b_external: string;
+}
+
+export interface PortSummaryEntry {
+  device_id: number;
+  total: number;
+  used: number;
+}

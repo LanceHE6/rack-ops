@@ -65,12 +65,26 @@
 
 预置：服务器 `2×1G(rj45)` + `2×10G(sfp_plus)`；交换机 `24×1G(rj45)` + `4×10G(sfp_plus)`；存储 `4×25G(sfp28)`。
 
-## 3. 采集（Redfish）
+## 3. 采集（Redfish / SSH 双通道）
 
-- 新增只读探测：`GET /redfish/v1/Systems/1/NetworkAdapters`（含各 Adapter 的 `Ports` 列表），按厂商回退到 `NetworkInterfaces`。
+### 实测结论（浪潮 M5 类设备）
+
+对一台浪潮服务器的 BMC 做只读探测（仅 GET）：`RedfishVersion=1.0.2`，service root 正常返回，但 `/Systems`、`/Chassis`、`/Managers` 及 `/Systems/1/NetworkAdapters` 均返回 500 且响应体是 BMC Web 的 HTML 错误页——该机型的 Redfish 实现不完整，无法用于网卡发现。因此采集改为**双通道**：Redfish 优先，失败则回退 OS 视图。
+
+### Redfish 通道
+
+- `GET /redfish/v1/Systems/1/NetworkAdapters`（含各 Adapter 的 `Ports` 列表），失败回退 `/Chassis/1/NetworkAdapters`。
 - 提取：网卡型号、每端口标签（`PhysicalPortNumber`/`Name`）、当前速率、介质类型、链路状态、MAC。
 - 写库：按 `(device_id, name)` upsert，`source='redfish'`；不删手工端口；模板生成的同名端口被采集命中时标记为已核实。
 - 容错：网卡探测失败只记 `last_error` 片段，不影响 CPU/内存/磁盘等既有遥测。
+
+### SSH/OS 通道（主力）
+
+- 只读命令：遍历 `/sys/class/net/*`，读取 `address`(MAC)、`operstate`、`speed`、`device/driver`。
+- 只保留物理网口：`/sys/class/net/<if>/device/driver` 存在才算真实 NIC，据此过滤 bond / bridge / docker / veth / 覆盖网络等逻辑口；名字含 `.` 的 VLAN 子接口同样跳过。
+- 端口名直接用 OS 名（如 `enp59s0f0np0`、存储设备的 `eth_1_0_7`），速率按 1G/10G/25G/40G+ 映射类型，介质按驱动（ixgbe/mlx5/i40e/bnxt…）与速率推断。
+- 与已有 SSH 采集复用同一条连接（`collectSSH` 回调内读取），不额外建立会话。
+- 采集结果 upsert 到 `device_ports`（`source=ssh/redfish`）；采集成功时清理该设备无链路的模板端口，以及本次未返回且无链路的旧采集端口。
 
 ## 4. 接口
 

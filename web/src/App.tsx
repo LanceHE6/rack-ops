@@ -16,6 +16,7 @@ import {
   Layers,
   History,
   Users,
+  Cable,
   Tag as TagIcon,
   Sun,
   Moon,
@@ -29,11 +30,12 @@ import { TopologyPage } from './pages/TopologyPage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { UsersPage } from './pages/UsersPage';
 import { TagsPage } from './pages/TagsPage';
+import { CablingPage } from './pages/CablingPage';
 import { getTheme, applyTheme } from './theme';
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [activeTab, setActiveTab] = useState<'topology' | 'audit' | 'users' | 'tags'>('topology');
+  const [activeTab, setActiveTab] = useState<'topology' | 'cabling' | 'audit' | 'users' | 'tags'>('topology');
   const [initializing, setInitializing] = useState(true);
   const [theme, setThemeState] = useState<'dark' | 'light'>(getTheme());
 
@@ -112,6 +114,18 @@ export default function App() {
               className="text-xs"
             >
               机房拓扑透视
+            </Button>
+          </NavbarItem>
+          <NavbarItem isActive={activeTab === 'cabling'}>
+            <Button
+              variant={activeTab === 'cabling' ? 'flat' : 'light'}
+              color={activeTab === 'cabling' ? 'primary' : 'default'}
+              size="sm"
+              startContent={<Cable className="w-4 h-4" />}
+              onPress={() => setActiveTab('cabling')}
+              className="text-xs"
+            >
+              网口接线
             </Button>
           </NavbarItem>
           <NavbarItem isActive={activeTab === 'audit'}>
@@ -196,6 +210,7 @@ export default function App() {
       {/* 视图内容切换 */}
       <main className="flex-1">
         {activeTab === 'topology' && <TopologyPage currentUser={currentUser} />}
+        {activeTab === 'cabling' && <CablingPage />}
         {activeTab === 'audit' && <AuditLogsPage />}
         {activeTab === 'users' && currentUser.role === 'admin' && <UsersPage />}
         {activeTab === 'tags' && <TagsPage userRole={currentUser.role} />}

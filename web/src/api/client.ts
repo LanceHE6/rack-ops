@@ -1,4 +1,4 @@
-import { User, RoomRow, Rack, Device, AuditLog, LayoutApplyPayload, Tag } from '../types';
+import { User, RoomRow, Rack, Device, AuditLog, LayoutApplyPayload, Tag, DevicePort, CablingLinkRow, PortSummaryEntry } from '../types';
 
 const TOKEN_KEY = 'rackops_jwt_token';
 
@@ -111,6 +111,42 @@ export const api = {
     }),
 
   // Devices
+  // 网口与接线
+  listPorts: (deviceId: number) => request<DevicePort[]>(`/api/v1/devices/${deviceId}/ports`),
+  generatePorts: (deviceId: number) =>
+    request<{ created: number }>(`/api/v1/devices/${deviceId}/ports`, { method: 'POST', body: JSON.stringify({ generate: true }) }),
+  createPort: (deviceId: number, body: { name: string; kind: string; speed_mbps: number; media: string; seq: number; note: string }) =>
+    request<DevicePort>(`/api/v1/devices/${deviceId}/ports`, { method: 'POST', body: JSON.stringify(body) }),
+  updatePort: (portId: number, body: { name: string; kind: string; speed_mbps: number; media: string; seq: number; note: string }) =>
+    request<{ message: string }>(`/api/v1/ports/${portId}`, { method: 'PUT', body: JSON.stringify(body) }),
+  deletePort: (portId: number) => request<{ message: string }>(`/api/v1/ports/${portId}`, { method: 'DELETE' }),
+  portSummary: () => request<Record<string, PortSummaryEntry>>('/api/v1/ports/summary'),
+  listPortTemplates: () => request<any[]>('/api/v1/port-templates'),
+
+  listLinks: (params: { row_id?: number; rack_id?: number; device_id?: number; only_external?: boolean; status?: string } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.row_id) qs.set('row_id', String(params.row_id));
+    if (params.rack_id) qs.set('rack_id', String(params.rack_id));
+    if (params.device_id) qs.set('device_id', String(params.device_id));
+    if (params.only_external) qs.set('only_external', '1');
+    if (params.status) qs.set('status', params.status);
+    const q = qs.toString();
+    return request<CablingLinkRow[]>(`/api/v1/links${q ? `?${q}` : ''}`);
+  },
+  createLink: (body: {
+    a_port_id: number;
+    b_port_id?: number | null;
+    b_external?: string;
+    cable_kind: string;
+    cable_label: string;
+    length_m?: number | null;
+    status: string;
+    note: string;
+  }) => request<any>('/api/v1/links', { method: 'POST', body: JSON.stringify(body) }),
+  updateLink: (id: number, body: any) =>
+    request<{ message: string }>(`/api/v1/links/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+  deleteLink: (id: number) => request<{ message: string }>(`/api/v1/links/${id}`, { method: 'DELETE' }),
+
   getAllDevices: () => request<Device[]>('/api/v1/devices'),
   getDevice: (id: number) => request<Device>(`/api/v1/devices/${id}`),
   createDevice: (body: unknown) =>
