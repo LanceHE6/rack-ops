@@ -11,7 +11,7 @@
 - 2D 机房平面图：按机房真实方位摆放机排与机柜，1 格 = 1 个机柜位，支持滚轮缩放、拖拽平移、一键适配视图。
 - 机排视角：机柜卡片按设备真实 U 位标注占用情况，卡片右侧提供竖向设备示意条，悬停显示设备名称、管理 IP、厂商型号、U 位区间、在线状态与温度。
 - 3D 机房全景与机柜透视：机柜内部按 U 位堆叠设备，支持上下俯仰、平移与跟随光标缩放，连续 U 位设备不互相穿插。
-- 搜索定位：按设备名、IP、型号、资产号、序列号检索，命中后在图上有高亮与定位。
+- 搜索定位：按设备名、IP、型号、资产号、序列号、使用人、标签检索；2D 下命中即定位并打开机柜，3D 下直接在机柜正面高亮设备块（不跳转视图）。
 
 **布局编辑（管理员）**
 
@@ -27,11 +27,14 @@
 **状态采集**
 
 - 支持 Redfish、IPMI、Linux SSH、交换机 SSH 四类采集通道，默认每 5 分钟轮询一次，也可在机柜详情中手动触发。
+- 带外遥测支持逐项温度传感器（进风/出风/CPU/内存/电源分组）与物理磁盘型号、容量、介质、健康度；磁盘优先取 BMC 口径。
+- 设备标签体系：全局维护彩色标签，设备可多选打标，机柜 U 位视图与 3D 视图均以徽标展示。
+- 支持深色/浅色主题切换（偏好保存在本地），3D 视图支持搜索直击设备块高亮与悬停信息卡。
 - 采集结果（在线状态、CPU/内存/温度、磁盘数量、固件版本等）缓存进数据库，拓扑打开即有数据。
 
 **运维入口**
 
-- 内置 WebSSH 终端（xterm.js + WebSocket 后端 PTY）与 IPMI SOL 串口控制台，BMC 也可跳转厂商原生页面。
+- 内置 WebSSH 终端（xterm.js + WebSocket 后端 PTY）；BMC 采用直连跳转，点击即在新标签页打开厂商原生管理页面。
 
 **账号与审计**
 
@@ -85,7 +88,7 @@ make build
 │   ├── auth/               JWT 签发与校验
 │   ├── collector/          Redfish / IPMI / SSH 采集与调度
 │   ├── config/             配置加载与密钥文件
-│   ├── console/            WebSSH、IPMI SOL、BMC 反向代理
+│   ├── console/            WebSSH 终端（PTY over WebSocket）
 │   ├── crypto/             bcrypt 与 AES-256-GCM
 │   ├── db/                 SQLite 建表、迁移、演示数据
 │   ├── model/              领域模型
@@ -107,7 +110,7 @@ make build
 | GET | `/api/v1/audit-logs` | 审计日志 |
 | GET/POST/PUT/DELETE | `/api/v1/users[/{id}]` | 用户管理（仅管理员） |
 | WS | `/api/v1/console/webssh` | WebSSH 终端（WebSocket 升级） |
-| WS | `/api/v1/console/ipmisol` | IPMI SOL 串口控制台（WebSocket 升级） |
+
 | ANY | `/api/v1/console/bmc-proxy/` | 厂商 BMC 页面反向代理 |
 
 ## 数据与安全说明

@@ -19,3 +19,6 @@
 .vscode/
 *.iml
 .DS_Store
+
+# 真实网络规划表（含凭据，禁止提交）
+*.xlsx
