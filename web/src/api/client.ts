@@ -54,12 +54,12 @@ export const api = {
 
   // Topology
   getRows: () => request<RoomRow[]>('/api/v1/topology/rows'),
-  createRow: (body: { name: string; sort_order: number; rack_count: number; default_u_height: number; aisle_direction: string; prefix: string }) =>
+  createRow: (body: { name: string; sort_order: number; rack_count: number; default_u_height: number; aisle_direction: string; front_dir?: string; view_side?: string; prefix: string }) =>
     request<RoomRow>('/api/v1/topology/rows', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  updateRow: (id: number, body: { name: string; sort_order: number; aisle_direction: string; prefix: string }) =>
+  updateRow: (id: number, body: { name: string; sort_order: number; aisle_direction: string; front_dir?: string; view_side?: string; prefix: string }) =>
     request<{ message: string }>(`/api/v1/topology/rows/${id}`, {
       method: 'PUT',
       body: JSON.stringify(body),

@@ -244,13 +244,21 @@ func (s *Server) handleRows(w http.ResponseWriter, r *http.Request) {
 			RackCount      int    `json:"rack_count"`
 			DefaultUHeight int    `json:"default_u_height"`
 			AisleDirection string `json:"aisle_direction"`
+			FrontDir       string `json:"front_dir"`
+			ViewSide       string `json:"view_side"`
 			Prefix         string `json:"prefix"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid body")
 			return
 		}
-		row, err := s.repo.CreateRoomRow(req.Name, req.SortOrder, req.RackCount, req.DefaultUHeight, req.AisleDirection, req.Prefix)
+		if req.FrontDir == "" {
+			req.FrontDir = "up"
+		}
+		if req.ViewSide == "" {
+			req.ViewSide = "back"
+		}
+		row, err := s.repo.CreateRoomRow(req.Name, req.SortOrder, req.RackCount, req.DefaultUHeight, req.AisleDirection, req.FrontDir, req.ViewSide, req.Prefix)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -337,13 +345,21 @@ func (s *Server) handleRowDetail(w http.ResponseWriter, r *http.Request) {
 			Name           string `json:"name"`
 			SortOrder      int    `json:"sort_order"`
 			AisleDirection string `json:"aisle_direction"`
+			FrontDir       string `json:"front_dir"`
+			ViewSide       string `json:"view_side"`
 			Prefix         string `json:"prefix"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid body")
 			return
 		}
-		if err := s.repo.UpdateRoomRow(rowID, req.Name, req.SortOrder, req.AisleDirection, req.Prefix); err != nil {
+		if req.FrontDir == "" {
+			req.FrontDir = "up"
+		}
+		if req.ViewSide == "" {
+			req.ViewSide = "back"
+		}
+		if err := s.repo.UpdateRoomRow(rowID, req.Name, req.SortOrder, req.AisleDirection, req.FrontDir, req.ViewSide, req.Prefix); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}

@@ -482,6 +482,25 @@ export function FloorPlan2D({
                 )}
               </div>
 
+              {/* 机柜正面朝向标记：细条画在机柜正面对的边上（跟随机排设置） */}
+              {!editMode && racks.length > 0 && (() => {
+                const minX = Math.min(...racks.map((r) => r.rel_x));
+                const maxX = Math.max(...racks.map((r) => r.rel_x)) + RACK_W;
+                const fd = row.front_dir || 'up';
+                const isVertical = fd === 'left' || fd === 'right';
+                const style: React.CSSProperties = isVertical
+                  ? { left: px(row.pos_x + (fd === 'left' ? minX : maxX)) - 3, top: py(row.pos_y), width: 6, height: RACK_D * UNIT }
+                  : { left: px(row.pos_x + minX), top: py(row.pos_y + (fd === 'up' ? 0 : RACK_D)) - 3, width: (maxX - minX) * UNIT, height: 6 };
+                const label = { up: '正面朝上', down: '正面朝下', left: '正面朝左', right: '正面朝右' }[fd] || '';
+                return (
+                  <div
+                    className="absolute rounded-full bg-sky-400/85"
+                    style={{ ...style, pointerEvents: 'none' }}
+                    title={`机柜正面朝向：${label}`}
+                  />
+                );
+              })()}
+
               {racks.map((rack) => {
                 const isHighlight = rack.id === highlightRackId;
                 const used = rack.used_u || 0;

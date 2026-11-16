@@ -53,6 +53,8 @@ func createTables(db *sql.DB) error {
 		rack_count INTEGER NOT NULL DEFAULT 0,
 		default_u_height INTEGER NOT NULL DEFAULT 42,
 		aisle_direction TEXT NOT NULL DEFAULT 'cold',
+		front_dir TEXT NOT NULL DEFAULT 'up',
+		view_side TEXT NOT NULL DEFAULT 'back',
 		prefix TEXT NOT NULL DEFAULT '',
 		pos_x REAL NOT NULL DEFAULT 0,
 		pos_y REAL NOT NULL DEFAULT 0,
@@ -215,6 +217,13 @@ func migrateSchema(db *sql.DB) error {
 		return err
 	}
 	if err := addColumn("room_rows", "pos_y", "REAL NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	// 机柜正面在平面图上的朝向（up/down/left/right）与 3D 默认观察侧（front/back）
+	if err := addColumn("room_rows", "front_dir", "TEXT NOT NULL DEFAULT 'up'"); err != nil {
+		return err
+	}
+	if err := addColumn("room_rows", "view_side", "TEXT NOT NULL DEFAULT 'back'"); err != nil {
 		return err
 	}
 	if err := addColumn("racks", "rel_x", "REAL NOT NULL DEFAULT 0"); err != nil {

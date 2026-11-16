@@ -26,6 +26,8 @@ type RoomRow struct {
 	RackCount      int       `json:"rack_count"`       // 该排机柜数量
 	DefaultUHeight int       `json:"default_u_height"` // 默认机柜U数，如 42
 	AisleDirection string    `json:"aisle_direction"`  // cold/hot 面对冷通道还是热通道
+	FrontDir       string    `json:"front_dir"`        // 机柜正面在平面图上的朝向：up/down/left/right
+	ViewSide       string    `json:"view_side"`        // 3D 默认观察侧：front 正面 / back 背面（进机房方向）
 	Prefix         string    `json:"prefix"`           // 编号前缀，如 "A"
 	PosX           float64   `json:"pos_x"`            // 机房俯视图位置（单位：机柜格，1格=1个机柜宽）
 	PosY           float64   `json:"pos_y"`

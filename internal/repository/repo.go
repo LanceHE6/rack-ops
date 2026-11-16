@@ -113,7 +113,7 @@ func (r *Repository) DeleteUser(id int64) error {
 
 // RoomRows and Racks (Topology)
 func (r *Repository) ListRoomRows() ([]*model.RoomRow, error) {
-	rows, err := r.db.Query("SELECT id, name, sort_order, rack_count, default_u_height, aisle_direction, prefix, pos_x, pos_y, created_at, updated_at FROM room_rows ORDER BY sort_order ASC, id ASC")
+	rows, err := r.db.Query("SELECT id, name, sort_order, rack_count, default_u_height, aisle_direction, front_dir, view_side, prefix, pos_x, pos_y, created_at, updated_at FROM room_rows ORDER BY sort_order ASC, id ASC")
 	if err != nil {
 		return nil, err
 	}
@@ -121,7 +121,7 @@ func (r *Repository) ListRoomRows() ([]*model.RoomRow, error) {
 	var result []*model.RoomRow
 	for rows.Next() {
 		rr := &model.RoomRow{}
-		if err := rows.Scan(&rr.ID, &rr.Name, &rr.SortOrder, &rr.RackCount, &rr.DefaultUHeight, &rr.AisleDirection, &rr.Prefix, &rr.PosX, &rr.PosY, &rr.CreatedAt, &rr.UpdatedAt); err != nil {
+		if err := rows.Scan(&rr.ID, &rr.Name, &rr.SortOrder, &rr.RackCount, &rr.DefaultUHeight, &rr.AisleDirection, &rr.FrontDir, &rr.ViewSide, &rr.Prefix, &rr.PosX, &rr.PosY, &rr.CreatedAt, &rr.UpdatedAt); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -198,7 +198,7 @@ func (r *Repository) GetRackByID(rackID int64) (*model.Rack, error) {
 	return rk, nil
 }
 
-func (r *Repository) CreateRoomRow(name string, sortOrder int, rackCount int, defaultU int, aisle string, prefix string) (*model.RoomRow, error) {
+func (r *Repository) CreateRoomRow(name string, sortOrder int, rackCount int, defaultU int, aisle, frontDir, viewSide, prefix string) (*model.RoomRow, error) {
 	tx, err := r.db.Begin()
 	if err != nil {
 		return nil, err
@@ -221,7 +221,7 @@ func (r *Repository) CreateRoomRow(name string, sortOrder int, rackCount int, de
 	_ = tx.QueryRow("SELECT COALESCE(MAX(pos_y), -3) FROM room_rows").Scan(&maxY)
 	posY := maxY + 3
 
-	res, err := tx.Exec("INSERT INTO room_rows (name, sort_order, rack_count, default_u_height, aisle_direction, prefix, pos_x, pos_y, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)",
+	res, err := tx.Exec("INSERT INTO room_rows (name, sort_order, rack_count, default_u_height, aisle_direction, front_dir, view_side, prefix, pos_x, pos_y, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)",
 		name, sortOrder, rackCount, defaultU, aisle, prefix, posY, now, now)
 	if err != nil {
 		return nil, err
@@ -249,6 +249,8 @@ func (r *Repository) CreateRoomRow(name string, sortOrder int, rackCount int, de
 		RackCount:      rackCount,
 		DefaultUHeight: defaultU,
 		AisleDirection: aisle,
+		FrontDir:       frontDir,
+		ViewSide:       viewSide,
 		Prefix:         prefix,
 		PosX:           0,
 		PosY:           posY,
@@ -257,10 +259,10 @@ func (r *Repository) CreateRoomRow(name string, sortOrder int, rackCount int, de
 	}, nil
 }
 
-func (r *Repository) UpdateRoomRow(id int64, name string, sortOrder int, aisle string, prefix string) error {
+func (r *Repository) UpdateRoomRow(id int64, name string, sortOrder int, aisle, frontDir, viewSide, prefix string) error {
 	now := time.Now()
-	_, err := r.db.Exec("UPDATE room_rows SET name = ?, sort_order = ?, aisle_direction = ?, prefix = ?, updated_at = ? WHERE id = ?",
-		name, sortOrder, aisle, prefix, now, id)
+	_, err := r.db.Exec("UPDATE room_rows SET name = ?, sort_order = ?, aisle_direction = ?, front_dir = ?, view_side = ?, prefix = ?, updated_at = ? WHERE id = ?",
+		name, sortOrder, aisle, frontDir, viewSide, prefix, now, id)
 	return err
 }
 
@@ -769,9 +771,9 @@ type execer interface {
 }
 
 func (r *Repository) GetRowByID(id int64) (*model.RoomRow, error) {
-	row := r.db.QueryRow("SELECT id, name, sort_order, rack_count, default_u_height, aisle_direction, prefix, pos_x, pos_y, created_at, updated_at FROM room_rows WHERE id = ?", id)
+	row := r.db.QueryRow("SELECT id, name, sort_order, rack_count, default_u_height, aisle_direction, front_dir, view_side, prefix, pos_x, pos_y, created_at, updated_at FROM room_rows WHERE id = ?", id)
 	rr := &model.RoomRow{}
-	err := row.Scan(&rr.ID, &rr.Name, &rr.SortOrder, &rr.RackCount, &rr.DefaultUHeight, &rr.AisleDirection, &rr.Prefix, &rr.PosX, &rr.PosY, &rr.CreatedAt, &rr.UpdatedAt)
+	err := row.Scan(&rr.ID, &rr.Name, &rr.SortOrder, &rr.RackCount, &rr.DefaultUHeight, &rr.AisleDirection, &rr.FrontDir, &rr.ViewSide, &rr.Prefix, &rr.PosX, &rr.PosY, &rr.CreatedAt, &rr.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -1101,6 +1103,8 @@ type LayoutRowCreate struct {
 	Name      string            `json:"name"`
 	Prefix    string            `json:"prefix"`
 	Aisle     string            `json:"aisle_direction"`
+	FrontDir  string            `json:"front_dir"`
+	ViewSide  string            `json:"view_side"`
 	DefaultU  int               `json:"default_u_height"`
 	SortOrder int               `json:"sort_order"`
 	PosX      float64           `json:"pos_x"`
@@ -1189,9 +1193,15 @@ func (r *Repository) ApplyLayout(a LayoutApply) error {
 		if rc.Aisle == "" {
 			rc.Aisle = "cold"
 		}
-		res, err := tx.Exec(`INSERT INTO room_rows (name, sort_order, rack_count, default_u_height, aisle_direction, prefix, pos_x, pos_y, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			rc.Name, rc.SortOrder, len(rc.Racks), rc.DefaultU, rc.Aisle, rc.Prefix, rc.PosX, rc.PosY, now, now)
+		if rc.FrontDir == "" {
+			rc.FrontDir = "up"
+		}
+		if rc.ViewSide == "" {
+			rc.ViewSide = "back"
+		}
+		res, err := tx.Exec(`INSERT INTO room_rows (name, sort_order, rack_count, default_u_height, aisle_direction, front_dir, view_side, prefix, pos_x, pos_y, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			rc.Name, rc.SortOrder, len(rc.Racks), rc.DefaultU, rc.Aisle, rc.FrontDir, rc.ViewSide, rc.Prefix, rc.PosX, rc.PosY, now, now)
 		if err != nil {
 			return err
 		}

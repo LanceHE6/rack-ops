@@ -15,6 +15,10 @@ export interface RoomRow {
   rack_count: number;
   default_u_height: number;
   aisle_direction: string;
+  /** 机柜正面在平面图上的朝向：up/down/left/right */
+  front_dir: string;
+  /** 3D 默认观察侧：front / back */
+  view_side: string;
   prefix: string;
   pos_x: number;
   pos_y: number;
@@ -135,6 +139,8 @@ export interface LayoutApplyPayload {
     name: string;
     prefix: string;
     aisle_direction: string;
+    front_dir?: string;
+    view_side?: string;
     default_u_height: number;
     sort_order: number;
     pos_x: number;

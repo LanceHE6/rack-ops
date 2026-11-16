@@ -23,6 +23,23 @@ interface PanelDevice {
   kind: 'hover' | 'highlight';
 }
 
+/** 机柜正面朝向（平面图方向）→ 绕 Y 轴旋转角；模型自身正面朝 +Z */
+const FRONT_DIR_ANGLE: Record<string, number> = {
+  down: 0,
+  up: Math.PI,
+  right: Math.PI / 2,
+  left: -Math.PI / 2,
+};
+
+/** 根据机排朝向与观察侧算出相机方向单位向量 */
+function cameraDir(frontDir: string, side: 'back' | 'front'): THREE.Vector3 {
+  const a = FRONT_DIR_ANGLE[frontDir] ?? Math.PI;
+  const front = new THREE.Vector3(Math.sin(a), 0, Math.cos(a)); // 正面朝向
+  const lateral = new THREE.Vector3(Math.cos(a), 0, -Math.sin(a)); // 排宽方向
+  const s = side === 'front' ? 1 : -1;
+  return front.clone().multiplyScalar(0.86 * s).add(lateral.multiplyScalar(0.3)).setY(0.52).normalize();
+}
+
 function makeLabelTexture(code: string, name: string): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 256;
@@ -55,10 +72,22 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
   const [hoveredRack, setHoveredRack] = useState<Rack | null>(null);
   const [hoveredDevice, setHoveredDevice] = useState<PanelDevice | null>(null);
   const [webglFailed, setWebglFailed] = useState(false);
-  // 默认「背面视角」：与进机房时面对的方向一致（柜号左→右 13→18）
-  const [viewSide, setViewSide] = useState<'back' | 'front'>(
-    () => (typeof localStorage !== 'undefined' && localStorage.getItem('rackops3d_side') === 'front' ? 'front' : 'back')
-  );
+  // 默认观察侧取自机排设置（view_side），没有设置时默认从背面看
+  const [viewSide, setViewSideState] = useState<'back' | 'front'>((rows[0]?.view_side as 'front' | 'back') || 'back');
+  // 用户手动切换后，本次会话内不再被机排设置覆盖
+  const manualSideRef = useRef(false);
+  // 供 WebGL effect 读取当前观察侧（effect 不依赖 viewSide，避免整场景重建）
+  const viewSideRef = useRef<'back' | 'front'>(viewSide);
+  viewSideRef.current = viewSide;
+  const setViewSide = (side: 'back' | 'front') => {
+    manualSideRef.current = true;
+    setViewSideState(side);
+  };
+  useEffect(() => {
+    if (!manualSideRef.current && rows[0]?.view_side) {
+      setViewSideState(rows[0].view_side as 'front' | 'back');
+    }
+  }, [rows[0]?.view_side]);
 
   // 搜索命中的设备：即使没有悬停，也显示一份信息面板（跟随设备块位置）
   const highlightDevice: PanelDevice | null = (() => {
@@ -262,8 +291,8 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
         const zBase = (row.pos_y + rk.rel_y - centerGZ) * CELL_M + rackD / 2;
         const group = new THREE.Group();
         group.position.set(x, 0, zBase);
-        // 机柜正面朝 -Z：进机房的默认视角（从背面看）下，柜号左→右与平面图一致
-        group.rotation.y = Math.PI;
+        // 机柜正面朝向由机排设置决定（front_dir）：up/down/left/right 对应平面图方向
+        group.rotation.y = FRONT_DIR_ANGLE[row.front_dir || 'up'] ?? Math.PI;
 
         const totalU = rk.total_u || 42;
         const shell = buildRackShell({ w: rackW, h: rackH, d: rackD, totalU, light });
@@ -456,7 +485,7 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
     // 视角切换：绕垂直轴 180° 换个方向看（距离保持不变）
     const applySide = (side: 'back' | 'front') => {
       const dist = camera.position.distanceTo(controls.target) || 3.2;
-      const dir = (side === 'front' ? new THREE.Vector3(-0.42, 0.52, -0.86) : new THREE.Vector3(0.42, 0.52, 0.86)).normalize();
+      const dir = cameraDir(rows[0]?.front_dir || 'up', side);
       camera.position.set(
         controls.target.x + dir.x * dist,
         controls.target.y + dir.y * dist,
@@ -572,7 +601,6 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
   // 面板内容变化后立刻摆到设备块旁边，避免等到下一帧才可见
   useEffect(() => {
     renderApiRef.current?.applySide(viewSide);
-    if (typeof localStorage !== 'undefined') localStorage.setItem('rackops3d_side', viewSide);
   }, [viewSide]);
 
   useEffect(() => {
@@ -613,9 +641,7 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
             {side === 'back' ? '背面（进机房方向）' : '正面'}
           </button>
         ))}
-        <span className="px-1 text-slate-500">
-          {viewSide === 'back' ? '左→右 13→18' : '左→右 18→13'}
-        </span>
+        <span className="px-1 text-slate-500">柜号顺序随视角镜像</span>
       </div>
 
       <div className="absolute top-4 right-4 pointer-events-none flex flex-col gap-1 px-3 py-1.5 rounded-lg bg-slate-900/85 border border-slate-800 text-[10px] text-slate-300">
