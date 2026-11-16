@@ -594,6 +594,7 @@ export function TopologyPage({ currentUser }: Props) {
               highlightRackId={highlightRackId}
               highlightDeviceId={highlightDeviceId}
               onSelectRack={(rk) => openRack(rk)}
+              onSelectDevice={(rk, dev) => openRack(rk, dev.id)}
             />
           </div>
         ) : subView === 'row' && activeRow ? (

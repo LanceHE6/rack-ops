@@ -5,6 +5,7 @@ import { RoomRow, Rack, Device } from '../types';
 import { Chip } from '@heroui/react';
 import { Search } from 'lucide-react';
 import { useTheme } from '../useTheme';
+import { buildRackShell, buildDeviceModel, disposeHardwareCache } from '../three/hardware';
 
 interface Props {
   rows: RoomRow[];
@@ -12,6 +13,7 @@ interface Props {
   highlightRackId?: number | null;
   highlightDeviceId?: number | null;
   onSelectRack: (rack: Rack) => void;
+  onSelectDevice: (rack: Rack, device: Device) => void;
 }
 
 interface PanelDevice {
@@ -26,6 +28,24 @@ const TYPE_COLOR: Record<string, number> = {
   storage: 0xfbbf24,
   other: 0xc084fc,
 };
+
+const TYPE_COLOR_LIGHT: Record<string, number> = {
+  server: 0x0284c7,
+  switch: 0x059669,
+  storage: 0xd97706,
+  other: 0x7c3aed,
+};
+
+/** 设备块配色：严重告警标红、离线用中性灰（浅色主题下不再是近黑色） */
+function deviceColor(dev: Device, light: boolean): number {
+  const health = dev.telemetry?.health_status;
+  const offline = dev.telemetry?.online_status === 'offline';
+  if (health === 'critical') return light ? 0xdc2626 : 0xef4444;
+  if (health === 'warning') return light ? 0xd97706 : 0xfbbf24;
+  if (offline) return light ? 0x94a3b8 : 0x4b5a70;
+  const pal = light ? TYPE_COLOR_LIGHT : TYPE_COLOR;
+  return pal[dev.type] ?? pal.server;
+}
 
 function makeLabelTexture(code: string, name: string): THREE.CanvasTexture {
   const c = document.createElement('canvas');
@@ -51,29 +71,7 @@ function makeLabelTexture(code: string, name: string): THREE.CanvasTexture {
   return tex;
 }
 
-function makeFrontPanelTexture(totalU: number, light = false): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = Math.max(totalU * 8, 64);
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = light ? '#f4f7fc' : '#111a2c';
-  ctx.fillRect(0, 0, c.width, c.height);
-  ctx.strokeStyle = light ? 'rgba(120, 140, 170, 0.5)' : 'rgba(165, 180, 205, 0.55)';
-  ctx.lineWidth = 1;
-  for (let u = 0; u <= totalU; u++) {
-    const y = (u / totalU) * c.height;
-    ctx.beginPath();
-    ctx.moveTo(6, y);
-    ctx.lineTo(c.width - 6, y);
-    ctx.stroke();
-  }
-  ctx.fillStyle = light ? 'rgba(100, 116, 139, 0.45)' : 'rgba(100, 116, 139, 0.5)';
-  ctx.fillRect(2, 0, 4, c.height);
-  ctx.fillRect(c.width - 6, 0, 4, c.height);
-  return new THREE.CanvasTexture(c);
-}
-
-export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDeviceId, onSelectRack }: Props) {
+export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDeviceId, onSelectRack, onSelectDevice }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const theme = useTheme();
@@ -102,7 +100,7 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
       for (const rk of row.racks || []) {
         parts.push(`r${rk.id}:${rk.total_u}:${rk.rel_x}:${rk.rel_y}`);
         for (const d of devicesByRack[rk.id] || []) {
-          parts.push(`d${d.id}:${d.start_u}:${d.u_height}:${d.type}:${d.telemetry?.online_status || '-'}`);
+          parts.push(`d${d.id}:${d.start_u}:${d.u_height}:${d.type}:${d.telemetry?.online_status || '-'}:${d.telemetry?.health_status || '-'}`);
         }
       }
     }
@@ -243,15 +241,7 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
       disposables.push(strip.geometry, strip.material as THREE.Material);
     }
 
-    const bodyGeo = new THREE.BoxGeometry(rackW, rackH, rackD);
-    const frontGeo = new THREE.PlaneGeometry(rackW * 0.92, rackH * 0.96);
-    const capGeo = new THREE.BoxGeometry(rackW + 0.06, 0.06, rackD + 0.06);
-    const capMat = new THREE.MeshStandardMaterial({
-      color: light ? 0xa8b6c9 : 0x5b6d87,
-      metalness: light ? 0.2 : 0.6,
-      roughness: light ? 0.8 : 0.4,
-    });
-    disposables.push(bodyGeo, frontGeo, capGeo, capMat);
+    // 机柜外壳与设备模型由 three/hardware.ts 构建（立柱/顶底盖/侧板/前后门/导轨 + 面板细节）
 
     interface RackEntry {
       rack: Rack;
@@ -265,6 +255,8 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
       mat: THREE.MeshStandardMaterial;
       base: number;
       rackCode: string;
+      rack: Rack;
+      obj: THREE.Group;
     }
     const entries: RackEntry[] = [];
     const devEntries: DevEntry[] = [];
@@ -276,59 +268,39 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
         const group = new THREE.Group();
         group.position.set(x, 0, zBase);
 
-        const mat = new THREE.MeshStandardMaterial({
-          color: light ? 0xc3cddd : 0x62758c,
-          metalness: light ? 0.15 : 0.5,
-          roughness: light ? 0.85 : 0.42,
-          emissive: light ? 0x8fa4c2 : 0x1a2740,
-          emissiveIntensity: light ? 0.05 : 0.14,
-        });
-        const body = new THREE.Mesh(bodyGeo, mat);
-        body.position.y = rackH / 2;
-        group.add(body);
-        disposables.push(mat);
-
-        const bottomCap = new THREE.Mesh(capGeo, capMat);
-        bottomCap.position.y = 0.03;
-        group.add(bottomCap);
-        const topCap = new THREE.Mesh(capGeo, capMat);
-        topCap.position.y = rackH + 0.03;
-        group.add(topCap);
-
         const totalU = rk.total_u || 42;
-        const frontTex = makeFrontPanelTexture(totalU, light);
-        const frontMat = new THREE.MeshStandardMaterial({
-          map: frontTex,
-          metalness: 0.2,
-          roughness: 0.7,
-          emissive: 0x24344f,
-          emissiveIntensity: 0.5,
-        });
-        const front = new THREE.Mesh(frontGeo, frontMat);
-        front.position.set(0, rackH / 2, rackD / 2 + 0.006);
-        group.add(front);
-        disposables.push(frontTex, frontMat);
+        const shell = buildRackShell({ w: rackW, h: rackH, d: rackD, totalU, light });
+        group.add(shell.group);
+        const body = shell.pick;
+        const mat = shell.frameMat;
+        disposables.push(mat, body.geometry, body.material as THREE.Material);
 
         const devs = devicesByRack[rk.id] || [];
         const uH = rackH / totalU;
         devs.forEach((dev) => {
-          const dh = Math.max(dev.u_height * uH - 0.018, 0.02);
-          const geo = new THREE.BoxGeometry(rackW * 0.84, dh, 0.045);
-          const offline = dev.telemetry?.online_status === 'offline';
-          const color = offline ? 0x3f4a5f : TYPE_COLOR[dev.type] ?? 0x38bdf8;
-          const dmat = new THREE.MeshStandardMaterial({
-            color,
-            emissive: color,
-            emissiveIntensity: offline ? 0.12 : 0.55,
-            metalness: 0.3,
-            roughness: 0.5,
+          const dh = Math.max(dev.u_height * uH - 0.012, 0.026);
+          const color = deviceColor(dev, light);
+          const model = buildDeviceModel({
+            type: dev.type,
+            w: rackW * 0.86,
+            h: dh,
+            d: rackD * 0.62,
+            accent: color,
+            light,
           });
-          const strip = new THREE.Mesh(geo, dmat);
-          strip.position.set(0, (dev.start_u - 1 + dev.u_height / 2) * uH, rackD / 2 + 0.03);
-          strip.userData.deviceId = dev.id;
-          group.add(strip);
-          devEntries.push({ device: dev, mesh: strip, mat: dmat, base: color, rackCode: rk.code });
-          disposables.push(geo, dmat);
+          model.group.position.set(0, (dev.start_u - 1 + dev.u_height / 2) * uH, 0);
+          model.pick.userData.deviceId = dev.id;
+          group.add(model.group);
+          devEntries.push({
+            device: dev,
+            mesh: model.pick,
+            mat: model.chassisMat,
+            base: color,
+            rackCode: rk.code,
+            rack: rk,
+            obj: model.group,
+          });
+          disposables.push(model.chassisMat, model.pick.geometry);
         });
 
         const labelTex = makeLabelTexture(rk.code, rk.name);
@@ -413,6 +385,12 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
     const onDown = (e: MouseEvent) => { downPos = { x: e.clientX, y: e.clientY }; };
     const onClick = (e: MouseEvent) => {
       if (Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 6) return;
+      // 命中设备 -> 直接打开该设备详情；否则打开机柜
+      const devHit = pickDevice(e);
+      if (devHit) {
+        onSelectDevice(devHit.rack, devHit.device);
+        return;
+      }
       const hit = pick(e);
       if (hit) onSelectRack(hit.rack);
     };
@@ -442,9 +420,9 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
         panelEl.style.opacity = '0';
         return;
       }
-      const world = entry.mesh.position.clone();
-      entry.mesh.getWorldPosition(world);
-      world.y += entry.mesh.scale.y * 0.04;
+      const world = new THREE.Vector3();
+      entry.obj.getWorldPosition(world);
+      world.y += 0.02;
       const ndc = world.project(camera);
       const w = container.clientWidth;
       const h = container.clientHeight;
@@ -488,15 +466,15 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
         if (isHl) {
           d.mat.emissive.setHex(light ? 0x0891b2 : 0x7ef9ff);
           d.mat.emissiveIntensity = 0.75 + 0.65 * Math.sin(t * 6);
-          d.mesh.scale.set(1.12, 1.02, 2.6);
+          d.obj.scale.set(1.06, 1.02, 1.06);
         } else if (hoveredDevIdRef.current === d.device.id) {
           d.mat.emissive.setHex(d.base);
-          d.mat.emissiveIntensity = 1.0;
-          d.mesh.scale.set(1.03, 1.0, 1.5);
+          d.mat.emissiveIntensity = 0.9;
+          d.obj.scale.set(1.02, 1.0, 1.03);
         } else {
           d.mat.emissive.setHex(d.base);
-          d.mat.emissiveIntensity = d.device.telemetry?.online_status === 'offline' ? 0.12 : light ? 0.35 : 0.55;
-          d.mesh.scale.set(1, 1, 1);
+          d.mat.emissiveIntensity = d.device.telemetry?.online_status === 'offline' ? 0.1 : light ? 0.18 : 0.4;
+          d.obj.scale.set(1, 1, 1);
         }
       }
 
@@ -527,6 +505,7 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
       delete (window as any).__rackops3d;
       controls.removeEventListener('change', positionPanel);
       renderApiRef.current = null;
+      disposeHardwareCache();
       renderer.domElement.removeEventListener('pointermove', onMove);
       renderer.domElement.removeEventListener('pointerdown', onDown);
       renderer.domElement.removeEventListener('click', onClick);
