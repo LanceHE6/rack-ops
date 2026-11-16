@@ -13,6 +13,7 @@ import {
   Database,
   Cpu,
   Thermometer,
+  Wind,
 } from 'lucide-react';
 import { RoomRow, Rack, Device, Role } from '../types';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -482,6 +483,28 @@ export function FloorPlan2D({
                 const total = rack.total_u || 42;
                 const pct = Math.min(100, Math.round((used / total) * 100));
                 const devs = devicesByRack[rack.id] || rack.devices || [];
+                // 进风口温度取柜内设备上报值的最高一处；红色闪烁灯代表柜内存在严重健康态设备
+                let inletTemp = 0;
+                let criticalCount = 0;
+                let warningCount = 0;
+                let offlineCount = 0;
+                for (const d of devs) {
+                  const iv = d.telemetry?.inlet_temp_c;
+                  if (iv != null && iv > 0) inletTemp = Math.max(inletTemp, iv);
+                  const h = d.telemetry?.health_status;
+                  if (h === 'critical') criticalCount += 1;
+                  else if (h === 'warning') warningCount += 1;
+                  if (d.telemetry?.online_status === 'offline') offlineCount += 1;
+                }
+                const healthStateText =
+                  rack.health_state === 'critical'
+                    ? `严重告警：${criticalCount} 台设备健康态为 critical`
+                    : rack.health_state === 'warning'
+                    ? `告警：${warningCount} 台设备健康态为 warning`
+                    : rack.health_state === 'ok'
+                    ? '全部已采集设备健康'
+                    : '无采集数据（设备未上报遥测）';
+                const healthTitle = `${healthStateText}${offlineCount > 0 ? ` · ${offlineCount} 台离线` : ''}`;
                 return (
                   <div
                     key={rack.id}
@@ -522,6 +545,7 @@ export function FloorPlan2D({
                         <div className="flex items-start justify-between gap-1">
                           <span className="font-mono text-sm font-bold text-sky-300">{rack.code}</span>
                           <span
+                            title={healthTitle}
                             className={`w-2 h-2 rounded-full mt-1 shrink-0 ${rack.health_state === 'critical' ? 'led-critical' : ''}`}
                             style={{ background: healthColor(rack.health_state), boxShadow: `0 0 6px ${healthColor(rack.health_state)}` }}
                           />
@@ -529,9 +553,22 @@ export function FloorPlan2D({
                         <div className="text-[10px] text-slate-400 truncate">{rack.name}</div>
                         <div className="space-y-1">
                           {rack.max_temp != null && (
-                            <div className="flex items-center gap-1 text-[10px] font-mono text-amber-300">
+                            <div
+                              className="flex items-center gap-1 text-[10px] font-mono text-amber-300"
+                              title={`设备最高传感器温度 ${Math.round(rack.max_temp)}°C（取柜内所有温度传感器读数的最大值，非环境温度）`}
+                            >
                               <Thermometer className="w-2.5 h-2.5" />
+                              <span className="text-[9px] text-slate-500">最高</span>
                               {Math.round(rack.max_temp)}°C
+                            </div>
+                          )}
+                          {inletTemp > 0 && (
+                            <div
+                              className="flex items-center gap-1 text-[9px] font-mono text-slate-400"
+                              title="进风口温度（设备进风传感器读数，取柜内最高一处）"
+                            >
+                              <Wind className="w-2.5 h-2.5" />
+                              进风 {Math.round(inletTemp)}°C
                             </div>
                           )}
                           <div className="flex justify-between text-[9px] font-mono text-slate-500">
@@ -660,9 +697,15 @@ export function FloorPlan2D({
         <span className="flex items-center gap-1"><Database className="w-3 h-3 text-amber-400" />存储</span>
         <span className="flex items-center gap-1"><Cpu className="w-3 h-3 text-purple-400" />其他</span>
         <span className="w-px h-3 bg-slate-700" />
-        <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-emerald-400" />正常</span>
+        <span className="flex items-center gap-1" title="机柜右上角指示灯：柜内设备健康状态聚合"><span className="w-2 h-2 rounded-full bg-emerald-400" />正常</span>
         <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-400" />告警</span>
-        <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-400" />严重</span>
+        <span className="flex items-center gap-1" title="红色闪烁：柜内存在 critical 健康态设备"><span className="w-2 h-2 rounded-full bg-red-400 led-critical" />严重(闪烁)</span>
+        <span className="flex items-center gap-1" title="灰色：设备尚未采集到遥测数据"><span className="w-2 h-2 rounded-full bg-slate-500" />无数据</span>
+        <span className="w-px h-3 bg-slate-700" />
+        <span className="flex items-center gap-1" title="卡片内温度：渲染的是设备传感器读数，不是机房环境温度">
+          <Thermometer className="w-3 h-3 text-amber-300" />最高温
+          <Wind className="w-3 h-3 text-slate-400" />进风温
+        </span>
       </div>
 
       <div className="absolute bottom-3 right-4 flex items-center gap-1 px-2 py-1.5 rounded-lg bg-slate-900/90 border border-slate-700">
