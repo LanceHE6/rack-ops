@@ -4,6 +4,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Rack, Device } from '../types';
 import { Chip } from '@heroui/react';
+import { buildRackShell, buildDeviceModel, buildDeviceRails } from '../three/hardware';
+import { typeColor, statusLedColor, hexColor } from '../three/colors';
 
 interface Props {
   rack: Rack;
@@ -11,81 +13,12 @@ interface Props {
   onSelectDevice: (device: Device) => void;
 }
 
-const CHASSIS_COLOR: Record<string, number> = {
-  server: 0x4a7fe0,
-  switch: 0x2bbf7d,
-  storage: 0xe0a03c,
-  other: 0x9d72f5,
-};
-
 const TYPE_LABEL: Record<string, string> = {
   server: '服务器',
   switch: '交换机',
   storage: '存储',
   other: '设备',
 };
-
-function makeDeviceFaceTexture(dev: Device): THREE.CanvasTexture {
-  const hUnits = Math.max(dev.u_height, 1);
-  const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = Math.max(hUnits * 56, 40);
-  const ctx = c.getContext('2d')!;
-
-  const base = CHASSIS_COLOR[dev.type] ?? 0x4a7fe0;
-  const r = (base >> 16) & 255, g = (base >> 8) & 255, b = base & 255;
-  const grad = ctx.createLinearGradient(0, 0, 0, c.height);
-  grad.addColorStop(0, `rgb(${Math.min(r + 30, 255)}, ${Math.min(g + 30, 255)}, ${Math.min(b + 30, 255)})`);
-  grad.addColorStop(1, `rgb(${Math.max(r - 40, 0)}, ${Math.max(g - 40, 0)}, ${Math.max(b - 40, 0)})`);
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, c.width, c.height);
-
-  ctx.fillStyle = 'rgba(0,0,0,0.3)';
-  for (let x = 300; x < 470; x += 12) ctx.fillRect(x, c.height * 0.25, 5, c.height * 0.5);
-
-  ctx.fillStyle = '#ffffff';
-  ctx.font = `bold ${Math.min(26, c.height * 0.42)}px sans-serif`;
-  const name = dev.name.length > 18 ? dev.name.slice(0, 18) + '…' : dev.name;
-  ctx.fillText(name, 40, c.height / 2 + 4);
-  ctx.fillStyle = 'rgba(255,255,255,0.75)';
-  ctx.font = `${Math.min(16, c.height * 0.3)}px monospace`;
-  ctx.fillText(`U${dev.start_u}~U${dev.start_u + dev.u_height - 1}`, 40, c.height / 2 + Math.min(24, c.height * 0.4));
-
-  const offline = dev.telemetry?.online_status === 'offline';
-  const critical = dev.telemetry?.health_status === 'critical';
-  const warning = dev.telemetry?.health_status === 'warning';
-  const led = offline || critical ? '#ef4444' : warning ? '#f59e0b' : '#22c55e';
-  ctx.fillStyle = led;
-  ctx.beginPath();
-  ctx.arc(20, c.height / 2, 7, 0, Math.PI * 2);
-  ctx.fill();
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.anisotropy = 4;
-  return tex;
-}
-
-function makeInteriorTexture(totalU: number): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = totalU * 12;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#0e1728';
-  ctx.fillRect(0, 0, c.width, c.height);
-  for (let u = 0; u <= totalU; u++) {
-    const y = (u / totalU) * c.height;
-    ctx.strokeStyle = 'rgba(140, 160, 190, 0.5)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(c.width, y);
-    ctx.stroke();
-    ctx.fillStyle = 'rgba(165, 180, 205, 0.4)';
-    ctx.fillRect(8, y + 3, 8, 5);
-    ctx.fillRect(c.width - 16, y + 3, 8, 5);
-  }
-  return new THREE.CanvasTexture(c);
-}
 
 function makeURulerTexture(totalU: number): THREE.CanvasTexture {
   const c = document.createElement('canvas');
@@ -143,10 +76,12 @@ export function Rack3DView({ rack, selectedDeviceId, onSelectDevice }: Props) {
     scene.background = new THREE.Color(light ? 0xeef3fa : 0x080d1a);
 
     const totalU = rack.total_u || 42;
-    const uUnit = 0.08;
-    const rackW = 1.2;
-    const rackD = 1.4;
-    const rackH = totalU * uUnit;
+    // 真实尺寸（1 单位 = 1 米）：标准 19 英寸 42U 机柜 600 × 2000 × 1200
+    const rackW = 0.6;
+    const rackD = 1.2;
+    const rackH = 2.0;
+    const uBase = 0.05;
+    const uUnit = (rackH - uBase - 0.04) / totalU;
 
     const camera = new THREE.PerspectiveCamera(40, width / height, 0.05, 100);
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -159,14 +94,14 @@ export function Rack3DView({ rack, selectedDeviceId, onSelectDevice }: Props) {
     controls.enablePan = true;
     controls.screenSpacePanning = true;
     controls.zoomToCursor = true;
-    controls.minDistance = 1.2;
-    controls.maxDistance = 14;
+    controls.minDistance = 0.3;
+    controls.maxDistance = 8;
 
     if (viewRef.current) {
       camera.position.set(...viewRef.current.pos);
       controls.target.set(...viewRef.current.target);
     } else {
-      camera.position.set(1.7, rackH * 0.62, 4.6);
+      camera.position.set(1.15, rackH * 0.62, 2.7);
     }
     controls.update();
 
@@ -179,67 +114,29 @@ export function Rack3DView({ rack, selectedDeviceId, onSelectDevice }: Props) {
     const rim = new THREE.DirectionalLight(0x38bdf8, 0.85);
     rim.position.set(-5, 4, -4);
     scene.add(rim);
-    const frontPoint = new THREE.PointLight(0x99ccff, 0.7, 14);
-    frontPoint.position.set(0, rackH * 0.6, 3);
+    const frontPoint = new THREE.PointLight(0x99ccff, 0.7, 9);
+    frontPoint.position.set(0, rackH * 0.6, 2);
     scene.add(frontPoint);
 
     const disposables: Array<{ dispose: () => void }> = [];
 
-    // 框架
-    const frameMat = new THREE.MeshStandardMaterial({ color: light ? 0xb7c4d6 : 0x8899ad, metalness: light ? 0.25 : 0.65, roughness: light ? 0.7 : 0.35 });
-    disposables.push(frameMat);
-    const colGeo = new THREE.BoxGeometry(0.07, rackH + 0.1, 0.07);
-    disposables.push(colGeo);
+    // 机柜外壳：与机房 3D 全景使用同一套建模（立柱/顶底盖/侧板/前玻璃门/安装导轨）
+    const shell = buildRackShell({ w: rackW, h: rackH, d: rackD, totalU, light });
+    scene.add(shell.group);
+    disposables.push(shell.frameMat, shell.pick.geometry);
+
     const halfW = rackW / 2, halfD = rackD / 2;
-    [[-halfW, -halfD], [halfW, -halfD], [-halfW, halfD], [halfW, halfD]].forEach(([x, z]) => {
-      const col = new THREE.Mesh(colGeo, frameMat);
-      col.position.set(x, rackH / 2, z);
-      scene.add(col);
-    });
-    const capGeo = new THREE.BoxGeometry(rackW + 0.08, 0.08, rackD + 0.08);
-    disposables.push(capGeo);
-    const bottom = new THREE.Mesh(capGeo, frameMat);
-    bottom.position.y = 0;
-    scene.add(bottom);
-    const top = new THREE.Mesh(capGeo, frameMat);
-    top.position.y = rackH + 0.05;
-    scene.add(top);
-
-    const sideMat = new THREE.MeshPhysicalMaterial({
-      color: 0x2a3a58, metalness: 0.2, roughness: 0.15, transparent: true, opacity: 0.16, side: THREE.DoubleSide,
-    });
-    const sideGeo = new THREE.PlaneGeometry(rackD - 0.1, rackH);
-    disposables.push(sideMat, sideGeo);
-    const left = new THREE.Mesh(sideGeo, sideMat);
-    left.rotation.y = Math.PI / 2;
-    left.position.set(-halfW, rackH / 2, 0);
-    scene.add(left);
-    const right = new THREE.Mesh(sideGeo, sideMat);
-    right.rotation.y = Math.PI / 2;
-    right.position.set(halfW, rackH / 2, 0);
-    scene.add(right);
-
-    // 内部 U 网格背板
-    const interiorTex = makeInteriorTexture(totalU);
-    const interiorMat = new THREE.MeshStandardMaterial({
-      map: interiorTex, metalness: 0.2, roughness: 0.8, emissive: light ? 0xdbe4f0 : 0x1e2f4d, emissiveIntensity: light ? 0.25 : 0.5,
-    });
-    const interiorGeo = new THREE.PlaneGeometry(rackW - 0.12, rackH);
-    const interior = new THREE.Mesh(interiorGeo, interiorMat);
-    interior.position.set(0, rackH / 2, -halfD + 0.06);
-    scene.add(interior);
-    disposables.push(interiorTex, interiorMat, interiorGeo);
 
     // 左侧 U 标尺
     const rulerTex = makeURulerTexture(totalU);
     const rulerMat = new THREE.MeshBasicMaterial({ map: rulerTex });
-    const rulerGeo = new THREE.PlaneGeometry(0.14, rackH);
+    const rulerGeo = new THREE.PlaneGeometry(0.1, rackH - 0.1);
     const ruler = new THREE.Mesh(rulerGeo, rulerMat);
-    ruler.position.set(-halfW + 0.11, rackH / 2, halfD + 0.01);
+    ruler.position.set(-halfW - 0.07, rackH / 2, halfD - 0.02);
     scene.add(ruler);
     disposables.push(rulerTex, rulerMat, rulerGeo);
 
-    const grid = new THREE.GridHelper(16, 32, light ? 0x94a9c4 : 0x1d4ed8, light ? 0xd6e0ec : 0x1a2740);
+    const grid = new THREE.GridHelper(6, 12, light ? 0x94a9c4 : 0x1d4ed8, light ? 0xd6e0ec : 0x1a2740);
     (grid.material as THREE.Material).transparent = true;
     (grid.material as THREE.Material).opacity = 0.5;
     grid.position.y = -0.05;
@@ -250,42 +147,56 @@ export function Rack3DView({ rack, selectedDeviceId, onSelectDevice }: Props) {
       device: Device;
       mesh: THREE.Mesh;
       mat: THREE.MeshStandardMaterial;
+      led: THREE.MeshBasicMaterial;
+      ledBase: number;
+      offline: boolean;
+      alert: boolean;
+      obj: THREE.Group;
     }
     const devEntries: DevEntry[] = [];
 
     devices.forEach((dev) => {
-      // 严格按 U 位对齐标尺：每台设备居中占满自身 U 区间，留 0.01 缝隙避免相邻设备穿插/共面
       const spanH = dev.u_height * uUnit;
-      const boxH = Math.max(spanH - 0.01, 0.02);
-      const devY = (dev.start_u - 1) * uUnit + spanH / 2;
-      const baseColor = CHASSIS_COLOR[dev.type] ?? 0x4a7fe0;
-      const offline = dev.telemetry?.online_status === 'offline';
-      const boxDepth = rackD - 0.32;
-
-      const geo = new THREE.BoxGeometry(rackW - 0.18, boxH, boxDepth);
-      const mat = new THREE.MeshStandardMaterial({
-        color: offline ? 0x55606f : baseColor,
-        metalness: 0.5,
-        roughness: 0.45,
-        emissive: offline ? 0x141a24 : 0x16243a,
-        emissiveIntensity: 0.22,
+      const dh = Math.max(spanH - 0.003, uUnit * 0.9);
+      const devY = uBase + (dev.start_u - 1) * uUnit + spanH / 2;
+      const devD =
+        dev.type === 'switch' ? 0.45 : dev.type === 'storage' ? Math.min(rackD - 0.2, 0.8) : dev.type === 'server' ? 0.72 : 0.6;
+      const accent = typeColor(dev.type, light);
+      const model = buildDeviceModel({
+        type: dev.type,
+        w: 0.4826,
+        h: dh,
+        d: devD,
+        accent,
+        statusColor: statusLedColor(dev, light),
+        light,
       });
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set(0, devY, 0);
-      scene.add(mesh);
-      disposables.push(geo, mat);
+      const devZ = rackD / 2 - devD / 2 - 0.05;
+      model.group.position.set(0, devY, devZ);
+      model.pick.userData.deviceId = dev.id;
+      scene.add(model.group);
+      disposables.push(model.pick.geometry, model.chassisMat);
 
-      const faceTex = makeDeviceFaceTexture(dev);
-      const faceMat = new THREE.MeshStandardMaterial({
-        map: faceTex, metalness: 0.25, roughness: 0.6, emissive: 0xffffff, emissiveMap: faceTex, emissiveIntensity: 0.22,
+      const rails = buildDeviceRails({
+        h: dh,
+        d: devD,
+        innerHalf: rackW / 2 - 0.035,
+        devHalf: 0.4826 / 2,
+        light,
       });
-      const faceGeo = new THREE.PlaneGeometry(rackW - 0.2, boxH * 0.9);
-      const face = new THREE.Mesh(faceGeo, faceMat);
-      face.position.set(0, devY, boxDepth / 2 + 0.008);
-      scene.add(face);
-      disposables.push(faceTex, faceMat, faceGeo);
+      rails.position.set(0, devY, devZ);
+      scene.add(rails);
 
-      devEntries.push({ device: dev, mesh, mat });
+      devEntries.push({
+        device: dev,
+        mesh: model.pick,
+        mat: model.chassisMat,
+        led: model.ledMat,
+        ledBase: statusLedColor(dev, light),
+        offline: dev.telemetry?.online_status === 'offline',
+        alert: dev.telemetry?.health_status === 'critical',
+        obj: model.group,
+      });
     });
 
     // 交互
@@ -331,18 +242,18 @@ export function Rack3DView({ rack, selectedDeviceId, onSelectDevice }: Props) {
         const isSelected = en.device.id === selectedRef.current;
         const isHover = en === hovered;
         if (isSelected) {
-          en.mat.emissive.setHex(0x38bdf8);
-          en.mat.emissiveIntensity = 0.35 + 0.2 * Math.sin(t * 4);
+          en.mat.emissive.setHex(light ? 0x0891b2 : 0x38bdf8);
+          en.mat.emissiveIntensity = 0.3 + 0.18 * Math.sin(t * 4);
         } else if (isHover) {
-          en.mat.emissive.setHex(0x7dd3fc);
-          en.mat.emissiveIntensity = 0.2;
-        } else if (en.device.telemetry?.health_status === 'critical') {
-          en.mat.emissive.setHex(0xef4444);
-          en.mat.emissiveIntensity = 0.15 + 0.1 * Math.sin(t * 3);
+          en.mat.emissive.setHex(light ? 0x38bdf8 : 0x7dd3fc);
+          en.mat.emissiveIntensity = 0.18;
         } else {
-          en.mat.emissive.setHex(0x16243a);
-          en.mat.emissiveIntensity = 0.22;
+          en.mat.emissive.setHex(0x000000);
+          en.mat.emissiveIntensity = 0;
         }
+        // 状态灯：严重告警呼吸闪烁，离线偏暗
+        const k = en.alert ? 0.45 + 0.55 * Math.abs(Math.sin(t * 3)) : en.offline ? 0.55 : 1;
+        en.led.color.setHex(en.ledBase).multiplyScalar(k);
       }
       controls.update();
       renderer.render(scene, camera);

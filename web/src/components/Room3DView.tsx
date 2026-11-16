@@ -5,7 +5,8 @@ import { RoomRow, Rack, Device } from '../types';
 import { Chip } from '@heroui/react';
 import { Search } from 'lucide-react';
 import { useTheme } from '../useTheme';
-import { buildRackShell, buildDeviceModel, disposeHardwareCache } from '../three/hardware';
+import { buildRackShell, buildDeviceModel, buildDeviceRails, disposeHardwareCache } from '../three/hardware';
+import { typeColor, statusLedColor, statusKindColor, hexColor } from '../three/colors';
 
 interface Props {
   rows: RoomRow[];
@@ -20,55 +21,6 @@ interface PanelDevice {
   device: Device;
   rackCode: string;
   kind: 'hover' | 'highlight';
-}
-
-const TYPE_COLOR: Record<string, number> = {
-  server: 0x38bdf8,
-  switch: 0x34d399,
-  storage: 0xfbbf24,
-  other: 0xc084fc,
-};
-
-const TYPE_COLOR_LIGHT: Record<string, number> = {
-  server: 0x0284c7,
-  switch: 0x059669,
-  storage: 0xd97706,
-  other: 0x7c3aed,
-};
-
-/** 类型色：只用于设备底部的类型条与图例 */
-function typeColor(type: string, light: boolean): number {
-  const pal = light ? TYPE_COLOR_LIGHT : TYPE_COLOR;
-  return pal[type] ?? pal.server;
-}
-
-export type StatusKind = 'critical' | 'warning' | 'offline' | 'unknown' | 'ok';
-
-/** 状态灯配色：红=严重告警 黄=告警 灰=离线 绿=正常 */
-export function statusKindColor(kind: StatusKind, light: boolean): number {
-  switch (kind) {
-    case 'critical':
-      return light ? 0xdc2626 : 0xef4444;
-    case 'warning':
-      return light ? 0xd97706 : 0xfbbf24;
-    case 'offline':
-      return light ? 0x94a3b8 : 0x5a6779;
-    case 'unknown':
-      return light ? 0x94a3b8 : 0x64748b;
-    default:
-      return light ? 0x16a34a : 0x22c55e;
-  }
-}
-
-/** 由设备状态推导状态灯颜色 */
-function statusLedColor(dev: Device, light: boolean): number {
-  const health = dev.telemetry?.health_status;
-  const offline = dev.telemetry?.online_status === 'offline';
-  if (health === 'critical') return statusKindColor('critical', light);
-  if (health === 'warning') return statusKindColor('warning', light);
-  if (offline) return statusKindColor('offline', light);
-  if (!dev.telemetry || health === 'unknown') return statusKindColor('unknown', light);
-  return statusKindColor('ok', light);
 }
 
 function makeLabelTexture(code: string, name: string): THREE.CanvasTexture {
@@ -333,7 +285,19 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
             light,
           });
           // 设备正面贴近机柜前门（按自身进深靠前放置），而不是浮在中间
-          model.group.position.set(0, uBase + (dev.start_u - 1 + dev.u_height / 2) * uH, rackD / 2 - devD / 2 - 0.05);
+          const devY = uBase + (dev.start_u - 1 + dev.u_height / 2) * uH;
+          const devZ = rackD / 2 - devD / 2 - 0.05;
+          model.group.position.set(0, devY, devZ);
+          // 有设备的 U 位配一对托轨，视觉上把设备"托住"（无设备的 U 位保持空轨）
+          const rails = buildDeviceRails({
+            h: dh,
+            d: devD,
+            innerHalf: rackW / 2 - 0.035,
+            devHalf: 0.4826 / 2,
+            light,
+          });
+          rails.position.set(0, devY, devZ);
+          group.add(rails);
           model.pick.userData.deviceId = dev.id;
           group.add(model.group);
           devEntries.push({
@@ -624,7 +588,7 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
             ['其他', typeColor('other', light)],
           ] as const).map(([label, c]) => (
             <span key={label} className="flex items-center gap-1">
-              <span className="w-2.5 h-1.5 rounded-sm" style={{ background: `#${c.toString(16).padStart(6, '0')}` }} />
+              <span className="w-2.5 h-1.5 rounded-sm" style={{ background: hexColor(c) }} />
               {label}
             </span>
           ))}
@@ -640,7 +604,7 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
             <span key={label} className="flex items-center gap-1">
               <span
                 className="w-1.5 h-1.5 rounded-full"
-                style={{ background: `#${c.toString(16).padStart(6, '0')}`, boxShadow: `0 0 5px #${c.toString(16).padStart(6, '0')}` }}
+                style={{ background: hexColor(c), boxShadow: `0 0 5px ${hexColor(c)}` }}
               />
               {label}
             </span>

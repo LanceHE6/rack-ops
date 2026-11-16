@@ -402,3 +402,47 @@ export function disposeHardwareCache() {
   detailMatCache.forEach((m) => m.dispose());
   detailMatCache.clear();
 }
+
+/** 设备导轨：按设备高度与进深生成左右一对 L 形托轨（立板贴柜柱 + 水平托板垫在设备底部） */
+export interface DeviceRailSpec {
+  /** 设备高度（米） */
+  h: number;
+  /** 设备进深（米） */
+  d: number;
+  /** 机柜内侧半宽（米），即两立柱之间的净宽的一半 */
+  innerHalf: number;
+  /** 设备半宽（米） */
+  devHalf: number;
+  light: boolean;
+}
+
+export function buildDeviceRails(spec: DeviceRailSpec): THREE.Group {
+  const group = new THREE.Group();
+  const color = spec.light ? 0x93a2b5 : 0x3c4a5e;
+  const mat = new THREE.MeshStandardMaterial({ color, metalness: 0.5, roughness: 0.55 });
+
+  const flangeT = 0.008;          // 立板厚 8mm
+  const shelfT = 0.010;           // 托板厚 10mm
+  const flangeX = spec.innerHalf - flangeT / 2;
+  const shelfX = Math.min(spec.innerHalf, spec.devHalf + 0.022) - 0.0135;
+  const shelfW = Math.max(0.018, spec.innerHalf - spec.devHalf + 0.002);
+
+  const geos: THREE.BufferGeometry[] = [];
+  for (const sx of [-1, 1]) {
+    // 立板：贴着柜柱，高度略低于设备
+    geos.push(box(flangeT, spec.h * 0.94, spec.d * 0.96, sx * flangeX, 0, 0, color));
+    // 托板：水平垫在设备底部
+    geos.push(box(shelfW, shelfT, spec.d, sx * shelfX, -spec.h / 2 - shelfT / 2, 0, color));
+    // 前端挂耳挡块：让导轨和设备前部有连接感
+    geos.push(box(shelfW * 0.9, spec.h * 0.18, 0.012, sx * shelfX, -spec.h / 4, spec.d / 2 - 0.008, color));
+  }
+  const merged = mergeGeometries(geos, false);
+  geos.forEach((g) => g.dispose());
+  mat.dispose();
+  if (merged) {
+    const mesh = new THREE.Mesh(merged, detailMaterial(spec.light));
+    mesh.userData.isRails = true;
+    group.add(mesh);
+  }
+  return group;
+}
