@@ -36,15 +36,39 @@ const TYPE_COLOR_LIGHT: Record<string, number> = {
   other: 0x7c3aed,
 };
 
-/** 设备块配色：严重告警标红、离线用中性灰（浅色主题下不再是近黑色） */
-function deviceColor(dev: Device, light: boolean): number {
+/** 类型色：只用于设备底部的类型条与图例 */
+function typeColor(type: string, light: boolean): number {
+  const pal = light ? TYPE_COLOR_LIGHT : TYPE_COLOR;
+  return pal[type] ?? pal.server;
+}
+
+export type StatusKind = 'critical' | 'warning' | 'offline' | 'unknown' | 'ok';
+
+/** 状态灯配色：红=严重告警 黄=告警 灰=离线 绿=正常 */
+export function statusKindColor(kind: StatusKind, light: boolean): number {
+  switch (kind) {
+    case 'critical':
+      return light ? 0xdc2626 : 0xef4444;
+    case 'warning':
+      return light ? 0xd97706 : 0xfbbf24;
+    case 'offline':
+      return light ? 0x94a3b8 : 0x5a6779;
+    case 'unknown':
+      return light ? 0x94a3b8 : 0x64748b;
+    default:
+      return light ? 0x16a34a : 0x22c55e;
+  }
+}
+
+/** 由设备状态推导状态灯颜色 */
+function statusLedColor(dev: Device, light: boolean): number {
   const health = dev.telemetry?.health_status;
   const offline = dev.telemetry?.online_status === 'offline';
-  if (health === 'critical') return light ? 0xdc2626 : 0xef4444;
-  if (health === 'warning') return light ? 0xd97706 : 0xfbbf24;
-  if (offline) return light ? 0x94a3b8 : 0x4b5a70;
-  const pal = light ? TYPE_COLOR_LIGHT : TYPE_COLOR;
-  return pal[dev.type] ?? pal.server;
+  if (health === 'critical') return statusKindColor('critical', light);
+  if (health === 'warning') return statusKindColor('warning', light);
+  if (offline) return statusKindColor('offline', light);
+  if (!dev.telemetry || health === 'unknown') return statusKindColor('unknown', light);
+  return statusKindColor('ok', light);
 }
 
 function makeLabelTexture(code: string, name: string): THREE.CanvasTexture {
@@ -257,6 +281,10 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
       rackCode: string;
       rack: Rack;
       obj: THREE.Group;
+      led: THREE.MeshBasicMaterial;
+      ledBase: number;
+      offline: boolean;
+      alert: boolean;
     }
     const entries: RackEntry[] = [];
     const devEntries: DevEntry[] = [];
@@ -279,13 +307,14 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
         const uH = rackH / totalU;
         devs.forEach((dev) => {
           const dh = Math.max(dev.u_height * uH - 0.012, 0.026);
-          const color = deviceColor(dev, light);
+          const color = typeColor(dev.type, light);
           const model = buildDeviceModel({
             type: dev.type,
             w: rackW * 0.86,
             h: dh,
             d: rackD * 0.62,
             accent: color,
+            statusColor: statusLedColor(dev, light),
             light,
           });
           model.group.position.set(0, (dev.start_u - 1 + dev.u_height / 2) * uH, 0);
@@ -299,6 +328,10 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
             rackCode: rk.code,
             rack: rk,
             obj: model.group,
+            led: model.ledMat,
+            ledBase: statusLedColor(dev, light),
+            offline: dev.telemetry?.online_status === 'offline',
+            alert: dev.telemetry?.health_status === 'critical',
           });
           disposables.push(model.chassisMat, model.pick.geometry);
         });
@@ -463,19 +496,26 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
       // 搜索命中的设备块：白青色呼吸高亮 + 轻微外扩，便于在机柜正面一眼定位
       for (const d of devEntries) {
         const isHl = hlDev != null && d.device.id === hlDev;
+        const isHover = hoveredDevIdRef.current === d.device.id;
+        // 机箱保持中性色，高亮只作用于选中/悬停
         if (isHl) {
           d.mat.emissive.setHex(light ? 0x0891b2 : 0x7ef9ff);
           d.mat.emissiveIntensity = 0.75 + 0.65 * Math.sin(t * 6);
           d.obj.scale.set(1.06, 1.02, 1.06);
-        } else if (hoveredDevIdRef.current === d.device.id) {
-          d.mat.emissive.setHex(d.base);
-          d.mat.emissiveIntensity = 0.9;
+        } else if (isHover) {
+          d.mat.emissive.setHex(light ? 0x38bdf8 : 0x7dd3fc);
+          d.mat.emissiveIntensity = 0.45;
           d.obj.scale.set(1.02, 1.0, 1.03);
         } else {
-          d.mat.emissive.setHex(d.base);
-          d.mat.emissiveIntensity = d.device.telemetry?.online_status === 'offline' ? 0.1 : light ? 0.18 : 0.4;
+          d.mat.emissive.setHex(0x000000);
+          d.mat.emissiveIntensity = 0;
           d.obj.scale.set(1, 1, 1);
         }
+        // 状态灯：严重告警呼吸闪烁，其余常亮（离线偏暗）
+        const k = d.alert ? 0.45 + 0.55 * Math.abs(Math.sin(t * 3)) : d.offline ? 0.55 : 1;
+        const c = d.led.color;
+        c.setHex(d.ledBase);
+        c.multiplyScalar(k);
       }
 
       positionPanel();
@@ -547,11 +587,38 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
         </span>
       </div>
 
-      <div className="absolute top-4 right-4 pointer-events-none flex items-center gap-2.5 px-3 py-1.5 rounded-lg bg-slate-900/85 border border-slate-800 text-[10px] text-slate-300">
-        <span className="flex items-center gap-1"><span className="w-2.5 h-1.5 rounded-sm" style={{ background: '#38bdf8' }} />服务器</span>
-        <span className="flex items-center gap-1"><span className="w-2.5 h-1.5 rounded-sm" style={{ background: '#34d399' }} />交换机</span>
-        <span className="flex items-center gap-1"><span className="w-2.5 h-1.5 rounded-sm" style={{ background: '#fbbf24' }} />存储</span>
-        <span className="flex items-center gap-1"><span className="w-2.5 h-1.5 rounded-sm" style={{ background: '#c084fc' }} />其他</span>
+      <div className="absolute top-4 right-4 pointer-events-none flex flex-col gap-1 px-3 py-1.5 rounded-lg bg-slate-900/85 border border-slate-800 text-[10px] text-slate-300">
+        <div className="flex items-center gap-2.5">
+          <span className="text-slate-400">类型条</span>
+          {([
+            ['服务器', typeColor('server', light)],
+            ['交换机', typeColor('switch', light)],
+            ['存储', typeColor('storage', light)],
+            ['其他', typeColor('other', light)],
+          ] as const).map(([label, c]) => (
+            <span key={label} className="flex items-center gap-1">
+              <span className="w-2.5 h-1.5 rounded-sm" style={{ background: `#${c.toString(16).padStart(6, '0')}` }} />
+              {label}
+            </span>
+          ))}
+        </div>
+        <div className="flex items-center gap-2.5">
+          <span className="text-slate-400">状态灯</span>
+          {([
+            ['严重告警', statusKindColor('critical', light)],
+            ['告警', statusKindColor('warning', light)],
+            ['离线', statusKindColor('offline', light)],
+            ['正常', statusKindColor('ok', light)],
+          ] as const).map(([label, c]) => (
+            <span key={label} className="flex items-center gap-1">
+              <span
+                className="w-1.5 h-1.5 rounded-full"
+                style={{ background: `#${c.toString(16).padStart(6, '0')}`, boxShadow: `0 0 5px #${c.toString(16).padStart(6, '0')}` }}
+              />
+              {label}
+            </span>
+          ))}
+        </div>
       </div>
 
       {panelDevice && (

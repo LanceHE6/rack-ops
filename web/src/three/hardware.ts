@@ -20,8 +20,10 @@ export interface DeviceModelSpec {
   h: number;
   /** 设备进深 */
   d: number;
-  /** 类型强调色（十六进制） */
+  /** 类型强调色（底部类型条，十六进制） */
   accent: number;
+  /** 状态指示灯颜色（健康状态：红=严重 黄=告警 灰=离线 绿=正常） */
+  statusColor: number;
   light: boolean;
 }
 
@@ -31,6 +33,8 @@ export interface DeviceModel {
   pick: THREE.Mesh;
   /** 机箱材质（用于高亮呼吸） */
   chassisMat: THREE.MeshStandardMaterial;
+  /** 状态指示灯材质（自发光，用于告警闪烁） */
+  ledMat: THREE.MeshBasicMaterial;
 }
 
 interface Palette {
@@ -47,13 +51,13 @@ interface Palette {
 function palette(light: boolean, accent: number): Palette {
   if (light) {
     return {
-      bezel: 0x5b6b82,
-      bay: 0x334155,
-      bayEdge: 0xdbe3ec,
-      slot: 0x1e293b,
-      psu: 0x64748b,
-      fan: 0x475569,
-      ear: 0x94a3b8,
+      bezel: 0x8b9ab0,
+      bay: 0x64748b,
+      bayEdge: 0xe8eef5,
+      slot: 0x3b4a5f,
+      psu: 0x93a2b6,
+      fan: 0x6b7b90,
+      ear: 0xa7b4c5,
       label: accent,
     };
   }
@@ -234,12 +238,13 @@ export function buildDeviceModel(spec: DeviceModelSpec): DeviceModel {
   const group = new THREE.Group();
 
   // 机箱本体：独立材质，用于拾取与高亮
+  // 机箱统一中性金属色：类型靠外形/类型条区分，颜色只留给状态灯
   const chassisMat = new THREE.MeshStandardMaterial({
-    color: spec.light ? 0xdfe7f1 : 0x222c3b,
+    color: spec.light ? 0xdde6f0 : 0x27313f,
     metalness: 0.45,
     roughness: 0.5,
-    emissive: spec.accent,
-    emissiveIntensity: spec.light ? 0.12 : 0.2,
+    emissive: 0x000000,
+    emissiveIntensity: 0,
   });
   const chassis = new THREE.Mesh(new THREE.BoxGeometry(W, H, D), chassisMat);
   chassis.userData.deviceId = 0; // 由调用方填充
@@ -273,7 +278,15 @@ export function buildDeviceModel(spec: DeviceModelSpec): DeviceModel {
     group.add(details);
   }
 
-  return { group, pick: chassis, chassisMat };
+  // 状态指示灯：正面右侧一条竖灯带（未受光材质，颜色随健康状态变化）
+  const ledMat = new THREE.MeshBasicMaterial({ color: spec.statusColor });
+  const ledGeo = new THREE.BoxGeometry(Math.max(W * 0.03, 0.008), Math.max(H * 0.5, 0.012), 0.012);
+  const led = new THREE.Mesh(ledGeo, ledMat);
+  led.position.set(W * 0.455, 0, zFront + 0.012);
+  led.userData.isStatusLed = true;
+  group.add(led);
+
+  return { group, pick: chassis, chassisMat, ledMat };
 }
 
 export interface RackShellSpec {
@@ -290,30 +303,6 @@ export interface RackShell {
   pick: THREE.Mesh;
   /** 立体框架材质（用于机柜高亮） */
   frameMat: THREE.MeshStandardMaterial;
-}
-
-/** 机柜后门：打孔钢板的程序化贴图 */
-function makeRearDoorTexture(light: boolean): THREE.CanvasTexture {
-  const size = 128;
-  const c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = light ? '#aebccd' : '#16202f';
-  ctx.fillRect(0, 0, size, size);
-  ctx.fillStyle = light ? '#6b7a8d' : '#0d1624';
-  for (let y = 4; y < size; y += 8) {
-    for (let x = 4; x < size; x += 8) {
-      ctx.beginPath();
-      ctx.arc(x, y, 1.8, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(2, 4);
-  return tex;
 }
 
 /**
@@ -341,7 +330,7 @@ export function buildRackShell(spec: RackShellSpec): RackShell {
     metalness: 0.1,
     roughness: 0.1,
     transparent: true,
-    opacity: light ? 0.07 : 0.06,
+    opacity: light ? 0.2 : 0.06,
     depthWrite: false,
   });
 
@@ -384,45 +373,7 @@ export function buildRackShell(spec: RackShellSpec): RackShell {
   handle.position.set(w * 0.42, h * 0.55, d / 2 + 0.02);
   group.add(handle);
 
-  // 后打孔门（半透明，可透视看到设备背面）+ 完整门框 + 大把手 + 走线束
-  const rearTex = makeRearDoorTexture(light);
-  const rearMat = new THREE.MeshStandardMaterial({
-    map: rearTex,
-    metalness: light ? 0.15 : 0.5,
-    roughness: light ? 0.8 : 0.45,
-    transparent: true,
-    opacity: 0.9,
-    side: THREE.DoubleSide,
-  });
-  const rearDoor = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.92, h * 0.92), rearMat);
-  rearDoor.position.set(0, h / 2, -d / 2 - 0.01);
-  rearDoor.rotation.y = Math.PI;
-  group.add(rearDoor);
-
-  // 后门门框：上下横梁 + 左右立柱
-  const barH = new THREE.BoxGeometry(w * 0.96, 0.035, 0.03);
-  const barV = new THREE.BoxGeometry(0.035, h * 0.96, 0.03);
-  const rearTopBar = new THREE.Mesh(barH, frameMat);
-  rearTopBar.position.set(0, h - 0.04, -d / 2 - 0.015);
-  group.add(rearTopBar);
-  const rearBottomBar = new THREE.Mesh(barH, frameMat);
-  rearBottomBar.position.set(0, h * 0.03, -d / 2 - 0.015);
-  group.add(rearBottomBar);
-  for (const sx of [-1, 1]) {
-    const post = new THREE.Mesh(barV, frameMat);
-    post.position.set(sx * (w * 0.46), h / 2, -d / 2 - 0.015);
-    group.add(post);
-  }
-  // 后门把手（竖向长条，明显可见）+ 合页
-  const rearHandle = new THREE.Mesh(new THREE.BoxGeometry(0.05, h * 0.32, 0.05), darkMat);
-  rearHandle.position.set(-w * 0.4, h * 0.55, -d / 2 - 0.05);
-  group.add(rearHandle);
-  for (const hy of [h * 0.25, h * 0.75]) {
-    const hinge = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 0.05), darkMat);
-    hinge.position.set(w * 0.47, hy, -d / 2 - 0.04);
-    group.add(hinge);
-  }
-
+  // 机柜背面保持敞开（不装后罩）：只保留门框立柱与走线，方便直接看到设备背面
   // 后部走线束：底部几束横向线缆 + 竖直束线带
   const cableMat = new THREE.MeshStandardMaterial({ color: light ? 0x64748b : 0x2f3d52, roughness: 0.9 });
   for (let i = 0; i < 4; i++) {
