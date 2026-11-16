@@ -637,29 +637,26 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
       </div>
 
       {rows.length > 1 && !webglFailed && (
-        <div className={`absolute top-3 left-3 flex items-center gap-1 rounded-lg border px-2 py-1 backdrop-blur ${
-          light ? 'bg-white/85 border-slate-300' : 'bg-slate-900/80 border-slate-700'
+        <div className={`absolute top-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 rounded-lg border px-2 py-1 backdrop-blur ${
+          light ? 'bg-white/90 border-slate-300' : 'bg-slate-900/85 border-slate-700'
         }`}>
           <span className={`text-[11px] ${light ? 'text-slate-500' : 'text-slate-400'}`}>只看</span>
-{([{ id: null as number | null, name: '全部' }, ...rows.map((r) => ({ id: r.id, name: r.name }))]).map((opt) => {
-            const active = focusRowId === opt.id;
-            return (
-              <button
-                key={String(opt.id)}
-                onClick={() => setFocusRowId(opt.id)}
-                className={`px-2 py-0.5 rounded text-[11px] max-w-[9rem] truncate transition ${
-                  active
-                    ? 'bg-sky-600 text-white'
-                    : light
-                    ? 'text-slate-600 hover:bg-slate-200'
-                    : 'text-slate-300 hover:bg-slate-700'
-                }`}
-                title={opt.name}
-              >
-                {opt.name}
-              </button>
-            );
-          })}
+          <select
+            value={focusRowId == null ? 'all' : String(focusRowId)}
+            onChange={(e) => setFocusRowId(e.target.value === 'all' ? null : Number(e.target.value))}
+            className={`text-[11px] rounded px-1.5 py-0.5 outline-none border ${
+              light
+                ? 'bg-white border-slate-300 text-slate-700'
+                : 'bg-slate-800 border-slate-600 text-slate-200'
+            }`}
+          >
+            <option value="all">全部排</option>
+            {rows.map((r) => (
+              <option key={r.id} value={String(r.id)}>
+                {r.name}
+              </option>
+            ))}
+          </select>
         </div>
       )}
 

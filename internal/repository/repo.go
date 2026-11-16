@@ -212,9 +212,7 @@ func (r *Repository) CreateRoomRow(name string, sortOrder int, rackCount int, de
 	if aisle == "" {
 		aisle = "cold"
 	}
-	if prefix == "" {
-		prefix = name
-	}
+	// 机柜编号前缀留空时，机柜编号直接用 01、02…
 	if frontDir == "" {
 		frontDir = "up"
 	}

@@ -43,18 +43,14 @@ export function RowConfigModal({ isOpen, onClose, onSuccess, nextSortOrder, onCr
       setError('请输入行排名称（如：C排）');
       return;
     }
-    const pfx = prefix.trim() || name.trim().replace(/排|行/g, '').toUpperCase();
-    if (!pfx) {
-      setError('请输入机柜编号前缀');
-      return;
-    }
+    // 机柜编号前缀可选：留空则机柜编号直接用 01、02…（不带前缀）
 
     setLoading(true);
     setError('');
     try {
       const payload = {
         name: name.trim(),
-        prefix: pfx,
+        prefix: prefix.trim(),
         sort_order: nextSortOrder,
         rack_count: rackCount,
         default_u_height: defaultU,
@@ -91,23 +87,17 @@ export function RowConfigModal({ isOpen, onClose, onSuccess, nextSortOrder, onCr
             placeholder="如: C排"
             size="sm"
             value={name}
-            onChange={(e) => {
-              setName(e.target.value);
-              if (!prefix) {
-                setPrefix(e.target.value.replace(/排|行/g, '').toUpperCase());
-              }
-            }}
+            onChange={(e) => setName(e.target.value)}
             classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
             isRequired
           />
           <Input
-            label="机柜编号前缀"
-            placeholder="如: C (生成 C01, C02...)"
+            label="机柜编号前缀（可选）"
+            placeholder="如: C (生成 C01, C02...)；留空则编号为 01、02..."
             size="sm"
             value={prefix}
             onChange={(e) => setPrefix(e.target.value)}
             classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
-            isRequired
           />
           <div className="grid grid-cols-2 gap-3">
             <Input
