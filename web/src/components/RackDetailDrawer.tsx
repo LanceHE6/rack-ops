@@ -79,6 +79,7 @@ export function RackDetailDrawer({
   const [rackEditOpen, setRackEditOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Device | null>(null);
   const [actionError, setActionError] = useState('');
+  const [actionNotice, setActionNotice] = useState('');
   const [placementStartU, setPlacementStartU] = useState<number>(1);
 
   const [termOpen, setTermOpen] = useState(false);
@@ -151,10 +152,11 @@ export function RackDetailDrawer({
   const handleCollectRefresh = async (dev: Device) => {
     try {
       await api.triggerCollect(dev.id);
-      alert('已触发设备状态刷新探针，请稍候片刻');
+      setActionError('');
+      setActionNotice(`已触发 ${dev.name} 的状态刷新探针，约 10~20 秒后刷新机柜即可看到最新遥测`);
       setTimeout(fetchRack, 2000);
     } catch (err: any) {
-      alert(err.message || '刷新触发失败');
+      setActionError(err.message || '刷新触发失败');
     }
   };
 
@@ -766,6 +768,7 @@ export function RackDetailDrawer({
               onConfirm={doDeleteDevice}
               onClose={() => setDeleteTarget(null)}
             />
+            {actionNotice && <div className="text-xs text-emerald-400 px-2">{actionNotice}</div>}
             {actionError && <div className="text-xs text-rose-400 px-2">{actionError}</div>}
             <RackEditModal
               isOpen={rackEditOpen}

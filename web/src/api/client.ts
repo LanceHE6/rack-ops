@@ -113,6 +113,10 @@ export const api = {
   // Devices
   // 网口与接线
   listPorts: (deviceId: number) => request<DevicePort[]>(`/api/v1/devices/${deviceId}/ports`),
+  addCard: (deviceId: number, body: {
+    name: string; kind: string; speed_mbps: number; media: string;
+    count: number; seq_start: number; naming: string; note: string;
+  }) => request<{ created: number; ports: string[] }>(`/api/v1/devices/${deviceId}/ports`, { method: 'POST', body: JSON.stringify({ card: body }) }),
   generatePorts: (deviceId: number) =>
     request<{ created: number }>(`/api/v1/devices/${deviceId}/ports`, { method: 'POST', body: JSON.stringify({ generate: true }) }),
   createPort: (deviceId: number, body: { name: string; kind: string; speed_mbps: number; media: string; seq: number; note: string }) =>

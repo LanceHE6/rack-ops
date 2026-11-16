@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import {
   Table,
   TableHeader,
@@ -31,6 +32,7 @@ export function UsersPage() {
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<Role>('viewer');
   const [error, setError] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
 
   const fetchUsers = async () => {
     setLoading(true);
@@ -69,18 +71,29 @@ export function UsersPage() {
     }
   };
 
-  const handleDelete = async (u: User) => {
-    if (!window.confirm(`确认删除用户 ${u.username}？`)) return;
+  const handleDelete = (u: User) => setDeleteTarget(u);
+
+  const doDelete = async () => {
+    const u = deleteTarget;
+    if (!u) return;
+    setDeleteTarget(null);
     try {
       await api.deleteUser(u.id);
       fetchUsers();
     } catch (err: any) {
-      alert(err.message || '删除失败');
+      setError(err.message || '删除失败');
     }
   };
 
   return (
     <div className="p-6 max-w-5xl mx-auto space-y-4">
+      <ConfirmDialog
+        isOpen={!!deleteTarget}
+        title="删除用户"
+        message={`确认删除用户 ${deleteTarget?.username || ''}？删除后该账号无法再登录，操作记录仍会保留。`}
+        onConfirm={doDelete}
+        onClose={() => setDeleteTarget(null)}
+      />
       <div className="flex justify-between items-center">
         <div>
           <h2 className="text-xl font-bold text-slate-100 flex items-center gap-2">

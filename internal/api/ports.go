@@ -26,7 +26,8 @@ func (s *Server) handleDevicePorts(w http.ResponseWriter, r *http.Request, devic
 			return
 		}
 		var req struct {
-			Generate   bool   `json:"generate"`
+			Generate   bool                   `json:"generate"`
+			Card       *repository.PortCardSpec `json:"card"`
 			Name       string `json:"name"`
 			Kind       string `json:"kind"`
 			SpeedMbps  int    `json:"speed_mbps"`
@@ -36,6 +37,16 @@ func (s *Server) handleDevicePorts(w http.ResponseWriter, r *http.Request, devic
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid body: "+err.Error())
+			return
+		}
+		if req.Card != nil {
+			names, err := s.repo.CreatePortCard(deviceID, *req.Card)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			s.auditor.Log(r, "card_create", "device", deviceID, req.Card.Name, req.Card, "success")
+			writeJSON(w, http.StatusCreated, map[string]any{"created": len(names), "ports": names})
 			return
 		}
 		if req.Generate {

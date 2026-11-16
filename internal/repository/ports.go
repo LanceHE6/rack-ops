@@ -143,6 +143,66 @@ func (r *Repository) DeletePort(id int64) error {
 	return err
 }
 
+// PortCardSpec 新增一张网卡：按数量批量生成端口
+type PortCardSpec struct {
+	Name      string `json:"name"`
+	Kind      string `json:"kind"`
+	SpeedMbps int    `json:"speed_mbps"`
+	Media     string `json:"media"`
+	Count     int    `json:"count"`
+	SeqStart  int    `json:"seq_start"`
+	Naming    string `json:"naming"` // f：网卡名+f序号（NIC1f0）；plain：网卡名+序号（GE1）
+	Note      string `json:"note"`
+}
+
+// CreatePortCard 按网卡批量建端口（一个事务，全部成功或全部回滚）
+func (r *Repository) CreatePortCard(deviceID int64, c PortCardSpec) ([]string, error) {
+	name := strings.TrimSpace(c.Name)
+	if name == "" {
+		return nil, fmt.Errorf("网卡名称不能为空")
+	}
+	if c.Count <= 0 || c.Count > 128 {
+		return nil, fmt.Errorf("端口数量需在 1~128 之间")
+	}
+	if c.Kind == "" {
+		c.Kind = model.PortKindUnknown
+	}
+	if c.Media == "" {
+		c.Media = model.PortMediaCopper
+	}
+	// 起始序号：从该网卡已有端口之后接着排，避免重名
+	var maxSeq int
+	_ = r.db.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM device_ports WHERE device_id = ?`, deviceID).Scan(&maxSeq)
+
+	tx, err := r.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	created := make([]string, 0, c.Count)
+	for i := 0; i < c.Count; i++ {
+		var pname string
+		if c.Naming == "plain" {
+			pname = fmt.Sprintf("%s%d", name, c.SeqStart+i)
+		} else {
+			pname = fmt.Sprintf("%sf%d", name, c.SeqStart+i)
+		}
+		if _, err := tx.Exec(`INSERT INTO device_ports
+			(device_id, name, kind, speed_mbps, media, seq, source, mac, adapter, link_status, note, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)`,
+			deviceID, pname, c.Kind, c.SpeedMbps, c.Media, maxSeq+i+1, model.PortSrcManual,
+			name, "unknown", c.Note, now, now); err != nil {
+			tx.Rollback()
+			return nil, fmt.Errorf("端口 %s 创建失败（同名端口可能已存在）", pname)
+		}
+		created = append(created, pname)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return created, nil
+}
+
 // GeneratePortsFromTemplate 按设备类型模板批量生成端口，返回新增数量
 func (r *Repository) GeneratePortsFromTemplate(deviceID int64) (int, error) {
 	var devType string

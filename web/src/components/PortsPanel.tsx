@@ -5,6 +5,7 @@ import { api } from '../api/client';
 import { DevicePort, Role } from '../types';
 import { LinkModal } from './LinkModal';
 import { PortEditModal } from './PortEditModal';
+import { CardAddModal } from './CardAddModal';
 import { ConfirmDialog } from './ConfirmDialog';
 import { PortIcon } from './PortIcon';
 
@@ -26,9 +27,11 @@ function cardBase(p: DevicePort): string {
   const n = p.name || '';
   let m = n.match(/^(.*?s\d+)f\d+(np\d+)?$/i);
   if (m) return m[1];
+  m = n.match(/^(.*?)f\d+(np\d+)?$/i);
+  if (m) return m[1];
   m = n.match(/^(eth_\d+_\d+)_\d+$/i);
   if (m) return m[1];
-  m = n.match(/^([A-Za-z]+)\d*$/);
+  m = n.match(/^([A-Za-z][A-Za-z_]*)\d+$/);
   if (m) return m[1];
   return p.adapter || '其他端口';
 }
@@ -126,10 +129,9 @@ export function PortsPanel({ deviceId, deviceName, role, onChanged }: Props) {
     }
   };
 
-  const openCreate = () => {
-    setEditTarget(null);
-    setEditOpen(true);
-  };
+  const [cardOpen, setCardOpen] = useState(false);
+
+  const openCard = () => setCardOpen(true);
 
   const openEdit = (p: DevicePort) => {
     setEditTarget(p);
@@ -219,9 +221,9 @@ export function PortsPanel({ deviceId, deviceName, role, onChanged }: Props) {
               variant="light"
               className="h-6 text-[11px] text-slate-400"
               startContent={<Plus className="w-3 h-3" />}
-              onPress={openCreate}
+              onPress={openCard}
             >
-              新增端口
+              添加网卡
             </Button>
           </div>
         )}
@@ -241,7 +243,7 @@ export function PortsPanel({ deviceId, deviceName, role, onChanged }: Props) {
                   <span className="text-[11px] font-mono text-slate-200 truncate max-w-[9rem]" title={g.adapter}>
                     {g.key}
                   </span>
-                  {g.adapter && (
+                  {g.adapter && g.adapter !== g.key && (
                     <span className="text-[10px] px-1 rounded bg-slate-800 text-slate-400 shrink-0">{g.adapter}</span>
                   )}
                   <span className="text-[10px] px-1 rounded bg-slate-800/70 text-sky-300 shrink-0">
@@ -375,6 +377,17 @@ export function PortsPanel({ deviceId, deviceName, role, onChanged }: Props) {
         port={linkTarget}
         deviceName={deviceName}
         onClose={() => setLinkTarget(null)}
+        onSaved={() => {
+          load();
+          onChanged();
+        }}
+      />
+
+      <CardAddModal
+        isOpen={cardOpen}
+        deviceId={deviceId}
+        defaultName={`NIC${groups.length + 1}`}
+        onClose={() => setCardOpen(false)}
         onSaved={() => {
           load();
           onChanged();

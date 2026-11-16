@@ -14,6 +14,7 @@ import {
 } from '@heroui/react';
 import { Plus, Tag as TagIcon, Trash2, Save } from 'lucide-react';
 import { api } from '../api/client';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Tag, Role } from '../types';
 
 const PRESET_COLORS = [
@@ -29,6 +30,7 @@ export function TagsPage({ userRole }: Props) {
   const [tags, setTags] = useState<Tag[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<Tag | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Tag | null>(null);
   const [name, setName] = useState('');
@@ -86,8 +88,12 @@ export function TagsPage({ userRole }: Props) {
     }
   };
 
-  const remove = async (tag: Tag) => {
-    if (!window.confirm(`删除标签「${tag.name}」？已使用该标签的设备会同步移除该标记。`)) return;
+  const remove = (tag: Tag) => setDeleteTarget(tag);
+
+  const doRemove = async () => {
+    const tag = deleteTarget;
+    if (!tag) return;
+    setDeleteTarget(null);
     try {
       await api.deleteTag(tag.id);
       await load();
@@ -98,6 +104,13 @@ export function TagsPage({ userRole }: Props) {
 
   return (
     <div className="p-5">
+      <ConfirmDialog
+        isOpen={!!deleteTarget}
+        title="删除标签"
+        message={`删除标签「${deleteTarget?.name || ''}」？已使用该标签的设备会同步移除该标记。`}
+        onConfirm={doRemove}
+        onClose={() => setDeleteTarget(null)}
+      />
       <div className="flex items-center justify-between mb-4">
         <div>
           <h2 className="text-base font-semibold text-slate-100 flex items-center gap-2">
