@@ -215,6 +215,12 @@ func (r *Repository) CreateRoomRow(name string, sortOrder int, rackCount int, de
 	if prefix == "" {
 		prefix = name
 	}
+	if frontDir == "" {
+		frontDir = "up"
+	}
+	if viewSide == "" {
+		viewSide = "back"
+	}
 
 	// 新排在机房俯视图中默认放置在现有最下方一排的下面
 	var maxY float64
@@ -222,7 +228,7 @@ func (r *Repository) CreateRoomRow(name string, sortOrder int, rackCount int, de
 	posY := maxY + 3
 
 	res, err := tx.Exec("INSERT INTO room_rows (name, sort_order, rack_count, default_u_height, aisle_direction, front_dir, view_side, prefix, pos_x, pos_y, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)",
-		name, sortOrder, rackCount, defaultU, aisle, prefix, posY, now, now)
+		name, sortOrder, rackCount, defaultU, aisle, frontDir, viewSide, prefix, posY, now, now)
 	if err != nil {
 		return nil, err
 	}
