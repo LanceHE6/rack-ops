@@ -23,7 +23,6 @@ import { RowView } from '../components/RowView';
 import { Room3DView } from '../components/Room3DView';
 import { RackDetailDrawer } from '../components/RackDetailDrawer';
 import { RowConfigModal } from '../components/RowConfigModal';
-import { RowOrientationModal } from '../components/RowOrientationModal';
 import { UndoToast, ToastState } from '../components/UndoToast';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 
@@ -35,7 +34,6 @@ const cloneRows = (rows: RoomRow[]): RoomRow[] => JSON.parse(JSON.stringify(rows
 
 export function TopologyPage({ currentUser }: Props) {
   const [rows, setRows] = useState<RoomRow[]>([]);
-  const [orientOpen, setOrientOpen] = useState(false);
   const [devices, setDevices] = useState<Device[]>([]);
   const [loading, setLoading] = useState(false);
   const [viewMode, setViewMode] = useState<'2d' | '3d'>('2d');
@@ -431,11 +429,6 @@ export function TopologyPage({ currentUser }: Props) {
             </>
           )}
 
-          {!inRoom2D && isAdmin && (
-            <Button size="sm" variant="bordered" className="text-xs" onPress={() => setOrientOpen(true)}>
-              朝向设置
-            </Button>
-          )}
 
           {editMode && (
             <>
@@ -651,16 +644,6 @@ export function TopologyPage({ currentUser }: Props) {
           userRole={currentUser.role}
           highlightDeviceId={highlightDeviceId}
           onDeviceChange={refreshAll}
-        />
-      )}
-
-      {orientOpen && (
-        <RowOrientationModal
-          isOpen={orientOpen}
-          onClose={() => setOrientOpen(false)}
-          rows={rows}
-          onSaved={refreshAll}
-          showToast={showToast}
         />
       )}
 

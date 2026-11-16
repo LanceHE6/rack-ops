@@ -35,7 +35,6 @@ export function RowConfigModal({ isOpen, onClose, onSuccess, nextSortOrder, onCr
   const [defaultU, setDefaultU] = useState(42);
   const [aisleDirection, setAisleDirection] = useState('cold');
   const [frontDir, setFrontDir] = useState('up');
-  const [viewSide, setViewSide] = useState('back');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -61,7 +60,6 @@ export function RowConfigModal({ isOpen, onClose, onSuccess, nextSortOrder, onCr
         default_u_height: defaultU,
         aisle_direction: aisleDirection,
         front_dir: frontDir,
-        view_side: viewSide,
       };
       if (onCreate) {
         await onCreate(payload);
@@ -139,30 +137,19 @@ export function RowConfigModal({ isOpen, onClose, onSuccess, nextSortOrder, onCr
             <SelectItem key="cold">冷通道封闭面对 (Cold Aisle)</SelectItem>
             <SelectItem key="hot">热通道面对 (Hot Aisle)</SelectItem>
           </Select>
-          <div className="grid grid-cols-2 gap-3">
-            <Select
-              label="机柜正面朝向（平面图）"
-              size="sm"
-              selectedKeys={[frontDir]}
-              onChange={(e) => setFrontDir(e.target.value)}
-              classNames={{ trigger: 'bg-slate-800 border-slate-700' }}
-            >
-              <SelectItem key="up">上</SelectItem>
-              <SelectItem key="down">下</SelectItem>
-              <SelectItem key="left">左</SelectItem>
-              <SelectItem key="right">右</SelectItem>
-            </Select>
-            <Select
-              label="3D 默认视角"
-              size="sm"
-              selectedKeys={[viewSide]}
-              onChange={(e) => setViewSide(e.target.value)}
-              classNames={{ trigger: 'bg-slate-800 border-slate-700' }}
-            >
-              <SelectItem key="back">从背面看（进机房方向）</SelectItem>
-              <SelectItem key="front">从正面看</SelectItem>
-            </Select>
-          </div>
+          <Select
+            label="机柜正面朝向（平面图）"
+            size="sm"
+            selectedKeys={[frontDir]}
+            onChange={(e) => setFrontDir(e.target.value)}
+            classNames={{ trigger: 'bg-slate-800 border-slate-700' }}
+            description="决定 3D 里机柜朝向；3D 默认从这一排的背面（进机房方向）观看"
+          >
+            <SelectItem key="up">上（正面朝上）</SelectItem>
+            <SelectItem key="down">下（正面朝下）</SelectItem>
+            <SelectItem key="left">左（正面朝左）</SelectItem>
+            <SelectItem key="right">右（正面朝右）</SelectItem>
+          </Select>
         </ModalBody>
         <ModalFooter className="border-t border-slate-800">
           <Button variant="flat" onPress={onClose} isDisabled={loading}>取消</Button>

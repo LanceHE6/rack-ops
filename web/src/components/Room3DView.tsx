@@ -72,22 +72,6 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
   const [hoveredRack, setHoveredRack] = useState<Rack | null>(null);
   const [hoveredDevice, setHoveredDevice] = useState<PanelDevice | null>(null);
   const [webglFailed, setWebglFailed] = useState(false);
-  // 默认观察侧取自机排设置（view_side），没有设置时默认从背面看
-  const [viewSide, setViewSideState] = useState<'back' | 'front'>((rows[0]?.view_side as 'front' | 'back') || 'back');
-  // 用户手动切换后，本次会话内不再被机排设置覆盖
-  const manualSideRef = useRef(false);
-  // 供 WebGL effect 读取当前观察侧（effect 不依赖 viewSide，避免整场景重建）
-  const viewSideRef = useRef<'back' | 'front'>(viewSide);
-  viewSideRef.current = viewSide;
-  const setViewSide = (side: 'back' | 'front') => {
-    manualSideRef.current = true;
-    setViewSideState(side);
-  };
-  useEffect(() => {
-    if (!manualSideRef.current && rows[0]?.view_side) {
-      setViewSideState(rows[0].view_side as 'front' | 'back');
-    }
-  }, [rows[0]?.view_side]);
 
   // 搜索命中的设备：即使没有悬停，也显示一份信息面板（跟随设备块位置）
   const highlightDevice: PanelDevice | null = (() => {
@@ -117,7 +101,7 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
   }, [rows, devicesByRack]);
 
   const viewRef = useRef<{ pos: [number, number, number]; target: [number, number, number] } | null>(null);
-  const renderApiRef = useRef<{ positionPanel: () => void; applySide: (side: 'back' | 'front') => void } | null>(null);
+  const renderApiRef = useRef<{ positionPanel: () => void } | null>(null);
   const highlightRef = useRef<number | null | undefined>(null);
   highlightRef.current = highlightRackId;
   const highlightDevRef = useRef<number | null | undefined>(null);
@@ -482,18 +466,7 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
       panelEl.style.top = `${Math.round(py)}px`;
       panelEl.style.opacity = '1';
     };
-    // 视角切换：绕垂直轴 180° 换个方向看（距离保持不变）
-    const applySide = (side: 'back' | 'front') => {
-      const dist = camera.position.distanceTo(controls.target) || 3.2;
-      const dir = cameraDir(rows[0]?.front_dir || 'up', side);
-      camera.position.set(
-        controls.target.x + dir.x * dist,
-        controls.target.y + dir.y * dist,
-        controls.target.z + dir.z * dist
-      );
-      controls.update();
-    };
-    renderApiRef.current = { positionPanel, applySide };
+    renderApiRef.current = { positionPanel };
     controls.addEventListener('change', positionPanel);
 
     let animId = 0;
@@ -600,10 +573,6 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
 
   // 面板内容变化后立刻摆到设备块旁边，避免等到下一帧才可见
   useEffect(() => {
-    renderApiRef.current?.applySide(viewSide);
-  }, [viewSide]);
-
-  useEffect(() => {
     renderApiRef.current?.positionPanel();
   }, [panelDevice, theme]);
 
@@ -626,22 +595,6 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
         <span className="text-xs text-slate-300 bg-slate-900/80 px-2.5 py-1 rounded border border-slate-800">
           拖动旋转 · 滚轮缩放 · 右键平移 · 机柜正面色条 = 设备真实 U 位
         </span>
-      </div>
-
-      <div className="absolute top-3 left-3 flex items-center gap-1 px-1.5 py-1 rounded-lg bg-slate-900/85 border border-slate-800 text-[11px]">
-        <span className="px-1 text-slate-400">视角</span>
-        {(['back', 'front'] as const).map((side) => (
-          <button
-            key={side}
-            onClick={() => setViewSide(side)}
-            className={`px-2 py-0.5 rounded transition-colors ${
-              viewSide === side ? 'bg-sky-600 text-white' : 'text-slate-300 hover:bg-slate-800'
-            }`}
-          >
-            {side === 'back' ? '背面（进机房方向）' : '正面'}
-          </button>
-        ))}
-        <span className="px-1 text-slate-500">柜号顺序随视角镜像</span>
       </div>
 
       <div className="absolute top-4 right-4 pointer-events-none flex flex-col gap-1 px-3 py-1.5 rounded-lg bg-slate-900/85 border border-slate-800 text-[10px] text-slate-300">
