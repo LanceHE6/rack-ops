@@ -76,6 +76,25 @@ func (s *Server) handleDevicePorts(w http.ResponseWriter, r *http.Request, devic
 		}
 		s.auditor.Log(r, "port_create", "port", created.ID, created.Name, req, "success")
 		writeJSON(w, http.StatusCreated, created)
+	case http.MethodDelete:
+		// 删除整张网卡（按端口 id 批量）
+		if !s.requireAdmin(w, r) {
+			return
+		}
+		var req struct {
+			PortIDs []int64 `json:"port_ids"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid body: "+err.Error())
+			return
+		}
+		n, err := s.repo.DeletePortsByIDs(deviceID, req.PortIDs)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.auditor.Log(r, "card_delete", "device", deviceID, "", map[string]int{"deleted": n}, "success")
+		writeJSON(w, http.StatusOK, map[string]any{"deleted": n})
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 	}

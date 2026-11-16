@@ -156,6 +156,27 @@ export function PortsPanel({ deviceId, deviceName, role, onChanged }: Props) {
     });
   };
 
+  const askDeleteCard = (g: { key: string; ports: DevicePort[] }) => {
+    const linked = g.ports.filter((p) => p.link);
+    setConfirm({
+      title: `删除网卡 ${g.key}`,
+      message:
+        linked.length > 0
+          ? `网卡 ${g.key} 上有 ${linked.length} 个端口还接着线（${linked.map((p) => p.name).slice(0, 4).join('、')}），请先断开再删除。`
+          : `确定删除网卡 ${g.key} 的 ${g.ports.length} 个端口（${g.ports
+              .map((p) => p.name)
+              .slice(0, 6)
+              .join('、')}${g.ports.length > 6 ? ' 等' : ''}）吗？该操作不可恢复。`,
+      action: async () => {
+        if (linked.length > 0) return;
+        await api.deletePortsBatch(deviceId, g.ports.map((p) => p.id));
+        setMsg(`已删除网卡 ${g.key}（${g.ports.length} 个端口）`);
+        await load();
+        onChanged();
+      },
+    });
+  };
+
   const askUnlink = (p: DevicePort) => {
     if (!p.link) return;
     setConfirm({
@@ -251,9 +272,22 @@ export function PortsPanel({ deviceId, deviceName, role, onChanged }: Props) {
                     {g.fiber ? ' 光' : ' 电'}
                   </span>
                 </div>
-                <span className="text-[10px] text-slate-500 shrink-0">
-                  {g.usedCount}/{g.ports.length} 口
-                </span>
+                <div className="flex items-center gap-1 shrink-0">
+                  <span className="text-[10px] text-slate-500">
+                    {g.usedCount}/{g.ports.length} 口
+                  </span>
+                  {role === 'admin' && (
+                    <Tooltip content={`删除网卡 ${g.key}（${g.ports.length} 个端口）`} placement="top" className="text-[11px]">
+                      <button
+                        onClick={() => askDeleteCard(g)}
+                        className="p-0.5 rounded text-slate-500 hover:text-rose-400 hover:bg-slate-800 transition"
+                        aria-label={`删除网卡 ${g.key}`}
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </Tooltip>
+                  )}
+                </div>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {g.ports.map((p) => {
@@ -272,7 +306,9 @@ export function PortsPanel({ deviceId, deviceName, role, onChanged }: Props) {
                       <button
                         onClick={() => setActive(p)}
                         className={`w-[3.4rem] px-1 pt-1 pb-0.5 rounded border flex flex-col items-center gap-0.5 transition ${portChipClass(p)} ${
-                          active?.id === p.id ? 'ring-1 ring-sky-400' : ''
+                          active?.id === p.id
+                            ? 'ring-2 ring-violet-400 ring-offset-2 ring-offset-slate-950 scale-105 z-10'
+                            : 'hover:border-slate-500'
                         }`}
                       >
                         <PortIcon kind={p.kind} size={16} />
@@ -410,7 +446,7 @@ export function PortsPanel({ deviceId, deviceName, role, onChanged }: Props) {
         isOpen={!!confirm}
         title={confirm?.title || ''}
         message={confirm?.message || ''}
-        confirmLabel={confirm?.title === '删除端口' ? '删除' : '断开'}
+        confirmLabel={confirm?.title?.startsWith('删除') ? '删除' : '断开'}
         onConfirm={runConfirm}
         onClose={() => setConfirm(null)}
       />

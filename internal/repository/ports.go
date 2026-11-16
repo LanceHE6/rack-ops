@@ -143,6 +143,48 @@ func (r *Repository) DeletePort(id int64) error {
 	return err
 }
 
+// DeletePortsByIDs 批量删除端口（整张网卡），任一端口已接线则整体拒绝
+func (r *Repository) DeletePortsByIDs(deviceID int64, ids []int64) (int, error) {
+	if len(ids) == 0 {
+		return 0, fmt.Errorf("未选择端口")
+	}
+	tx, err := r.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	deleted := 0
+	for _, id := range ids {
+		var devID int64
+		var name string
+		if err := tx.QueryRow(`SELECT device_id, name FROM device_ports WHERE id = ?`, id).Scan(&devID, &name); err != nil {
+			tx.Rollback()
+			return 0, fmt.Errorf("端口 %d 不存在", id)
+		}
+		if devID != deviceID {
+			tx.Rollback()
+			return 0, fmt.Errorf("端口 %s 不属于该设备", name)
+		}
+		var linked int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM port_links WHERE status <> 'fault' AND (a_port_id = ? OR b_port_id = ?)`, id, id).Scan(&linked); err != nil {
+			tx.Rollback()
+			return 0, err
+		}
+		if linked > 0 {
+			tx.Rollback()
+			return 0, fmt.Errorf("端口 %s 上还有链路，请先断开后再删除", name)
+		}
+		if _, err := tx.Exec(`DELETE FROM device_ports WHERE id = ?`, id); err != nil {
+			tx.Rollback()
+			return 0, err
+		}
+		deleted++
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return deleted, nil
+}
+
 // PortCardSpec 新增一张网卡：按数量批量生成端口
 type PortCardSpec struct {
 	Name      string `json:"name"`

@@ -123,6 +123,8 @@ export const api = {
     request<DevicePort>(`/api/v1/devices/${deviceId}/ports`, { method: 'POST', body: JSON.stringify(body) }),
   updatePort: (portId: number, body: { name: string; kind: string; speed_mbps: number; media: string; seq: number; note: string }) =>
     request<{ message: string }>(`/api/v1/ports/${portId}`, { method: 'PUT', body: JSON.stringify(body) }),
+  deletePortsBatch: (deviceId: number, portIds: number[]) =>
+    request<{ deleted: number }>(`/api/v1/devices/${deviceId}/ports`, { method: 'DELETE', body: JSON.stringify({ port_ids: portIds }) }),
   deletePort: (portId: number) => request<{ message: string }>(`/api/v1/ports/${portId}`, { method: 'DELETE' }),
   portSummary: () => request<Record<string, PortSummaryEntry>>('/api/v1/ports/summary'),
   listPortTemplates: () => request<any[]>('/api/v1/port-templates'),
