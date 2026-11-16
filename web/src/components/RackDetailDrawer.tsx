@@ -619,7 +619,10 @@ export function RackDetailDrawer({
                     deviceId={selectedDevice.id}
                     deviceName={selectedDevice.name}
                     role={userRole}
-                    onChanged={() => fetchRack()}
+                    onChanged={() => {
+                      fetchRack();
+                      onDeviceChange();
+                    }}
                     onJumpToPeer={onJumpToPeer}
                   />
 

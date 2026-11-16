@@ -363,6 +363,11 @@ type LinkRow struct {
 	ARackName   string `json:"a_rack_name"`
 	ARackID     int64  `json:"a_rack_id"`
 	ARowID      int64  `json:"a_row_id"`
+	// 3D 跳线渲染所需的几何信息
+	AStartU    int `json:"a_start_u"`
+	AUHeight   int `json:"a_u_height"`
+	ASeq       int `json:"a_port_seq"`
+	APortCount int `json:"a_port_count"`
 
 	BPortID     *int64 `json:"b_port_id,omitempty"`
 	BPortName   string `json:"b_port_name"`
@@ -373,6 +378,10 @@ type LinkRow struct {
 	BRackCode   string `json:"b_rack_code"`
 	BRackName   string `json:"b_rack_name"`
 	BRackID     *int64 `json:"b_rack_id,omitempty"`
+	BStartU     int    `json:"b_start_u"`
+	BUHeight    int    `json:"b_u_height"`
+	BSeq        int    `json:"b_port_seq"`
+	BPortCount  int    `json:"b_port_count"`
 	BExternal   string `json:"b_external"`
 }
 
@@ -387,7 +396,10 @@ type LinkFilter struct {
 func (r *Repository) ListLinks(f LinkFilter) ([]LinkRow, error) {
 	q := `SELECT l.id, l.status, l.cable_kind, l.cable_label, l.length_m, l.note,
 		       pa.id, pa.name, pa.kind, pa.speed_mbps, da.id, da.name, ra.code, ra.name, ra.id, ra.row_id,
-		       pb.id, pb.name, pb.kind, pb.speed_mbps, db.id, db.name, rb.code, rb.name, rb.id, l.b_external
+		       da.start_u, da.u_height, pa.seq, (SELECT COUNT(*) FROM device_ports x WHERE x.device_id = da.id),
+		       pb.id, pb.name, pb.kind, pb.speed_mbps, db.id, db.name, rb.code, rb.name, rb.id, l.b_external,
+		       COALESCE(db.start_u, 0), COALESCE(db.u_height, 0), COALESCE(pb.seq, 0),
+		       COALESCE((SELECT COUNT(*) FROM device_ports y WHERE y.device_id = db.id), 0)
 		FROM port_links l
 		JOIN device_ports pa ON pa.id = l.a_port_id
 		JOIN devices da ON da.id = pa.device_id
@@ -436,7 +448,9 @@ func (r *Repository) ListLinks(f LinkFilter) ([]LinkRow, error) {
 		if err := rows.Scan(&l.ID, &l.Status, &l.CableKind, &l.CableLabel, &lengthM, &l.Note,
 			&l.APortID, &l.APortName, &l.APortKind, &l.APortSpeed, &l.ADeviceID, &l.ADeviceName,
 			&l.ARackCode, &l.ARackName, &l.ARackID, &l.ARowID,
+			&l.AStartU, &l.AUHeight, &l.ASeq, &l.APortCount,
 			&bPortID, &bPortName, &bPortKind, &bSpeed, &bDevID, &bDevName, &bRackCode, &bRackName, &bRackID, &bExternal,
+			&l.BStartU, &l.BUHeight, &l.BSeq, &l.BPortCount,
 		); err != nil {
 			return nil, err
 		}

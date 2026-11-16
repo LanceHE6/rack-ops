@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { RoomRow, Rack, Device } from '../types';
+import { RoomRow, Rack, Device, CablingLinkRow } from '../types';
 import { Chip } from '@heroui/react';
 import { Search } from 'lucide-react';
 import { useTheme } from '../useTheme';
@@ -15,6 +15,10 @@ interface Props {
   highlightDeviceId?: number | null;
   /** 外部要求聚焦到某机柜所在的机排（从网口对端跳转时用） */
   autoFocusRackId?: number | null;
+  /** 端口跳线清单（含两端端口几何信息），按关注对象在 3D 里画线 */
+  cables?: CablingLinkRow[];
+  /** 是否显示全部跳线（默认只看与当前关注对象相关的） */
+  showAllCables?: boolean;
   onSelectRack: (rack: Rack) => void;
   onSelectDevice: (rack: Rack, device: Device) => void;
 }
@@ -66,7 +70,17 @@ function makeLabelTexture(code: string, name: string): THREE.CanvasTexture {
   return tex;
 }
 
-export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDeviceId, autoFocusRackId, onSelectRack, onSelectDevice }: Props) {
+export function Room3DView({
+  rows,
+  devicesByRack,
+  highlightRackId,
+  highlightDeviceId,
+  autoFocusRackId,
+  cables,
+  showAllCables,
+  onSelectRack,
+  onSelectDevice,
+}: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const theme = useTheme();
@@ -104,7 +118,12 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
 
   const viewRef = useRef<{ pos: [number, number, number]; target: [number, number, number] } | null>(null);
   const [focusRowId, setFocusRowId] = useState<number | null>(null);
-  const renderApiRef = useRef<{ positionPanel: () => void; applyFocus: (rowId: number | null) => void } | null>(null);
+  const renderApiRef = useRef<{
+    positionPanel: () => void;
+    applyFocus: (rowId: number | null) => void;
+    setCables: (list: CablingLinkRow[]) => void;
+  } | null>(null);
+  const cablesRef = useRef<CablingLinkRow[]>([]);
   const focusRef = useRef<number | null>(null);
   focusRef.current = focusRowId;
   const highlightRef = useRef<number | null | undefined>(null);
@@ -117,6 +136,26 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
   useEffect(() => {
     renderApiRef.current?.applyFocus(focusRowId);
   }, [focusRowId]);
+
+  // 跳线可见性：默认只画与关注对象（高亮设备/机柜）相关的链路，另有“全部显示”开关
+  useEffect(() => {
+    const focusDev = highlightDeviceId;
+    const focusRack = highlightRackId;
+    let list = (cables || []).filter((l) => l.b_port_id != null);
+    if (!showAllCables) {
+      list = list.filter((l) =>
+        focusDev != null
+          ? l.a_device_id === focusDev || l.b_device_id === focusDev
+          : focusRack != null
+          ? l.a_rack_id === focusRack || l.b_rack_id === focusRack
+          : false
+      );
+    }
+    const MAX_CABLES = 300;
+    if (list.length > MAX_CABLES) list = list.slice(0, MAX_CABLES);
+    cablesRef.current = list;
+    renderApiRef.current?.setCables(list);
+  }, [cables, showAllCables, highlightDeviceId, highlightRackId]);
 
   // 外部跳转（如点击网口对端）时，自动切换到该机柜所在的机排视角
   useEffect(() => {
@@ -500,7 +539,86 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
       panelEl.style.top = `${Math.round(py)}px`;
       panelEl.style.opacity = '1';
     };
-    renderApiRef.current = { positionPanel, applyFocus };
+    // ---------- 端口跳线：两端端口世界坐标 + 贝塞尔曲线 ----------
+    const cableGroup = new THREE.Group();
+    cableGroup.name = 'cables';
+    scene.add(cableGroup);
+
+    // 端口在机柜局部坐标系里的位置：面板宽 482.6mm 内按 seq 均分，Y 取设备 U 位中心，Z 贴设备前面板
+    const portWorld = (entry: RackEntry, startU: number, uHeight: number, seq: number, count: number) => {
+      const totalU = entry.rack.total_u || 42;
+      const uBase = 0.05;
+      const uH = (rackH - uBase - 0.04) / totalU;
+      const panelW = 0.4826;
+      const n = Math.max(count || 1, 1);
+      const sIdx = Math.min(Math.max(seq || 1, 1), n);
+      const x = -panelW / 2 + panelW * ((sIdx - 0.5) / n);
+      const y = uBase + (startU - 1 + uHeight / 2) * uH;
+      // 走线取设备背面（本地 -Z）：真实机房网线/光纤插在设备后部，且 3D 默认相机就在机排背面一侧
+      const z = -(rackD / 2 - 0.05);
+      entry.group.updateWorldMatrix(true, false);
+      return entry.group.localToWorld(new THREE.Vector3(x, y, z));
+    };
+
+    const cableColor = (kind: string, status: string) => {
+      if (status === 'fault') return 0xef4444;
+      if (status === 'reserved') return 0xf59e0b;
+      if (kind === 'om3' || kind === 'om4') return 0xa78bfa;
+      if (kind === 'mpo') return 0xf472b6;
+      if (kind === 'dac') return 0xfbbf24;
+      if (kind === 'cat6' || kind === 'cat6a') return 0x38bdf8;
+      return 0x94a3b8;
+    };
+
+    const setCables = (list: CablingLinkRow[]) => {
+      for (const child of [...cableGroup.children]) {
+        cableGroup.remove(child);
+        const mesh = child as THREE.Mesh;
+        mesh.geometry?.dispose?.();
+        (mesh.material as THREE.Material | undefined)?.dispose?.();
+      }
+      if (!list.length) return;
+      const byRack = new Map<number, RackEntry>();
+      for (const en of entries) byRack.set(en.rack.id, en);
+      for (const l of list) {
+        const ra = byRack.get(l.a_rack_id);
+        const rb = l.b_rack_id ? byRack.get(l.b_rack_id) : undefined;
+        if (!ra || !rb) continue;
+        const pA = portWorld(ra, l.a_start_u, l.a_u_height, l.a_port_seq, l.a_port_count);
+        const pB = portWorld(rb, l.b_start_u, l.b_u_height, l.b_port_seq, l.b_port_count);
+        // 先从面板垂直拉出一段，再从两端中点下垂走线，避免直接穿柜
+        const nA = new THREE.Vector3(0, 0, -1).applyQuaternion(ra.group.quaternion).normalize();
+        const nB = new THREE.Vector3(0, 0, -1).applyQuaternion(rb.group.quaternion).normalize();
+        const oA = pA.clone().add(nA.multiplyScalar(0.24));
+        const oB = pB.clone().add(nB.multiplyScalar(0.24));
+        const mid = oA.clone().add(oB).multiplyScalar(0.5);
+        // 中段向上拱起（机房跳线多走柜顶/桥架），并向外推一点，避免贴地与穿柜
+        mid.y = Math.max(oA.y, oB.y) + 0.26;
+        const curve = new THREE.CatmullRomCurve3([pA, oA, mid, oB, pB]);
+        const geo = new THREE.TubeGeometry(curve, 30, 0.011, 6, false);
+        const mat = new THREE.MeshBasicMaterial({
+          color: cableColor(l.cable_kind, l.status),
+          transparent: true,
+          opacity: 0.92,
+          depthWrite: false,
+        });
+        const tube = new THREE.Mesh(geo, mat);
+        tube.renderOrder = 4;
+        cableGroup.add(tube);
+        for (const p of [pA, pB]) {
+          const dot = new THREE.Mesh(
+            new THREE.SphereGeometry(0.022, 10, 8),
+            new THREE.MeshBasicMaterial({ color: mat.color.clone(), transparent: true, opacity: 0.95, depthWrite: false })
+          );
+          dot.position.copy(p);
+          dot.renderOrder = 5;
+          cableGroup.add(dot);
+        }
+      }
+    };
+
+    renderApiRef.current = { positionPanel, applyFocus, setCables };
+    setCables(cablesRef.current);
     controls.addEventListener('change', positionPanel);
 
     let animId = 0;
@@ -589,6 +707,12 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
       delete (window as any).__rackops3d;
       controls.removeEventListener('change', positionPanel);
       renderApiRef.current = null;
+      for (const child of [...cableGroup.children]) {
+        const mesh = child as THREE.Mesh;
+        mesh.geometry?.dispose?.();
+        (mesh.material as THREE.Material | undefined)?.dispose?.();
+      }
+      scene.remove(cableGroup);
       disposeHardwareCache();
       renderer.domElement.removeEventListener('pointermove', onMove);
       renderer.domElement.removeEventListener('pointerdown', onDown);
@@ -683,6 +807,22 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
                 className="w-1.5 h-1.5 rounded-full"
                 style={{ background: hexColor(c), boxShadow: `0 0 5px ${hexColor(c)}` }}
               />
+              {label}
+            </span>
+          ))}
+        </div>
+        <div className="flex items-center gap-2.5">
+          <span className="text-slate-400">跳线</span>
+          {([
+            ['网线', '#38bdf8'],
+            ['光纤', '#a78bfa'],
+            ['MPO', '#f472b6'],
+            ['DAC', '#fbbf24'],
+            ['预留', '#f59e0b'],
+            ['故障', '#ef4444'],
+          ] as const).map(([label, c]) => (
+            <span key={label} className="flex items-center gap-1">
+              <span className="w-3 h-[2px] rounded" style={{ background: c, boxShadow: `0 0 4px ${c}` }} />
               {label}
             </span>
           ))}

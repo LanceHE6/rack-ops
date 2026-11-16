@@ -229,6 +229,15 @@ export interface CablingLinkRow {
   b_rack_name: string;
   b_rack_id?: number;
   b_external: string;
+  // 3D 跳线渲染所需几何（后端 JOIN 带出）
+  a_start_u: number;
+  a_u_height: number;
+  a_port_seq: number;
+  a_port_count: number;
+  b_start_u: number;
+  b_u_height: number;
+  b_port_seq: number;
+  b_port_count: number;
 }
 
 export interface PortSummaryEntry {

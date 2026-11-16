@@ -16,8 +16,9 @@ import {
   Activity,
   AlertTriangle,
   LayoutGrid,
+  Cable,
 } from 'lucide-react';
-import { RoomRow, Rack, Device, User, LayoutApplyPayload } from '../types';
+import { RoomRow, Rack, Device, User, LayoutApplyPayload, CablingLinkRow } from '../types';
 import { api } from '../api/client';
 import { FloorPlan2D } from '../components/FloorPlan2D';
 import { RowView } from '../components/RowView';
@@ -60,6 +61,8 @@ export function TopologyPage({ currentUser }: Props) {
   const [highlightRackId, setHighlightRackId] = useState<number | null>(null);
   const [highlightDeviceId, setHighlightDeviceId] = useState<number | null>(null);
   const [autoFocusRackId, setAutoFocusRackId] = useState<number | null>(null);
+  const [links, setLinks] = useState<CablingLinkRow[]>([]);
+  const [showAllCables, setShowAllCables] = useState(false);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [selectedRackId, setSelectedRackId] = useState<number>(0);
@@ -95,14 +98,25 @@ export function TopologyPage({ currentUser }: Props) {
     }
   }, [activeRow]);
 
+  const fetchLinks = useCallback(async () => {
+    try {
+      const list = await api.listLinks({});
+      setLinks(list || []);
+    } catch {
+      setLinks([]);
+    }
+  }, []);
+
   const refreshAll = useCallback(async () => {
     await fetchTopology();
+    await fetchLinks();
     await refreshActiveRow();
-  }, [fetchTopology, refreshActiveRow]);
+  }, [fetchTopology, fetchLinks, refreshActiveRow]);
 
   useEffect(() => {
     fetchTopology();
-  }, [fetchTopology]);
+    fetchLinks();
+  }, [fetchTopology, fetchLinks]);
 
   const devicesByRack = useMemo(() => {
     const map: Record<number, Device[]> = {};
@@ -437,6 +451,30 @@ export function TopologyPage({ currentUser }: Props) {
             />
           </Tabs>
 
+          {viewMode === '3d' && (
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant={showAllCables ? 'flat' : 'bordered'}
+                color={showAllCables ? 'primary' : 'default'}
+                className="text-xs"
+                startContent={<Cable className="w-3.5 h-3.5" />}
+                onPress={() => setShowAllCables((v) => !v)}
+              >
+                {showAllCables ? '全部跳线' : '只看相关跳线'}
+              </Button>
+              <span className="text-[11px] text-slate-500 hidden lg:inline">
+                {(() => {
+                  const internal = links.filter((l) => l.b_port_id != null).length;
+                  if (!internal) return '暂无库内跳线（外部端点不画线）';
+                  return showAllCables
+                    ? `共 ${internal} 条在画（上限 300）`
+                    : '选中设备或机柜后显示其相关跳线';
+                })()}
+              </span>
+            </div>
+          )}
+
           {inRoom2D && isAdmin && !editMode && (
             <>
               <Button
@@ -641,6 +679,8 @@ export function TopologyPage({ currentUser }: Props) {
               highlightRackId={highlightRackId}
               highlightDeviceId={highlightDeviceId}
               autoFocusRackId={autoFocusRackId}
+              cables={links}
+              showAllCables={showAllCables}
               onSelectRack={(rk) => openRack(rk)}
               onSelectDevice={(rk, dev) => openRack(rk, dev.id)}
             />
