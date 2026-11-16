@@ -1181,7 +1181,7 @@ export function Room3DView({
             {hoveredPort.port.device_name} · {hoveredPort.port.name}
           </div>
           <div className="text-[10px] text-slate-400 mt-0.5">
-            {hoveredPort.port.kind.toUpperCase()}
+            {({ rj45: 'RJ45', sfp: 'SFP', sfp_plus: 'SFP+', sfp28: 'SFP28', qsfp: 'QSFP', qsfp28: 'QSFP28', lc: 'LC' } as Record<string, string>)[hoveredPort.port.kind] || hoveredPort.port.kind.toUpperCase()}
             {hoveredPort.port.speed_mbps ? ` · ${hoveredPort.port.speed_mbps >= 1000 ? `${hoveredPort.port.speed_mbps / 1000}G` : `${hoveredPort.port.speed_mbps}M`}` : ''}
             {hoveredPort.port.media === 'fiber' ? ' · 光口' : ' · 电口'}
             {hoveredPort.port.link_status === 'up' ? ' · 已连线' : ' · 空闲'}
