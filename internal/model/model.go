@@ -191,3 +191,97 @@ type RowSnapshot struct {
 	Row   *RoomRow        `json:"row"`
 	Racks []*RackSnapshot `json:"racks"`
 }
+
+// PortKind 端口物理类型
+const (
+	PortKindRJ45     = "rj45"
+	PortKindSFP      = "sfp"
+	PortKindSFPPlus  = "sfp_plus"
+	PortKindSFP28    = "sfp28"
+	PortKindQSFP     = "qsfp"
+	PortKindQSFP28   = "qsfp28"
+	PortKindLC       = "lc"
+	PortKindUnknown  = "unknown"
+	PortMediaCopper  = "copper"
+	PortMediaFiber   = "fiber"
+	PortSrcRedfish   = "redfish"
+	PortSrcTemplate  = "template"
+	PortSrcManual    = "manual"
+	LinkStatusUp     = "up"
+	LinkStatusReserved = "reserved"
+	LinkStatusFault  = "fault"
+)
+
+// DevicePort 设备物理网口
+type DevicePort struct {
+	ID         int64     `json:"id"`
+	DeviceID   int64     `json:"device_id"`
+	Name       string    `json:"name"`
+	Kind       string    `json:"kind"`
+	SpeedMbps  int       `json:"speed_mbps"`
+	Media      string    `json:"media"`
+	Seq        int       `json:"seq"`
+	Source     string    `json:"source"`
+	Mac        string    `json:"mac"`
+	Adapter    string    `json:"adapter"`
+	LinkStatus string    `json:"link_status"`
+	Note       string    `json:"note"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
+
+	// 视图字段：本端端口上的链路（无链路则为 nil）
+	Link *PortLinkView `json:"link,omitempty"`
+}
+
+// PortLinkView 链路视图（含对端信息），用于端口列表与接线清单
+type PortLinkView struct {
+	ID          int64    `json:"id"`
+	Status      string   `json:"status"`
+	CableKind   string   `json:"cable_kind"`
+	CableLabel  string   `json:"cable_label"`
+	LengthM     *float64 `json:"length_m,omitempty"`
+	Note        string   `json:"note"`
+
+	// 本端朝向的对端
+	PeerPortID     *int64 `json:"peer_port_id,omitempty"`
+	PeerPortName   string `json:"peer_port_name"`
+	PeerDeviceID   *int64 `json:"peer_device_id,omitempty"`
+	PeerDeviceName string `json:"peer_device_name"`
+	PeerRackCode   string `json:"peer_rack_code"`
+	PeerRackName   string `json:"peer_rack_name"`
+	PeerExternal   string `json:"peer_external"`
+}
+
+// PortLink 链路原始记录（库内两端均可为空，为空时用 BExternal）
+type PortLink struct {
+	ID         int64    `json:"id"`
+	APortID    int64    `json:"a_port_id"`
+	BPortID    *int64   `json:"b_port_id,omitempty"`
+	BExternal  string   `json:"b_external"`
+	CableKind  string   `json:"cable_kind"`
+	CableLabel string   `json:"cable_label"`
+	LengthM    *float64 `json:"length_m,omitempty"`
+	Status     string   `json:"status"`
+	Note       string   `json:"note"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+// PortTemplate 端口模板（按设备类型批量生成端口）
+type PortTemplate struct {
+	ID          int64  `json:"id"`
+	DeviceType  string `json:"device_type"`
+	NamePattern string `json:"name_pattern"`
+	Kind        string `json:"kind"`
+	SpeedMbps   int    `json:"speed_mbps"`
+	Media       string `json:"media"`
+	Qty         int    `json:"qty"`
+	SeqStart    int    `json:"seq_start"`
+}
+
+// PortSummary 设备端口占用小计
+type PortSummary struct {
+	DeviceID int64 `json:"device_id"`
+	Total    int   `json:"total"`
+	Used     int   `json:"used"`
+}

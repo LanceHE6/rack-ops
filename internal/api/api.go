@@ -103,6 +103,13 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("/api/v1/topology/racks/", authWrapper(http.HandlerFunc(s.handleRackDetail)))
 	mux.Handle("/api/v1/topology/layout/apply", authWrapper(http.HandlerFunc(s.handleLayoutApply)))
 
+	// 网口与接线
+	mux.Handle("/api/v1/ports/summary", authWrapper(http.HandlerFunc(s.handlePortSummaries)))
+	mux.Handle("/api/v1/ports/", authWrapper(http.HandlerFunc(s.handlePortDetail)))
+	mux.Handle("/api/v1/port-templates", authWrapper(http.HandlerFunc(s.handlePortTemplates)))
+	mux.Handle("/api/v1/links", authWrapper(http.HandlerFunc(s.handleLinks)))
+	mux.Handle("/api/v1/links/", authWrapper(http.HandlerFunc(s.handleLinkDetail)))
+
 	// 设备管理
 	mux.Handle("/api/v1/devices", authWrapper(http.HandlerFunc(s.handleDevices)))
 	mux.Handle("/api/v1/devices/", authWrapper(http.HandlerFunc(s.handleDeviceDetail)))
@@ -768,10 +775,16 @@ func (s *Server) handleTagDetail(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeviceDetail(w http.ResponseWriter, r *http.Request) {
-	idStr := strings.TrimPrefix(r.URL.Path, "/api/v1/devices/")
-	deviceID, err := strconv.ParseInt(idStr, 10, 64)
+	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/devices/"), "/")
+	parts := strings.Split(rest, "/")
+	deviceID, err := strconv.ParseInt(parts[0], 10, 64)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid device id")
+		return
+	}
+	// /devices/{id}/ports
+	if len(parts) > 1 && parts[1] == "ports" {
+		s.handleDevicePorts(w, r, deviceID)
 		return
 	}
 

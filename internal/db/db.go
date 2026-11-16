@@ -27,6 +27,10 @@ func InitDB(dbPath string) (*sql.DB, error) {
 		return nil, err
 	}
 
+	if err := seedPortTemplates(db); err != nil {
+		return nil, err
+	}
+
 	if err := initDefaultData(db); err != nil {
 		return nil, err
 	}
@@ -163,6 +167,50 @@ func createTables(db *sql.DB) error {
 		value TEXT NOT NULL DEFAULT ''
 	);
 
+	CREATE TABLE IF NOT EXISTS device_ports (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+		name TEXT NOT NULL,
+		kind TEXT NOT NULL DEFAULT 'unknown',
+		speed_mbps INTEGER NOT NULL DEFAULT 0,
+		media TEXT NOT NULL DEFAULT 'copper',
+		seq INTEGER NOT NULL DEFAULT 0,
+		source TEXT NOT NULL DEFAULT 'manual',
+		mac TEXT NOT NULL DEFAULT '',
+		adapter TEXT NOT NULL DEFAULT '',
+		link_status TEXT NOT NULL DEFAULT 'unknown',
+		note TEXT NOT NULL DEFAULT '',
+		created_at DATETIME NOT NULL,
+		updated_at DATETIME NOT NULL,
+		UNIQUE(device_id, name)
+	);
+
+	CREATE TABLE IF NOT EXISTS port_links (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		a_port_id INTEGER NOT NULL REFERENCES device_ports(id) ON DELETE CASCADE,
+		b_port_id INTEGER REFERENCES device_ports(id) ON DELETE CASCADE,
+		b_external TEXT NOT NULL DEFAULT '',
+		cable_kind TEXT NOT NULL DEFAULT 'other',
+		cable_label TEXT NOT NULL DEFAULT '',
+		length_m REAL,
+		status TEXT NOT NULL DEFAULT 'up',
+		note TEXT NOT NULL DEFAULT '',
+		created_at DATETIME NOT NULL,
+		updated_at DATETIME NOT NULL
+	);
+
+	CREATE TABLE IF NOT EXISTS device_port_templates (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		device_type TEXT NOT NULL,
+		name_pattern TEXT NOT NULL,
+		kind TEXT NOT NULL DEFAULT 'rj45',
+		speed_mbps INTEGER NOT NULL DEFAULT 1000,
+		media TEXT NOT NULL DEFAULT 'copper',
+		qty INTEGER NOT NULL DEFAULT 0,
+		seq_start INTEGER NOT NULL DEFAULT 1,
+		UNIQUE(device_type, name_pattern, kind, speed_mbps)
+	);
+
 	-- 索引
 	CREATE INDEX IF NOT EXISTS idx_racks_row_id ON racks(row_id);
 	CREATE INDEX IF NOT EXISTS idx_devices_rack_id ON devices(rack_id);
@@ -170,6 +218,12 @@ func createTables(db *sql.DB) error {
 	CREATE INDEX IF NOT EXISTS idx_devices_bmc_ip ON devices(bmc_ip);
 	CREATE INDEX IF NOT EXISTS idx_devices_asset_tag ON devices(asset_tag);
 	CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at);
+	CREATE INDEX IF NOT EXISTS idx_device_ports_device ON device_ports(device_id);
+	CREATE INDEX IF NOT EXISTS idx_port_links_a ON port_links(a_port_id);
+	CREATE INDEX IF NOT EXISTS idx_port_links_b ON port_links(b_port_id);
+	-- 端口占用唯一（故障链路视为已断，不占口）
+	CREATE UNIQUE INDEX IF NOT EXISTS uq_port_links_a_active ON port_links(a_port_id) WHERE status <> 'fault';
+	CREATE UNIQUE INDEX IF NOT EXISTS uq_port_links_b_active ON port_links(b_port_id) WHERE b_port_id IS NOT NULL AND status <> 'fault';
 	`
 	_, err := db.Exec(schema)
 	return err
@@ -538,4 +592,39 @@ func seedDemoData(db *sql.DB, now time.Time) {
 			d.cpu, d.cpuCount, d.memGB, d.disks, diskSummary, d.osInfo, now, lastErr)
 	}
 	metaSet(db, "demo_seed_v1", "1")
+}
+
+// seedPortTemplates 预置常见设备的端口模板（幂等，已存在则跳过）
+func seedPortTemplates(db *sql.DB) error {
+	type tpl struct {
+		deviceType string
+		pattern    string
+		kind       string
+		speed      int
+		media      string
+		qty        int
+		seqStart   int
+	}
+	templates := []tpl{
+		// 服务器：2 个 1G 电口 + 2 个 10G 光口
+		{"server", "GE{n}", "rj45", 1000, "copper", 2, 1},
+		{"server", "SFP+{n}", "sfp_plus", 10000, "fiber", 2, 3},
+		// 交换机：24 个 1G 电口 + 4 个 10G 光口
+		{"switch", "GE{n}", "rj45", 1000, "copper", 24, 1},
+		{"switch", "SFP+{n}", "sfp_plus", 10000, "fiber", 4, 25},
+		// 存储：4 个 25G 光口
+		{"storage", "SFP28{n}", "sfp28", 25000, "fiber", 4, 1},
+		// 其他：2 个 1G 电口
+		{"other", "GE{n}", "rj45", 1000, "copper", 2, 1},
+	}
+	for _, t := range templates {
+		_, err := db.Exec(`INSERT INTO device_port_templates (device_type, name_pattern, kind, speed_mbps, media, qty, seq_start)
+			VALUES (?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(device_type, name_pattern, kind, speed_mbps) DO NOTHING`,
+			t.deviceType, t.pattern, t.kind, t.speed, t.media, t.qty, t.seqStart)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }

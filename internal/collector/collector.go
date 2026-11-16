@@ -132,8 +132,11 @@ func (e *Engine) CollectDevice(deviceID int64) error {
 	}
 
 	// 2. 如果配置了 SSH，或者带外未完全获取到系统/硬件信息，通过 SSH 补充探测
+	var sshPortList []model.DevicePort
 	if dev.MgmtIP != "" && cred != nil && cred.SSHUser != "" {
-		_ = collectSSH(dev, cred, sshSecret, telemetry)
+		_ = collectSSH(dev, cred, sshSecret, telemetry, func(c *ssh.Client) {
+			sshPortList = readSSHPorts(c)
+		})
 	}
 
 	// 3. 如果依然未连通，执行基础 TCP 探测确认存活
@@ -169,6 +172,20 @@ func (e *Engine) CollectDevice(deviceID int64) error {
 			telemetry.HealthStatus = "critical"
 		}
 	}
+
+	// 4. 网口清单同步（全部只读）：Redfish 优先，SSH/OS 视图回退
+	func() {
+		var ports []model.DevicePort
+		if dev.BmcIP != "" && cred != nil && (cred.BmcProtocol == "redfish" || cred.BmcProtocol == "") {
+			ports = redfishPorts(dev, cred, bmcPass)
+		}
+		if len(ports) == 0 {
+			ports = sshPortList
+		}
+		if len(ports) > 0 {
+			_, _ = e.repo.UpsertCollectedPorts(deviceID, ports)
+		}
+	}()
 
 	return e.repo.UpdateTelemetry(telemetry)
 }
@@ -703,7 +720,7 @@ func collectIPMIPing(dev *model.Device, cred *model.DeviceCredential, t *model.D
 	return nil
 }
 
-func collectSSH(dev *model.Device, cred *model.DeviceCredential, secret string, t *model.DeviceTelemetry) error {
+func collectSSH(dev *model.Device, cred *model.DeviceCredential, secret string, t *model.DeviceTelemetry, onConnected func(*ssh.Client)) error {
 	port := cred.SSHPort
 	if port <= 0 {
 		port = 22
@@ -741,6 +758,9 @@ func collectSSH(dev *model.Device, cred *model.DeviceCredential, secret string, 
 	t.OnlineStatus = "online"
 	if t.PowerState == "unknown" {
 		t.PowerState = "on"
+	}
+	if onConnected != nil {
+		onConnected(client)
 	}
 
 	// 针对不同类型设备执行特征探针
