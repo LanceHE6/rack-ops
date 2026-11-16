@@ -1,4 +1,4 @@
-import { User, RoomRow, Rack, Device, AuditLog, LayoutApplyPayload, Tag, DevicePort, CablingLinkRow, PortSummaryEntry } from '../types';
+import { User, RoomRow, Rack, Device, AuditLog, LayoutApplyPayload, Tag, DevicePort, CablingLinkRow, PortSummaryEntry, PortGeom } from '../types';
 
 const TOKEN_KEY = 'rackops_jwt_token';
 
@@ -129,6 +129,7 @@ export const api = {
   portSummary: () => request<Record<string, PortSummaryEntry>>('/api/v1/ports/summary'),
   listPortTemplates: () => request<any[]>('/api/v1/port-templates'),
 
+  listAllPorts: () => request<PortGeom[]>('/api/v1/ports/all'),
   listLinks: (params: { row_id?: number; rack_id?: number; device_id?: number; only_external?: boolean; status?: string } = {}) => {
     const qs = new URLSearchParams();
     if (params.row_id) qs.set('row_id', String(params.row_id));

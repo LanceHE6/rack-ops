@@ -202,6 +202,24 @@ export interface DevicePort {
 }
 
 /** 接线清单行 */
+/** 3D 视图端口几何：端口 + 设备/机柜位置 */
+export interface PortGeom {
+  id: number;
+  device_id: number;
+  device_name: string;
+  device_type: string;
+  rack_id: number;
+  start_u: number;
+  u_height: number;
+  total_u: number;
+  name: string;
+  kind: string;
+  media: string;
+  seq: number;
+  link_status: string;
+  speed_mbps: number;
+}
+
 export interface CablingLinkRow {
   id: number;
   status: string;

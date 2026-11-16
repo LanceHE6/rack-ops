@@ -346,12 +346,12 @@ func (r *Repository) PortSummaries() (map[int64]model.PortSummary, error) {
 
 // LinkRow 接线清单行（两端信息）
 type LinkRow struct {
-	ID          int64    `json:"id"`
-	Status      string   `json:"status"`
-	CableKind   string   `json:"cable_kind"`
-	CableLabel  string   `json:"cable_label"`
-	LengthM     *float64 `json:"length_m,omitempty"`
-	Note        string   `json:"note"`
+	ID         int64    `json:"id"`
+	Status     string   `json:"status"`
+	CableKind  string   `json:"cable_kind"`
+	CableLabel string   `json:"cable_label"`
+	LengthM    *float64 `json:"length_m,omitempty"`
+	Note       string   `json:"note"`
 
 	APortID     int64  `json:"a_port_id"`
 	APortName   string `json:"a_port_name"`
@@ -386,11 +386,11 @@ type LinkRow struct {
 }
 
 type LinkFilter struct {
-	RowID       int64
-	RackID      int64
-	DeviceID    int64
+	RowID        int64
+	RackID       int64
+	DeviceID     int64
 	OnlyExternal bool
-	Status      string
+	Status       string
 }
 
 func (r *Repository) ListLinks(f LinkFilter) ([]LinkRow, error) {
@@ -642,4 +642,48 @@ func (r *Repository) UpsertCollectedPorts(deviceID int64, ports []model.DevicePo
 		return n, err
 	}
 	return n, nil
+}
+
+// PortGeomRow 3D 视图渲染端口所需的几何信息（端口 + 设备 + 机柜）
+type PortGeomRow struct {
+	ID         int64  `json:"id"`
+	DeviceID   int64  `json:"device_id"`
+	DeviceName string `json:"device_name"`
+	DeviceType string `json:"device_type"`
+	RackID     int64  `json:"rack_id"`
+	StartU     int    `json:"start_u"`
+	UHeight    int    `json:"u_height"`
+	TotalU     int    `json:"total_u"`
+	Name       string `json:"name"`
+	Kind       string `json:"kind"`
+	Media      string `json:"media"`
+	Seq        int    `json:"seq"`
+	SpeedMbps  int    `json:"speed_mbps"`
+	LinkStatus string `json:"link_status"`
+}
+
+// ListAllPorts 返回全部端口及其所属设备/机柜几何信息（3D 视图按网卡建模端口用）
+func (r *Repository) ListAllPorts() ([]PortGeomRow, error) {
+	rows, err := r.db.Query(`
+		SELECT p.id, p.device_id, d.name, COALESCE(d.type, 'other'), r.id, d.start_u, d.u_height, r.total_u,
+		       p.name, p.kind, COALESCE(p.media, ''), COALESCE(p.seq, 0), COALESCE(p.link_status, 'unknown'),
+		       COALESCE(p.speed_mbps, 0)
+		FROM device_ports p
+		JOIN devices d ON d.id = p.device_id
+		JOIN racks r ON r.id = d.rack_id
+		ORDER BY p.device_id, p.seq, p.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []PortGeomRow{}
+	for rows.Next() {
+		var x PortGeomRow
+		if err := rows.Scan(&x.ID, &x.DeviceID, &x.DeviceName, &x.DeviceType, &x.RackID, &x.StartU, &x.UHeight, &x.TotalU,
+			&x.Name, &x.Kind, &x.Media, &x.Seq, &x.LinkStatus, &x.SpeedMbps); err != nil {
+			return nil, err
+		}
+		out = append(out, x)
+	}
+	return out, rows.Err()
 }

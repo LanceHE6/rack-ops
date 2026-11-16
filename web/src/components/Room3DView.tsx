@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { RoomRow, Rack, Device, CablingLinkRow } from '../types';
+import { RoomRow, Rack, Device, CablingLinkRow, PortGeom } from '../types';
 import { Chip } from '@heroui/react';
 import { Search } from 'lucide-react';
 import { useTheme } from '../useTheme';
@@ -19,6 +19,8 @@ interface Props {
   cables?: CablingLinkRow[];
   /** 是否显示全部跳线（默认只看与当前关注对象相关的） */
   showAllCables?: boolean;
+  /** 全部端口（含设备/机柜几何），用于按网卡在设备背板建模端口 */
+  ports?: PortGeom[];
   onSelectRack: (rack: Rack) => void;
   onSelectDevice: (rack: Rack, device: Device) => void;
 }
@@ -78,6 +80,7 @@ export function Room3DView({
   autoFocusRackId,
   cables,
   showAllCables,
+  ports,
   onSelectRack,
   onSelectDevice,
 }: Props) {
@@ -88,6 +91,7 @@ export function Room3DView({
   const [hoveredRack, setHoveredRack] = useState<Rack | null>(null);
   const [hoveredDevice, setHoveredDevice] = useState<PanelDevice | null>(null);
   const [hoveredCable, setHoveredCable] = useState<{ link: CablingLinkRow; x: number; y: number } | null>(null);
+  const [hoveredPort, setHoveredPort] = useState<{ port: PortGeom; x: number; y: number } | null>(null);
   const [webglFailed, setWebglFailed] = useState(false);
 
   // 搜索命中的设备：即使没有悬停，也显示一份信息面板（跟随设备块位置）
@@ -123,8 +127,10 @@ export function Room3DView({
     positionPanel: () => void;
     applyFocus: (rowId: number | null) => void;
     setCables: (list: CablingLinkRow[]) => void;
+    setPorts: (list: PortGeom[]) => void;
   } | null>(null);
   const cablesRef = useRef<CablingLinkRow[]>([]);
+  const portsRef = useRef<PortGeom[]>([]);
   const focusRef = useRef<number | null>(null);
   focusRef.current = focusRowId;
   const highlightRef = useRef<number | null | undefined>(null);
@@ -137,6 +143,14 @@ export function Room3DView({
   useEffect(() => {
     renderApiRef.current?.applyFocus(focusRowId);
   }, [focusRowId]);
+
+  // 端口建模：按网卡在设备背板生成端口网格
+  useEffect(() => {
+    portsRef.current = ports || [];
+    renderApiRef.current?.setPorts(portsRef.current);
+    // 端口坐标是跳线的锚点，端口重建后要重画一次线
+    renderApiRef.current?.setCables(cablesRef.current);
+  }, [ports]);
 
   // 跳线可见性：默认只画与关注对象（高亮设备/机柜）相关的链路，另有“全部显示”开关
   useEffect(() => {
@@ -216,7 +230,6 @@ export function Room3DView({
     const rackW = 0.6;
     const rackH = 2.0;
     const rackD = 0.85;
-    const TRAY_Y = rackH + 0.12;   // 柜顶走线桥架高度
     // 平面图坐标以「机柜位」为单位，1 格 = 600mm
     const CELL_M = 0.6;
 
@@ -394,55 +407,6 @@ export function Room3DView({
       });
     });
 
-    // ---------- 柜顶走线桥架：梯式（双纵梁 + 横档），跳线沿它水平敷设 ----------
-    const trayMat = new THREE.MeshStandardMaterial({
-      color: light ? 0xb8c4d4 : 0x2c3a50,
-      metalness: 0.55,
-      roughness: 0.5,
-    });
-    disposables.push(trayMat);
-    const Y_AXIS = new THREE.Vector3(0, 1, 0);
-    rows.forEach((row) => {
-      const racks = row.racks || [];
-      if (!racks.length) return;
-      const ang = FRONT_DIR_ANGLE[row.front_dir || 'up'] ?? Math.PI;
-      const rear = new THREE.Vector3(Math.sin(ang), 0, Math.cos(ang));
-      const xs = racks.map((rk) => (row.pos_x + rk.rel_x - centerGX) * CELL_M + rackW / 2);
-      const zs = racks.map((rk) => (row.pos_y + rk.rel_y - centerGZ) * CELL_M + rackD / 2);
-      const minX = Math.min(...xs) - rackW / 2 - 0.05;
-      const maxX = Math.max(...xs) + rackW / 2 + 0.05;
-      const cx = (minX + maxX) / 2;
-      const cz = zs.reduce((a, b) => a + b, 0) / zs.length;
-      const trayLen = Math.max(maxX - minX, 0.5);
-      const off = rackD / 2 + 0.07;
-      const tx = cx + rear.x * off;
-      const tz = cz + rear.z * off;
-
-      // 两根纵梁
-      const railGeo = new THREE.BoxGeometry(trayLen, 0.055, 0.016);
-      for (const side of [-0.13, 0.13]) {
-        const local = new THREE.Vector3(0, 0, side).applyAxisAngle(Y_AXIS, ang);
-        const rail = new THREE.Mesh(railGeo, trayMat);
-        rail.position.set(tx + local.x, TRAY_Y - 0.02, tz + local.z);
-        rail.rotation.y = ang;
-        scene.add(rail);
-      }
-      disposables.push(railGeo);
-
-      // 横档（每 12cm 一根）
-      const nRungs = Math.max(2, Math.min(80, Math.floor(trayLen / 0.12)));
-      const rungGeo = new THREE.BoxGeometry(0.018, 0.012, 0.27);
-      for (let i = 0; i < nRungs; i++) {
-        const t = (i + 0.5) / nRungs - 0.5;
-        const q = new THREE.Vector3(t * trayLen, 0, 0).applyAxisAngle(Y_AXIS, ang);
-        const rung = new THREE.Mesh(rungGeo, trayMat);
-        rung.position.set(tx + q.x, TRAY_Y - 0.045, tz + q.z);
-        rung.rotation.y = ang;
-        scene.add(rung);
-      }
-      disposables.push(rungGeo);
-    });
-
     // 多排遮挡：可只看某一排——其余排整体隐藏（含设备与编号标签），相机自动贴合该排范围
     const fitRow = (rowId: number | null) => {
       const sel = rowId ? entries.filter((e) => e.rowId === rowId) : entries;
@@ -523,6 +487,13 @@ export function Room3DView({
       return entry ? { entry, dist: hits[0].distance } : null;
     };
 
+    const pickPortDist = (e: MouseEvent): { id: number; dist: number } | null => {
+      if (!portPicks.length) return null;
+      castFrom(e);
+      const hits = raycaster.intersectObjects(portPicks, false);
+      return hits.length ? { id: hits[0].object.userData.portId as number, dist: hits[0].distance } : null;
+    };
+
     const pickCableDist = (e: MouseEvent): { id: number; dist: number } | null => {
       if (!pickTubes.length) return null;
       castFrom(e);
@@ -533,6 +504,25 @@ export function Room3DView({
     const onMove = (e: MouseEvent) => {
       const devHit = pickDeviceDist(e);
       const cableHit = pickCableDist(e);
+      const portHit = pickPortDist(e);
+      const rect0 = renderer.domElement.getBoundingClientRect();
+
+      // 端口最优先：端口是实体的建模口，命中就给端口信息
+      if (portHit && (!cableHit || portHit.dist <= cableHit.dist) && (!devHit || portHit.dist <= devHit.dist)) {
+        const info = portInfo.get(portHit.id);
+        if (info) {
+          setHoveredPort({ port: info, x: e.clientX - rect0.left, y: e.clientY - rect0.top });
+          setCableHover(null);
+          hoveredDevId = null;
+          hoveredDevIdRef.current = null;
+          setHoveredDevice(null);
+          setHoveredRack(null);
+          hovered = null;
+          renderer.domElement.style.cursor = 'pointer';
+          return;
+        }
+      }
+      setHoveredPort(null);
       // 跳线明显更靠前（差 3cm 以上）时优先响应跳线，否则设备优先
       const preferCable = cableHit != null && (!devHit || cableHit.dist < devHit.dist - 0.03);
 
@@ -592,6 +582,7 @@ export function Room3DView({
       setHoveredRack(null);
       setHoveredDevice(null);
       setCableHover(null);
+      setHoveredPort(null);
     };
     renderer.domElement.addEventListener('pointerleave', onLeave);
 
@@ -623,42 +614,197 @@ export function Room3DView({
       panelEl.style.top = `${Math.round(py)}px`;
       panelEl.style.opacity = '1';
     };
-    // ---------- 端口跳线：出线口 → 竖向理线 → 柜顶桥架 → 对端柜顶 → 对端端口 ----------
+    // ---------- 网口建模 + 跳线：按网卡在设备背板生成端口，端口之间直接连线 ----------
+    const portGroup = new THREE.Group();
+    portGroup.name = 'ports';
+    scene.add(portGroup);
     const cableGroup = new THREE.Group();
     cableGroup.name = 'cables';
     scene.add(cableGroup);
-    const OUT_D = 0.13;            // 出线伸出柜体背面距离
-    const pickTubes: THREE.Mesh[] = [];
+
+    const portMeshes = new Map<number, THREE.Mesh>();      // portId -> 拾取用网格
+    const portPicks: THREE.Mesh[] = [];
+    const portAnchor = new Map<number, { p: THREE.Vector3; n: THREE.Vector3 }>();
+    const portInfo = new Map<number, PortGeom>();
     const cableMats = new Map<number, THREE.MeshStandardMaterial>();
     const cableById = new Map<number, CablingLinkRow>();
+    const pickTubes: THREE.Mesh[] = [];
     let hoveredCableId: number | null = null;
 
-    // 端口在机柜局部坐标系里的位置：面板宽 482.6mm 内按 seq 均分，Y 取设备 U 位中心，Z 在设备背面（走线侧）
-    const portWorld = (entry: RackEntry, startU: number, uHeight: number, seq: number, count: number) => {
-      const totalU = entry.rack.total_u || 42;
-      const uBase = 0.05;
-      const uH = (rackH - uBase - 0.04) / totalU;
-      const panelW = 0.4826;
-      const n = Math.max(count || 1, 1);
-      const sIdx = Math.min(Math.max(seq || 1, 1), n);
-      const x = -panelW / 2 + panelW * ((sIdx - 0.5) / n);
-      const y = uBase + (startU - 1 + uHeight / 2) * uH;
-      const z = -(rackD / 2 - 0.05);
-      entry.group.updateWorldMatrix(true, false);
-      return entry.group.localToWorld(new THREE.Vector3(x, y, z));
+    // 与端口面板一致的网卡分组：enp94s0f3→enp94s0、eth_1_0_7→eth_1_0、NIC1f0→NIC1、GE1→GE
+    const cardOf = (name: string) => {
+      let m = name.match(/^(.*?)f\d+np\d+$/);
+      if (m) return m[1];
+      m = name.match(/^(.*?)f\d+$/);
+      if (m) return m[1];
+      m = name.match(/^(.*)_\d+$/);
+      if (m) return m[1];
+      m = name.match(/^(.*?)\d+$/);
+      if (m) return m[1];
+      return name;
     };
 
-    // 线径按介质区分：网线/铜缆粗、光纤细、DAC 最粗
+    // 端口外形尺寸（米）：电口 RJ45、光口 SFP 笼子、QSFP 更宽、LC 口更小
+    // 真实网口只有 1~2cm 宽，在这个尺度下几乎看不见，统一按 1.5 倍放大以便辨识
+    const PORT_SCALE = 1.5;
+    const portSize = (kind: string) => {
+      const k = (() => {
+        switch (kind) {
+          case 'rj45':
+            return { w: 0.0162, h: 0.0084, d: 0.0065, metal: false };
+          case 'qsfp':
+          case 'qsfp28':
+            return { w: 0.0195, h: 0.0088, d: 0.014, metal: true };
+          case 'lc':
+            return { w: 0.0105, h: 0.0072, d: 0.009, metal: true };
+          case 'sfp':
+          case 'sfp_plus':
+          case 'sfp28':
+            return { w: 0.0142, h: 0.0076, d: 0.012, metal: true };
+          default:
+            return { w: 0.0132, h: 0.0074, d: 0.008, metal: false };
+        }
+      })();
+      return { w: k.w * PORT_SCALE, h: k.h * PORT_SCALE, d: k.d * PORT_SCALE, metal: k.metal };
+    };
+
+    const portCageMat = new THREE.MeshStandardMaterial({ color: 0x93a3b8, metalness: 0.92, roughness: 0.34 });
+    const portPlasticMat = new THREE.MeshStandardMaterial({ color: 0x1a222e, metalness: 0.25, roughness: 0.7 });
+    const portCavityMat = new THREE.MeshStandardMaterial({ color: 0x05080e, metalness: 0.1, roughness: 0.9 });
+    disposables.push(portCageMat, portPlasticMat, portCavityMat);
+
+    // 设备背板上按网卡建模端口：每张网卡占一条横向带，带内端口依次排开
+    const setPorts = (list: PortGeom[]) => {
+      for (const child of [...portGroup.children]) {
+        portGroup.remove(child);
+        child.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          mesh.geometry?.dispose?.();
+        });
+      }
+      portPicks.length = 0;
+      portMeshes.clear();
+      portAnchor.clear();
+      portInfo.clear();
+      if (!list.length) return;
+      // 端口网格较重（每个端口 4 个 mesh），超量时截断，避免上千台设备时卡死
+      const MAX_PORTS = 1500;
+      const capped = list.length > MAX_PORTS ? list.slice(0, MAX_PORTS) : list;
+
+      const byRack = new Map<number, RackEntry>();
+      for (const en of entries) byRack.set(en.rack.id, en);
+
+      const byDevice = new Map<number, PortGeom[]>();
+      for (const pt of capped) {
+        const arr = byDevice.get(pt.device_id);
+        if (arr) arr.push(pt);
+        else byDevice.set(pt.device_id, [pt]);
+      }
+
+      for (const [devId, ports] of byDevice) {
+        const entry = byRack.get(ports[0].rack_id);
+        if (!entry) continue;
+        const totalU = ports[0].total_u || 42;
+        const uBase = 0.05;
+        const uH = (rackH - uBase - 0.04) / totalU;
+        const startU = ports[0].start_u;
+        const uHgt = ports[0].u_height || 1;
+        const yBot = uBase + (startU - 1) * uH + 0.004;
+        const yTop = uBase + (startU - 1 + uHgt) * uH - 0.004;
+        const panelW = 0.4826;
+        // 设备后表面：与场景里设备模型的进深一致（交换机 0.45、存储 0.8、服务器 0.72、其它 0.6）
+        const dtype = ports[0].device_type || 'other';
+        const devD = dtype === 'switch' ? 0.45 : dtype === 'storage' ? Math.min(rackD - 0.05, 0.8) : dtype === 'server' ? 0.72 : 0.6;
+        const zBack = rackD / 2 - devD - 0.05 + 0.002;
+        entry.group.updateWorldMatrix(true, false);
+
+        // 按网卡分组
+        const cards = new Map<string, PortGeom[]>();
+        for (const pt of ports) {
+          const k = cardOf(pt.name);
+          const arr = cards.get(k);
+          if (arr) arr.push(pt);
+          else cards.set(k, [pt]);
+        }
+        const cardKeys = [...cards.keys()].sort();
+        const bandH = (yTop - yBot) / Math.max(cardKeys.length, 1);
+
+        cardKeys.forEach((ck, ci) => {
+          const group = cards.get(ck)!;
+          group.sort((a, b) => a.seq - b.seq || a.id - b.id);
+          const size = portSize(group[0].kind);
+          const n = group.length;
+          const gap = Math.min(size.w * 1.9, panelW / Math.max(n, 1));
+          const totalW = gap * n;
+          const yCenter = yTop - bandH * (ci + 0.5);
+          const localY = yCenter;
+          // 设备局部坐标 → 世界坐标（机柜分组带旋转）
+          const toWorld = (x: number, y: number, z: number) =>
+            entry.group.localToWorld(new THREE.Vector3(x, y, z));
+
+          const mkPort = (pt: PortGeom, x: number) => {
+            const cage = new THREE.Mesh(
+              new THREE.BoxGeometry(size.w, size.h, size.d),
+              size.metal ? portCageMat : portPlasticMat
+            );
+            cage.position.copy(toWorld(x, localY, zBack - size.d / 2));
+            cage.quaternion.copy(entry.group.quaternion);
+            portGroup.add(cage);
+            // 口内空腔
+            const cavity = new THREE.Mesh(
+              new THREE.BoxGeometry(size.w * 0.72, size.h * 0.5, size.d * 0.5),
+              portCavityMat
+            );
+            cavity.position.copy(toWorld(x, localY, zBack - size.d * 0.75));
+            cavity.quaternion.copy(entry.group.quaternion);
+            portGroup.add(cavity);
+            // 状态小灯：已连线绿、未连线灰
+            const ledColor = pt.link_status === 'up' ? 0x22c55e : 0x1e293b;
+            const led = new THREE.Mesh(
+              new THREE.BoxGeometry(0.0026, 0.0026, 0.0015),
+              new THREE.MeshBasicMaterial({ color: ledColor })
+            );
+            led.position.copy(toWorld(x + size.w * 0.42, localY + size.h * 0.42, zBack - size.d));
+            led.quaternion.copy(entry.group.quaternion);
+            portGroup.add(led);
+            // 拾取用（比端口略大）
+            const pickBox = new THREE.Mesh(
+              new THREE.BoxGeometry(size.w * 1.3, size.h * 1.6, size.d * 1.6),
+              new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+            );
+            pickBox.position.copy(cage.position);
+            pickBox.quaternion.copy(entry.group.quaternion);
+            pickBox.userData.portId = pt.id;
+            portGroup.add(pickBox);
+            portPicks.push(pickBox);
+            portMeshes.set(pt.id, pickBox);
+            const normal = new THREE.Vector3(0, 0, -1).applyQuaternion(entry.group.quaternion).normalize();
+            portInfo.set(pt.id, pt);
+            portAnchor.set(pt.id, {
+              p: toWorld(x, localY, zBack - size.d),
+              n: normal,
+            });
+            return cage;
+          };
+
+          group.forEach((pt, i) => {
+            const x = -(totalW - gap) / 2 + gap * i;
+            mkPort(pt, x);
+          });
+        });
+      }
+    };
+
+    // 线缆颜色/线径按介质
     const mediaRadius = (kind: string) => {
-      // 按真实线径比例放大到“看得见”的量级：DAC/网线粗、光纤细
       switch (kind) {
-        case 'dac': return 0.019;
-        case 'cat6a': return 0.016;
-        case 'cat6': return 0.015;
-        case 'mpo': return 0.013;
+        case 'dac': return 0.0052;
+        case 'cat6a': return 0.0044;
+        case 'cat6': return 0.004;
+        case 'mpo': return 0.0034;
         case 'om3':
-        case 'om4': return 0.0085;
-        default: return 0.014;
+        case 'om4': return 0.0026;
+        default: return 0.0038;
       }
     };
 
@@ -672,6 +818,7 @@ export function Room3DView({
       return 0x94a3b8;
     };
 
+    // 端口到端口直接连线：出线口小段直线 + 中段自然外扩，不借助桥架
     const setCables = (list: CablingLinkRow[]) => {
       for (const child of [...cableGroup.children]) {
         cableGroup.remove(child);
@@ -690,54 +837,35 @@ export function Room3DView({
       setHoveredCable(null);
       if (!list.length) return;
 
-      const byRack = new Map<number, RackEntry>();
-      for (const en of entries) byRack.set(en.rack.id, en);
-
-      // 同一对机柜之间的多条链路在桥架上并排成束，观感更接近真实线束
-      const pairKey = (l: CablingLinkRow) =>
-        `${Math.min(l.a_rack_id, l.b_rack_id ?? 0)}-${Math.max(l.a_rack_id, l.b_rack_id ?? 0)}`;
-      const pairTotal = new Map<string, number>();
-      for (const l of list) pairTotal.set(pairKey(l), (pairTotal.get(pairKey(l)) || 0) + 1);
-      const pairSeen = new Map<string, number>();
+      // 同一对机柜的链路稍微错开，避免完全重叠
+      const laneOf = (id: number) => (((id * 37) % 5) - 2) * 0.012;
 
       for (const l of list) {
-        const ra = byRack.get(l.a_rack_id);
-        const rb = l.b_rack_id ? byRack.get(l.b_rack_id) : undefined;
-        if (!ra || !rb) continue;
-        const pA = portWorld(ra, l.a_start_u, l.a_u_height, l.a_port_seq, l.a_port_count);
-        const pB = portWorld(rb, l.b_start_u, l.b_u_height, l.b_port_seq, l.b_port_count);
-        const nA = new THREE.Vector3(0, 0, -1).applyQuaternion(ra.group.quaternion).normalize();
-        const nB = new THREE.Vector3(0, 0, -1).applyQuaternion(rb.group.quaternion).normalize();
-
-        // 出线口：先垂直柜背面拉出 OUT_D，再沿柜后竖向理线到柜顶桥架
-        const a1 = pA.clone().add(nA.clone().multiplyScalar(OUT_D));
-        const b1 = pB.clone().add(nB.clone().multiplyScalar(OUT_D));
+        const a = portAnchor.get(l.a_port_id);
+        const b = l.b_port_id ? portAnchor.get(l.b_port_id) : null;
+        if (!a || !b) continue;
         const radius = mediaRadius(l.cable_kind);
-        const aTop = new THREE.Vector3(a1.x, TRAY_Y - 0.036 + radius, a1.z);
-        const bTop = new THREE.Vector3(b1.x, TRAY_Y - 0.036 + radius, b1.z);
-        // 桥架上按链路 id 做一点横向错位，避免所有线完全重叠成一根
-        const dirXZ = new THREE.Vector3().subVectors(bTop, aTop);
-        if (dirXZ.lengthSq() < 1e-6) dirXZ.set(0.01, 0, 0);
-        const side = new THREE.Vector3(-dirXZ.z, 0, dirXZ.x).normalize();
-        const pk = pairKey(l);
-        const seqInPair = pairSeen.get(pk) || 0;
-        pairSeen.set(pk, seqInPair + 1);
-        const totalInPair = pairTotal.get(pk) || 1;
-        const lane = (seqInPair - (totalInPair - 1) / 2) * 0.03;   // 成束并排，居中展开
-        const aMid = aTop.clone().add(side.clone().multiplyScalar(lane));
-        const bMid = bTop.clone().add(side.clone().multiplyScalar(lane));
-
-        const curve = new THREE.CatmullRomCurve3([pA, a1, aTop, aMid, bMid, bTop, b1, pB], false, 'catmullrom', 0.2);
         const color = cableColor(l.cable_kind, l.status);
-        const geo = new THREE.TubeGeometry(curve, 110, radius, 12, false);
-        const mat = new THREE.MeshPhysicalMaterial({
+
+        // 插头先沿网口轴线直出 2.5cm，再开始弯曲；中段按跨距自然下垂
+        const o1 = a.p.clone().add(a.n.clone().multiplyScalar(0.025));
+        const o2 = b.p.clone().add(b.n.clone().multiplyScalar(0.025));
+        const mid = o1.clone().add(o2).multiplyScalar(0.5);
+        const outward = a.n.clone().add(b.n).normalize();
+        if (outward.lengthSq() < 0.1) outward.set(0, 0, 1);
+        mid.add(outward.multiplyScalar(0.1));
+        const lane = laneOf(l.id);
+        mid.add(new THREE.Vector3(-outward.z, 0, outward.x).multiplyScalar(lane));
+        const span = o1.distanceTo(o2);
+        mid.y -= Math.min(0.32, span * 0.16);   // 跳线自重下垂
+
+        const curve = new THREE.CatmullRomCurve3([a.p, o1, mid, o2, b.p], false, 'catmullrom', 0.3);
+        const geo = new THREE.TubeGeometry(curve, 64, radius, 10, false);
+        const mat = new THREE.MeshStandardMaterial({
           color,
-          emissive: new THREE.Color(color).multiplyScalar(0.1),
-          emissiveIntensity: 1,
-          roughness: 0.38,
-          metalness: 0.25,
-          clearcoat: 1,
-          clearcoatRoughness: 0.12,
+          emissive: new THREE.Color(color).multiplyScalar(0.12),
+          roughness: 0.4,
+          metalness: 0.2,
         });
         const tube = new THREE.Mesh(geo, mat);
         tube.renderOrder = 4;
@@ -746,21 +874,17 @@ export function Room3DView({
         cableMats.set(l.id, mat);
         cableById.set(l.id, l);
 
-        // 端口出线护套（短圆柱，沿出线法线方向）
-        for (const [p, n] of [[pA, nA], [pB, nB]] as Array<[THREE.Vector3, THREE.Vector3]>) {
-          const boot = new THREE.Mesh(
-            new THREE.CylinderGeometry(radius * 1.9, radius * 1.5, 0.05, 8),
-            mat
-          );
-          boot.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n.clone().normalize());
-          boot.position.copy(p).add(n.clone().multiplyScalar(0.022));
-          boot.renderOrder = 5;
-          cableGroup.add(boot);
+        // 两端插头：沿网口轴线的一小段，视觉上像真的插进去了
+        for (const [anchor] of [[a], [b]] as Array<[typeof a]>) {
+          const plug = new THREE.Mesh(new THREE.BoxGeometry(radius * 2.6, radius * 2.2, 0.018), mat);
+          plug.position.copy(anchor.p).add(anchor.n.clone().multiplyScalar(0.011));
+          plug.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), anchor.n.clone().normalize());
+          plug.renderOrder = 5;
+          cableGroup.add(plug);
         }
 
-        // 拾取用的透明粗管：细线本身太难命中
         const pick = new THREE.Mesh(
-          new THREE.TubeGeometry(curve, 40, Math.max(radius * 4, 0.045), 5, false),
+          new THREE.TubeGeometry(curve, 40, Math.max(radius * 3, 0.025), 5, false),
           new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
         );
         pick.userData.linkId = l.id;
@@ -770,13 +894,6 @@ export function Room3DView({
     };
 
     // 悬停跳线：加亮该线并给出两端端口信息
-    const pickCable = (e: MouseEvent): number | null => {
-      if (!pickTubes.length) return null;
-      castFrom(e);
-      const hits = raycaster.intersectObjects(pickTubes, false);
-      return hits.length ? (hits[0].object.userData.linkId as number) : null;
-    };
-
     const setCableHover = (id: number | null, client?: { x: number; y: number }) => {
       if (id === hoveredCableId) {
         if (id != null && client) setHoveredCable((prev) => (prev ? { ...prev, x: client.x, y: client.y } : prev));
@@ -789,7 +906,7 @@ export function Room3DView({
       hoveredCableId = id;
       if (id != null) {
         const mat = cableMats.get(id);
-        if (mat) mat.emissiveIntensity = 2.6;
+        if (mat) mat.emissiveIntensity = 3;
         const link = cableById.get(id);
         if (link && client) setHoveredCable({ link, x: client.x, y: client.y });
       } else {
@@ -842,7 +959,8 @@ export function Room3DView({
         },
       };
     }
-    renderApiRef.current = { positionPanel, applyFocus, setCables };
+    renderApiRef.current = { positionPanel, applyFocus, setCables, setPorts };
+    setPorts(portsRef.current);
     setCables(cablesRef.current);
     controls.addEventListener('change', positionPanel);
 
@@ -1053,6 +1171,23 @@ export function Room3DView({
           ))}
         </div>
       </div>
+
+      {hoveredPort && (
+        <div
+          className="absolute z-30 pointer-events-none rounded-md border border-emerald-500/50 bg-slate-900/95 px-2.5 py-1.5 shadow-xl"
+          style={{ left: hoveredPort.x + 14, top: hoveredPort.y + 14 }}
+        >
+          <div className="text-[11px] font-mono text-emerald-300 leading-snug">
+            {hoveredPort.port.device_name} · {hoveredPort.port.name}
+          </div>
+          <div className="text-[10px] text-slate-400 mt-0.5">
+            {hoveredPort.port.kind.toUpperCase()}
+            {hoveredPort.port.speed_mbps ? ` · ${hoveredPort.port.speed_mbps >= 1000 ? `${hoveredPort.port.speed_mbps / 1000}G` : `${hoveredPort.port.speed_mbps}M`}` : ''}
+            {hoveredPort.port.media === 'fiber' ? ' · 光口' : ' · 电口'}
+            {hoveredPort.port.link_status === 'up' ? ' · 已连线' : ' · 空闲'}
+          </div>
+        </div>
+      )}
 
       {hoveredCable && (
         <div

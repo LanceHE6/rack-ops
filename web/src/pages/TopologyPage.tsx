@@ -18,7 +18,7 @@ import {
   LayoutGrid,
   Cable,
 } from 'lucide-react';
-import { RoomRow, Rack, Device, User, LayoutApplyPayload, CablingLinkRow } from '../types';
+import { RoomRow, Rack, Device, User, LayoutApplyPayload, CablingLinkRow, PortGeom } from '../types';
 import { api } from '../api/client';
 import { FloorPlan2D } from '../components/FloorPlan2D';
 import { RowView } from '../components/RowView';
@@ -62,6 +62,7 @@ export function TopologyPage({ currentUser }: Props) {
   const [highlightDeviceId, setHighlightDeviceId] = useState<number | null>(null);
   const [autoFocusRackId, setAutoFocusRackId] = useState<number | null>(null);
   const [links, setLinks] = useState<CablingLinkRow[]>([]);
+  const [allPorts, setAllPorts] = useState<PortGeom[]>([]);
   const [showAllCables, setShowAllCables] = useState(false);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -100,10 +101,12 @@ export function TopologyPage({ currentUser }: Props) {
 
   const fetchLinks = useCallback(async () => {
     try {
-      const list = await api.listLinks({});
+      const [list, ports] = await Promise.all([api.listLinks({}), api.listAllPorts()]);
       setLinks(list || []);
+      setAllPorts(ports || []);
     } catch {
       setLinks([]);
+      setAllPorts([]);
     }
   }, []);
 
@@ -681,6 +684,7 @@ export function TopologyPage({ currentUser }: Props) {
               autoFocusRackId={autoFocusRackId}
               cables={links}
               showAllCables={showAllCables}
+              ports={allPorts}
               onSelectRack={(rk) => openRack(rk)}
               onSelectDevice={(rk, dev) => openRack(rk, dev.id)}
             />

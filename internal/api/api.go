@@ -105,6 +105,7 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 
 	// 网口与接线
 	mux.Handle("/api/v1/ports/summary", authWrapper(http.HandlerFunc(s.handlePortSummaries)))
+	mux.Handle("/api/v1/ports/all", authWrapper(http.HandlerFunc(s.handleAllPorts)))
 	mux.Handle("/api/v1/ports/", authWrapper(http.HandlerFunc(s.handlePortDetail)))
 	mux.Handle("/api/v1/port-templates", authWrapper(http.HandlerFunc(s.handlePortTemplates)))
 	mux.Handle("/api/v1/links", authWrapper(http.HandlerFunc(s.handleLinks)))

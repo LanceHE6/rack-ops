@@ -6,9 +6,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/LanceHE6/rackops/internal/auth"
 	"github.com/LanceHE6/rackops/internal/model"
 	"github.com/LanceHE6/rackops/internal/repository"
-	"github.com/LanceHE6/rackops/internal/auth"
 )
 
 // handleDevicePorts GET /devices/{id}/ports, POST /devices/{id}/ports
@@ -26,14 +26,14 @@ func (s *Server) handleDevicePorts(w http.ResponseWriter, r *http.Request, devic
 			return
 		}
 		var req struct {
-			Generate   bool                   `json:"generate"`
-			Card       *repository.PortCardSpec `json:"card"`
-			Name       string `json:"name"`
-			Kind       string `json:"kind"`
-			SpeedMbps  int    `json:"speed_mbps"`
-			Media      string `json:"media"`
-			Seq        int    `json:"seq"`
-			Note       string `json:"note"`
+			Generate  bool                     `json:"generate"`
+			Card      *repository.PortCardSpec `json:"card"`
+			Name      string                   `json:"name"`
+			Kind      string                   `json:"kind"`
+			SpeedMbps int                      `json:"speed_mbps"`
+			Media     string                   `json:"media"`
+			Seq       int                      `json:"seq"`
+			Note      string                   `json:"note"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid body: "+err.Error())
@@ -165,6 +165,20 @@ func (s *Server) handlePortSummaries(w http.ResponseWriter, r *http.Request) {
 		out[strconv.FormatInt(k, 10)] = v
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// handleAllPorts GET /ports/all → 全部端口 + 设备/机柜几何（3D 视图按网卡建模端口）
+func (s *Server) handleAllPorts(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	rows, err := s.repo.ListAllPorts()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, rows)
 }
 
 // handlePortTemplates GET /port-templates
