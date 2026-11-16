@@ -25,8 +25,10 @@ import {
   Layers,
   GripVertical,
   X,
+  User,
+  HardDrive,
 } from 'lucide-react';
-import { Rack, Device, Role } from '../types';
+import { Rack, Device, Role, DeviceTelemetry, TempReading, DiskDetail } from '../types';
 import { api } from '../api/client';
 import { DeviceModal } from './DeviceModal';
 import { WebTerminalModal } from './WebTerminalModal';
@@ -64,7 +66,6 @@ export function RackDetailDrawer({
   const [placementStartU, setPlacementStartU] = useState<number>(1);
 
   const [termOpen, setTermOpen] = useState(false);
-  const [termType, setTermType] = useState<'webssh' | 'ipmisol'>('webssh');
   const [termDevice, setTermDevice] = useState<{ id: number; name: string; ip: string } | null>(null);
 
   // U 位拖动改位：拖动交互点固定在行首（U 标签）
@@ -311,11 +312,37 @@ export function RackDetailDrawer({
                     {dev.mgmt_ip && <span>IP: {dev.mgmt_ip}</span>}
                     {dev.bmc_ip && <span>BMC: {dev.bmc_ip}</span>}
                   </div>
+                  {dev.tags && dev.tags.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                      {dev.tags.map((t) => (
+                        <span
+                          key={t.id}
+                          className="px-1.5 py-[1px] rounded text-[9px] leading-4 font-medium"
+                          style={{
+                            background: `${t.color}22`,
+                            color: t.color,
+                            border: `1px solid ${t.color}66`,
+                          }}
+                        >
+                          {t.name}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
 
             <div className="flex items-center gap-2">
+              {dev.owner && (
+                <span
+                  className="flex items-center gap-1 text-[10px] text-slate-300 bg-slate-900/80 border border-slate-700 rounded px-1.5 py-0.5 shrink-0"
+                  title={`使用人：${dev.owner}`}
+                >
+                  <User className="w-3 h-3 text-sky-400" />
+                  {dev.owner}
+                </span>
+              )}
               {dev.telemetry && (
                 <>
                   <Chip
@@ -576,24 +603,9 @@ export function RackDetailDrawer({
                     </span>
                     <div className="grid grid-cols-2 gap-2">
                       <div className="p-2 rounded bg-slate-900 border border-slate-800">
-                        <span className="text-[10px] text-slate-500 block">进风口/最高温度</span>
-                        <span className="font-mono text-sm font-bold text-amber-400">
-                          {selectedDevice.telemetry?.max_temp_c != null
-                            ? `${Math.round(selectedDevice.telemetry.max_temp_c)}°C`
-                            : '--'}
-                        </span>
-                      </div>
-                      <div className="p-2 rounded bg-slate-900 border border-slate-800">
-                        <span className="text-[10px] text-slate-500 block">磁盘健康与数量</span>
-                        <span className="font-mono text-xs font-bold text-slate-200">
-                          {selectedDevice.telemetry?.disk_count
-                            ? `${selectedDevice.telemetry.disk_count} 块可用`
-                            : '--'}
-                        </span>
-                      </div>
-                      <div className="p-2 rounded bg-slate-900 border border-slate-800">
                         <span className="text-[10px] text-slate-500 block">CPU 规格</span>
                         <span className="text-xs text-slate-200 truncate block" title={selectedDevice.telemetry?.cpu_model}>
+                          {selectedDevice.telemetry?.cpu_count ? `${selectedDevice.telemetry.cpu_count} × ` : ''}
                           {selectedDevice.telemetry?.cpu_model || '--'}
                         </span>
                       </div>
@@ -605,6 +617,12 @@ export function RackDetailDrawer({
                       </div>
                     </div>
                   </div>
+
+                  {/* 温度传感器分组显示 */}
+                  <TemperaturePanel telemetry={selectedDevice.telemetry} />
+
+                  {/* 物理磁盘明细 */}
+                  <DiskPanel telemetry={selectedDevice.telemetry} />
 
                   {/* 控制台操作入口 */}
                   <div className="space-y-2 border-t border-slate-800 pt-3">
@@ -621,7 +639,6 @@ export function RackDetailDrawer({
                           startContent={<Terminal className="w-3.5 h-3.5" />}
                           isDisabled={userRole !== 'admin'}
                           onPress={() => {
-                            setTermType('webssh');
                             setTermDevice({
                               id: selectedDevice.id,
                               name: selectedDevice.name,
@@ -635,40 +652,23 @@ export function RackDetailDrawer({
                       )}
 
                       {selectedDevice.bmc_ip && (
-                        <>
-                          <Button
-                            size="sm"
-                            variant="flat"
-                            color="secondary"
-                            className="justify-start text-xs"
-                            startContent={<Terminal className="w-3.5 h-3.5" />}
-                            isDisabled={userRole !== 'admin'}
-                            onPress={() => {
-                              setTermType('ipmisol');
-                              setTermDevice({
-                                id: selectedDevice.id,
-                                name: selectedDevice.name,
-                                ip: selectedDevice.bmc_ip,
-                              });
-                              setTermOpen(true);
-                            }}
-                          >
-                            打开 IPMI 串口终端 (SOL)
-                          </Button>
-
-                          <Button
-                            size="sm"
-                            variant="bordered"
-                            className="justify-start text-xs border-slate-700 text-slate-200"
-                            startContent={<ExternalLink className="w-3.5 h-3.5" />}
-                            isDisabled={userRole !== 'admin'}
-                            onPress={() => {
-                              window.open(`/api/v1/console/bmc-proxy/${selectedDevice.id}/`, '_blank');
-                            }}
-                          >
-                            原生 BMC / Web 控制台 (反代穿透)
-                          </Button>
-                        </>
+                        <Button
+                          size="sm"
+                          variant="bordered"
+                          className="justify-start text-xs border-slate-700 text-slate-200"
+                          startContent={<ExternalLink className="w-3.5 h-3.5" />}
+                          onPress={() => {
+                            const port = selectedDevice.credential?.bmc_port || 443;
+                            const scheme = port === 80 ? 'http' : 'https';
+                            const host =
+                              port && port !== 80 && port !== 443
+                                ? `${selectedDevice.bmc_ip}:${port}`
+                                : selectedDevice.bmc_ip;
+                            window.open(`${scheme}://${host}`, '_blank', 'noopener,noreferrer');
+                          }}
+                        >
+                          打开 BMC 控制台 ({selectedDevice.bmc_ip})
+                        </Button>
                       )}
                     </div>
                   </div>
@@ -763,9 +763,167 @@ export function RackDetailDrawer({
           deviceId={termDevice.id}
           deviceName={termDevice.name}
           ip={termDevice.ip}
-          type={termType}
         />
       )}
     </>
+  );
+}
+
+// ---- 温度传感器分组展示 ----
+
+const TEMP_GROUPS: { key: string; label: string }[] = [
+  { key: 'inlet', label: '进风口' },
+  { key: 'exhaust', label: '出风口' },
+  { key: 'cpu', label: 'CPU' },
+  { key: 'memory', label: '内存' },
+  { key: 'psu', label: '电源' },
+  { key: 'board', label: '主板' },
+  { key: 'other', label: '其他' },
+];
+
+function tempColor(v: number): string {
+  if (v >= 75) return '#f87171';
+  if (v >= 60) return '#fbbf24';
+  return '#34d399';
+}
+
+function shortTempName(name: string): string {
+  return name.length > 18 ? `${name.slice(0, 17)}…` : name;
+}
+
+function TemperaturePanel({ telemetry }: { telemetry?: DeviceTelemetry }) {
+  if (!telemetry) return null;
+  const temps: TempReading[] = telemetry.temps || [];
+
+  if (temps.length === 0) {
+    if (telemetry.max_temp_c == null && telemetry.inlet_temp_c == null) return null;
+    return (
+      <div className="space-y-2 border-t border-slate-800 pt-3">
+        <span className="font-semibold text-slate-400 block text-[11px] uppercase tracking-wider">温度</span>
+        <div className="grid grid-cols-2 gap-2">
+          <div className="p-2 rounded bg-slate-900 border border-slate-800">
+            <span className="text-[10px] text-slate-500 block">进风温度</span>
+            <span className="font-mono text-sm font-bold text-sky-300">
+              {telemetry.inlet_temp_c != null ? `${Math.round(telemetry.inlet_temp_c)}°C` : '--'}
+            </span>
+          </div>
+          <div className="p-2 rounded bg-slate-900 border border-slate-800">
+            <span className="text-[10px] text-slate-500 block">最高传感器温度</span>
+            <span className="font-mono text-sm font-bold" style={{ color: tempColor(telemetry.max_temp_c || 0) }}>
+              {telemetry.max_temp_c != null ? `${Math.round(telemetry.max_temp_c)}°C` : '--'}
+            </span>
+          </div>
+        </div>
+        <span className="text-[10px] text-slate-600 block">该设备未上报逐项传感器，仅提供汇总值</span>
+      </div>
+    );
+  }
+
+  const grouped = TEMP_GROUPS.map((g) => ({
+    ...g,
+    items: temps.filter((t) => (t.group || 'other') === g.key),
+  })).filter((g) => g.items.length > 0);
+
+  return (
+    <div className="space-y-2 border-t border-slate-800 pt-3">
+      <div className="flex items-center justify-between">
+        <span className="font-semibold text-slate-400 block text-[11px] uppercase tracking-wider">温度传感器</span>
+        <span className="text-[10px] text-slate-500 font-mono">{temps.length} 项</span>
+      </div>
+      <div className="space-y-1.5">
+        {grouped.map((g) => (
+          <div key={g.key} className="flex items-start gap-2">
+            <span className="text-[10px] text-slate-500 w-12 shrink-0 pt-1">{g.label}</span>
+            <div className="flex flex-wrap gap-1">
+              {g.items.map((t, i) => (
+                <span
+                  key={`${t.name}-${i}`}
+                  className="px-1.5 py-0.5 rounded font-mono text-[10px]"
+                  style={{
+                    color: tempColor(t.value),
+                    background: `${tempColor(t.value)}14`,
+                    border: `1px solid ${tempColor(t.value)}44`,
+                  }}
+                  title={`${t.name}${t.status ? ` · ${t.status}` : ''}`}
+                >
+                  {shortTempName(t.name)} {Math.round(t.value)}°C
+                </span>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ---- 物理磁盘明细 ----
+
+function DiskPanel({ telemetry }: { telemetry?: DeviceTelemetry }) {
+  if (!telemetry) return null;
+  const disks: DiskDetail[] = telemetry.disk_details || [];
+  if (disks.length === 0 && !telemetry.disk_count) return null;
+
+  // 按 型号+容量+介质 聚合
+  const agg = new Map<string, { model: string; size: number; media: string; count: number }>();
+  for (const d of disks) {
+    const key = `${d.model || '未知型号'}|${d.size_gb || 0}|${d.media || ''}`;
+    const cur = agg.get(key);
+    if (cur) cur.count += 1;
+    else agg.set(key, { model: d.model || '未知型号', size: d.size_gb || 0, media: d.media || '', count: 1 });
+  }
+  const rows = Array.from(agg.values());
+  const sizeText = (gb: number) => (gb >= 1000 ? `${(gb / 1000).toFixed(2)} TB` : gb > 0 ? `${gb} GB` : '--');
+
+  return (
+    <div className="space-y-2 border-t border-slate-800 pt-3">
+      <div className="flex items-center justify-between">
+        <span className="font-semibold text-slate-400 flex items-center gap-1.5 text-[11px] uppercase tracking-wider">
+          <HardDrive className="w-3.5 h-3.5 text-amber-400" />
+          物理磁盘
+        </span>
+        <span className="text-[10px] text-slate-500 font-mono">
+          {disks.length > 0 ? `${disks.length} 块` : `${telemetry.disk_count} 块`}
+        </span>
+      </div>
+      {telemetry.disk_health_summary && (
+        <div className="text-[11px] text-slate-400">{telemetry.disk_health_summary}</div>
+      )}
+      {rows.length > 0 && (
+        <div className="space-y-1">
+          {rows.map((r) => (
+            <div
+              key={`${r.model}-${r.size}-${r.media}`}
+              className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-slate-900 border border-slate-800 text-[11px]"
+            >
+              <span className="text-slate-200 truncate" title={r.model}>{r.model}</span>
+              <span className="flex items-center gap-2 shrink-0 font-mono text-slate-400">
+                {r.media && <span className="text-slate-500">{r.media}</span>}
+                <span>{sizeText(r.size)}</span>
+                <span className="text-amber-300 font-bold">× {r.count}</span>
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+      {disks.length > 0 && (
+        <details className="text-[10px] text-slate-500">
+          <summary className="cursor-pointer select-none hover:text-slate-300">查看逐块明细</summary>
+          <div className="mt-1 space-y-0.5 max-h-40 overflow-auto pr-1">
+            {disks.map((d, i) => (
+              <div key={i} className="flex items-center justify-between gap-2 font-mono">
+                <span className="truncate">{d.name || `Disk${i + 1}`}</span>
+                <span className="shrink-0">
+                  {sizeText(d.size_gb || 0)} {d.media || ''} {d.health ? `· ${d.health}` : ''}
+                </span>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+      {disks.length === 0 && (
+        <span className="text-[10px] text-slate-600 block">暂无逐块明细（由 OS 视图统计，待带外采集补齐）</span>
+      )}
+    </div>
   );
 }

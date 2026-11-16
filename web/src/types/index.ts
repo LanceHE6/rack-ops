@@ -60,6 +60,7 @@ export interface Device {
   bmc_ip: string;
   notes: string;
   owner: string;
+  tags?: Tag[];
   created_at: string;
   updated_at: string;
   rack_code?: string;
@@ -92,11 +93,38 @@ export interface DeviceTelemetry {
   cpu_count: number;
   memory_gb: number;
   disk_count: number;
+  disk_details?: DiskDetail[];
+  temps?: TempReading[];
   disk_health_summary: string;
   firmware_version: string;
   os_info: string;
   last_collected_at?: string;
   last_error: string;
+}
+
+export interface DiskDetail {
+  name?: string;
+  model?: string;
+  serial?: string;
+  size_gb?: number;
+  media?: string;
+  health?: string;
+}
+
+export interface TempReading {
+  name: string;
+  value: number;
+  group?: 'inlet' | 'exhaust' | 'cpu' | 'memory' | 'psu' | 'board' | 'other';
+  status?: string;
+}
+
+export interface Tag {
+  id: number;
+  name: string;
+  color: string;
+  device_count?: number;
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface LayoutApplyPayload {

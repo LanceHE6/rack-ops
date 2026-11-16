@@ -11,10 +11,9 @@ interface Props {
   deviceId: number;
   deviceName: string;
   ip: string;
-  type: 'webssh' | 'ipmisol';
 }
 
-export function WebTerminalModal({ isOpen, onClose, deviceId, deviceName, ip, type }: Props) {
+export function WebTerminalModal({ isOpen, onClose, deviceId, deviceName, ip }: Props) {
   const terminalRef = useRef<HTMLDivElement>(null);
   const xtermInstance = useRef<Terminal | null>(null);
   const fitAddon = useRef<FitAddon | null>(null);
@@ -46,10 +45,10 @@ export function WebTerminalModal({ isOpen, onClose, deviceId, deviceName, ip, ty
     const token = getToken() || '';
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const host = window.location.host;
-    const endpoint = type === 'webssh' ? '/api/v1/console/webssh' : '/api/v1/console/ipmisol';
+    const endpoint = '/api/v1/console/webssh';
     const wsUrl = `${protocol}//${host}${endpoint}?device_id=${deviceId}&token=${token}&cols=${term.cols}&rows=${term.rows}`;
 
-    term.writeln(`\x1b[36m[RackOps] 正在建立与 ${deviceName} (${ip}) 的 ${type === 'webssh' ? 'SSH' : 'IPMI 串口'} 终端连接...\x1b[0m\r\n`);
+    term.writeln(`\x1b[36m[RackOps] 正在建立与 ${deviceName} (${ip}) 的 SSH 会话...\x1b[0m\r\n`);
 
     const ws = new WebSocket(wsUrl);
     wsRef.current = ws;
@@ -105,7 +104,7 @@ export function WebTerminalModal({ isOpen, onClose, deviceId, deviceName, ip, ty
       xtermInstance.current = null;
       fitAddon.current = null;
     };
-  }, [isOpen, deviceId, deviceName, ip, type]);
+  }, [isOpen, deviceId, deviceName, ip]);
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} size="5xl" classNames={{ base: 'bg-slate-900 border border-slate-700 text-slate-100' }}>
@@ -114,7 +113,7 @@ export function WebTerminalModal({ isOpen, onClose, deviceId, deviceName, ip, ty
           <div className="flex items-center gap-2">
             <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
             <span className="font-semibold text-slate-200">
-              {type === 'webssh' ? 'SSH 控制台' : 'IPMI 串口终端 (SOL)'} - {deviceName} ({ip})
+              SSH 控制台 - {deviceName} ({ip})
             </span>
           </div>
         </ModalHeader>

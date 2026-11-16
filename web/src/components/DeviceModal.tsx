@@ -15,8 +15,9 @@ import {
   Autocomplete,
   AutocompleteItem,
 } from '@heroui/react';
-import { Device, DeviceType } from '../types';
-import { Grid2x2 } from 'lucide-react';
+import { Device, DeviceType, Tag } from '../types';
+import { api } from '../api/client';
+import { Grid2x2, Tag as TagIcon } from 'lucide-react';
 
 // 按设备类型给出品牌候选，型号候选再按品牌过滤；两者都允许手动输入
 const BRANDS_BY_TYPE: Record<DeviceType, string[]> = {
@@ -94,6 +95,8 @@ export function DeviceModal({
   const [bmcIP, setBmcIP] = useState('');
   const [notes, setNotes] = useState('');
   const [owner, setOwner] = useState('');
+  const [tagIDs, setTagIDs] = useState<number[]>([]);
+  const [availableTags, setAvailableTags] = useState<Tag[]>([]);
 
   // 凭据字段
   const [bmcProtocol, setBmcProtocol] = useState('redfish');
@@ -120,6 +123,7 @@ export function DeviceModal({
       setBmcIP(editingDevice.bmc_ip || '');
       setNotes(editingDevice.notes || '');
       setOwner(editingDevice.owner || '');
+      setTagIDs((editingDevice.tags || []).map((t) => t.id));
 
       if (editingDevice.credential) {
         setBmcProtocol(editingDevice.credential.bmc_protocol || 'redfish');
@@ -145,6 +149,7 @@ export function DeviceModal({
       setBmcIP('');
       setNotes('');
       setOwner('');
+      setTagIDs([]);
       setBmcProtocol('redfish');
       setBmcPort(443);
       setBmcUser('');
@@ -160,6 +165,19 @@ export function DeviceModal({
 
   const brandOptions = (type ? BRANDS_BY_TYPE[type] : []).map((b) => ({ key: b, name: b }));
   const modelOptions = modelForBrand(vendor).map((m) => ({ key: m, name: m }));
+
+  // 标签候选：打开弹窗时拉取最新列表
+  useEffect(() => {
+    if (!isOpen) return;
+    api
+      .getTags()
+      .then((list) => setAvailableTags(list))
+      .catch(() => setAvailableTags([]));
+  }, [isOpen]);
+
+  const toggleTag = (id: number) => {
+    setTagIDs((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
 
   function modelForBrand(b: string): string[] {
     const direct = MODELS_BY_BRAND[b];
@@ -212,6 +230,7 @@ export function DeviceModal({
         bmc_ip: bmcIP.trim(),
         notes: notes.trim(),
         owner: owner.trim(),
+        tag_ids: tagIDs,
         credential: {
           bmc_protocol: bmcProtocol,
           bmc_port: bmcPort,
@@ -396,6 +415,39 @@ export function DeviceModal({
                   onChange={(e) => setOwner(e.target.value)}
                   classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
                 />
+              </div>
+
+              <div className="mt-3">
+                <span className="text-xs text-slate-400 mb-1.5 flex items-center gap-1.5">
+                  <TagIcon className="w-3.5 h-3.5 text-sky-400" />
+                  设备标签（可多选，在标签管理中维护）
+                </span>
+                {availableTags.length === 0 ? (
+                  <div className="text-[11px] text-slate-500 px-2 py-1.5 rounded border border-dashed border-slate-700">
+                    暂无可用标签，可先到「标签管理」新建
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    {availableTags.map((t) => {
+                      const active = tagIDs.includes(t.id);
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => toggleTag(t.id)}
+                          className="px-2 py-1 rounded text-[11px] font-medium transition-all"
+                          style={
+                            active
+                              ? { background: `${t.color}26`, color: t.color, border: `1px solid ${t.color}` }
+                              : { background: 'transparent', color: '#94a3b8', border: '1px solid #334155' }
+                          }
+                        >
+                          {t.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               <div className="mt-3">

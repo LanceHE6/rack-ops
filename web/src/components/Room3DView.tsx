@@ -8,7 +8,15 @@ interface Props {
   rows: RoomRow[];
   devicesByRack: Record<number, Device[]>;
   highlightRackId?: number | null;
+  highlightDeviceId?: number | null;
   onSelectRack: (rack: Rack) => void;
+}
+
+interface HoverDevice {
+  device: Device;
+  rackCode: string;
+  x: number;
+  y: number;
 }
 
 const TYPE_COLOR: Record<string, number> = {
@@ -64,14 +72,18 @@ function makeFrontPanelTexture(totalU: number): THREE.CanvasTexture {
   return new THREE.CanvasTexture(c);
 }
 
-export function Room3DView({ rows, devicesByRack, highlightRackId, onSelectRack }: Props) {
+export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDeviceId, onSelectRack }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [hoveredRack, setHoveredRack] = useState<Rack | null>(null);
+  const [hoveredDevice, setHoveredDevice] = useState<HoverDevice | null>(null);
   const [webglFailed, setWebglFailed] = useState(false);
 
   const viewRef = useRef<{ pos: [number, number, number]; target: [number, number, number] } | null>(null);
   const highlightRef = useRef<number | null | undefined>(null);
   highlightRef.current = highlightRackId;
+  const highlightDevRef = useRef<number | null | undefined>(null);
+  highlightDevRef.current = highlightDeviceId;
+  const hoveredDevIdRef = useRef<number | null>(null);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -201,7 +213,15 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, onSelectRack 
       mat: THREE.MeshStandardMaterial;
       group: THREE.Group;
     }
+    interface DevEntry {
+      device: Device;
+      mesh: THREE.Mesh;
+      mat: THREE.MeshStandardMaterial;
+      base: number;
+      rackCode: string;
+    }
     const entries: RackEntry[] = [];
+    const devEntries: DevEntry[] = [];
 
     rows.forEach((row) => {
       (row.racks || []).forEach((rk) => {
@@ -259,7 +279,9 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, onSelectRack 
           });
           const strip = new THREE.Mesh(geo, dmat);
           strip.position.set(0, (dev.start_u - 1 + dev.u_height / 2) * uH, rackD / 2 + 0.03);
+          strip.userData.deviceId = dev.id;
           group.add(strip);
+          devEntries.push({ device: dev, mesh: strip, mat: dmat, base: color, rackCode: rk.code });
           disposables.push(geo, dmat);
         });
 
@@ -285,21 +307,61 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, onSelectRack 
     scene.add(ring);
     disposables.push(ringGeo, ringMat);
 
+    // 本地调试钩子：仅在 localhost 暴露，便于自动化测试计算设备块投影坐标
+    if (['localhost', '127.0.0.1'].includes(window.location.hostname)) {
+      (window as any).__rackops3d = { camera, devEntries, renderer, entries };
+    }
+
     const raycaster = new THREE.Raycaster();
     const mouse = new THREE.Vector2();
     let hovered: RackEntry | null = null;
+    let hoveredDevId: number | null = null;
 
-    const pick = (e: MouseEvent): RackEntry | null => {
+    const castFrom = (e: MouseEvent) => {
       const rect = renderer.domElement.getBoundingClientRect();
       mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(mouse, camera);
+      return rect;
+    };
+
+    const pick = (e: MouseEvent): RackEntry | null => {
+      castFrom(e);
       const hits = raycaster.intersectObjects(entries.map((en) => en.body));
       if (hits.length > 0) return entries.find((en) => en.body === hits[0].object) || null;
       return null;
     };
 
+    // 只拾取机柜正面的设备块（用于悬停信息与搜索高亮提示）
+    const pickDevice = (e: MouseEvent): DevEntry | null => {
+      castFrom(e);
+      const hits = raycaster.intersectObjects(devEntries.map((d) => d.mesh));
+      if (hits.length > 0) return devEntries.find((d) => d.mesh === hits[0].object) || null;
+      return null;
+    };
+
     const onMove = (e: MouseEvent) => {
+      const devHit = pickDevice(e);
+      if (devHit) {
+        const rect = renderer.domElement.getBoundingClientRect();
+        const hx = e.clientX - rect.left;
+        const hy = e.clientY - rect.top;
+        if (hoveredDevId !== devHit.device.id) {
+          hoveredDevId = devHit.device.id;
+          hoveredDevIdRef.current = devHit.device.id;
+          setHoveredDevice({ device: devHit.device, rackCode: devHit.rackCode, x: hx, y: hy });
+          setHoveredRack(null);
+          hovered = null;
+        } else {
+          // 同一块设备：仅更新提示框位置，避免每次移动都重建状态
+          setHoveredDevice((prev) => (prev ? { ...prev, x: hx, y: hy } : prev));
+        }
+        renderer.domElement.style.cursor = 'pointer';
+        return;
+      }
+      hoveredDevId = null;
+      hoveredDevIdRef.current = null;
+      setHoveredDevice(null);
       const hit = pick(e);
       if (hit !== hovered) {
         hovered = hit;
@@ -317,6 +379,14 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, onSelectRack 
     renderer.domElement.addEventListener('pointermove', onMove);
     renderer.domElement.addEventListener('pointerdown', onDown);
     renderer.domElement.addEventListener('click', onClick);
+    const onLeave = () => {
+      hovered = null;
+      hoveredDevId = null;
+      hoveredDevIdRef.current = null;
+      setHoveredRack(null);
+      setHoveredDevice(null);
+    };
+    renderer.domElement.addEventListener('pointerleave', onLeave);
 
     let animId = 0;
     const clock = new THREE.Clock();
@@ -324,6 +394,7 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, onSelectRack 
       animId = requestAnimationFrame(animate);
       const t = clock.getElapsedTime();
       const hl = highlightRef.current;
+      const hlDev = highlightDevRef.current;
       for (const en of entries) {
         if (en.rack.id === hl) {
           en.mat.emissive.setHex(0x0284c7);
@@ -338,6 +409,23 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, onSelectRack 
         } else {
           en.mat.emissive.setHex(0x1a2740);
           en.mat.emissiveIntensity = 0.14;
+        }
+      }
+      // 搜索命中的设备块：白青色呼吸高亮 + 轻微外扩，便于在机柜正面一眼定位
+      for (const d of devEntries) {
+        const isHl = hlDev != null && d.device.id === hlDev;
+        if (isHl) {
+          d.mat.emissive.setHex(0x7ef9ff);
+          d.mat.emissiveIntensity = 0.75 + 0.65 * Math.sin(t * 6);
+          d.mesh.scale.set(1.12, 1.02, 2.6);
+        } else if (hoveredDevIdRef.current === d.device.id) {
+          d.mat.emissive.setHex(d.base);
+          d.mat.emissiveIntensity = 1.0;
+          d.mesh.scale.set(1.03, 1.0, 1.5);
+        } else {
+          d.mat.emissive.setHex(d.base);
+          d.mat.emissiveIntensity = d.device.telemetry?.online_status === 'offline' ? 0.12 : 0.55;
+          d.mesh.scale.set(1, 1, 1);
         }
       }
       if (!entries.some((en) => en.rack.id === hl)) ring.visible = false;
@@ -363,9 +451,11 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, onSelectRack 
       };
       cancelAnimationFrame(animId);
       ro.disconnect();
+      delete (window as any).__rackops3d;
       renderer.domElement.removeEventListener('pointermove', onMove);
       renderer.domElement.removeEventListener('pointerdown', onDown);
       renderer.domElement.removeEventListener('click', onClick);
+      renderer.domElement.removeEventListener('pointerleave', onLeave);
       disposables.forEach((d) => d.dispose());
       controls.dispose();
       renderer.dispose();
@@ -404,7 +494,90 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, onSelectRack 
         <span className="flex items-center gap-1"><span className="w-2.5 h-1.5 rounded-sm" style={{ background: '#c084fc' }} />其他</span>
       </div>
 
-      {hoveredRack && (
+      {hoveredDevice && (
+        <div
+          className="absolute z-30 pointer-events-none w-64 p-2.5 rounded-lg bg-slate-900/95 border border-sky-500/50 backdrop-blur shadow-2xl"
+          style={{
+            left: Math.max(8, Math.min(hoveredDevice.x + 16, 560)),
+            top: Math.max(8, Math.min(hoveredDevice.y + 14, 480)),
+          }}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <span className="text-[12px] font-bold text-slate-100 truncate">{hoveredDevice.device.name}</span>
+            <span
+              className="w-1.5 h-1.5 rounded-full shrink-0 mt-1"
+              style={{
+                background:
+                  hoveredDevice.device.telemetry?.online_status === 'online'
+                    ? '#34d399'
+                    : hoveredDevice.device.telemetry?.online_status === 'offline'
+                    ? '#f87171'
+                    : '#64748b',
+              }}
+            />
+          </div>
+          <div className="text-[10px] text-sky-300 font-mono mt-1">
+            {hoveredDevice.rackCode} / U{hoveredDevice.device.start_u}
+            {hoveredDevice.device.u_height > 1
+              ? `~U${hoveredDevice.device.start_u + hoveredDevice.device.u_height - 1}`
+              : ''}
+            {hoveredDevice.device.type === 'server'
+              ? ' · 服务器'
+              : hoveredDevice.device.type === 'switch'
+              ? ' · 交换机'
+              : hoveredDevice.device.type === 'storage'
+              ? ' · 存储'
+              : ' · 其他'}
+          </div>
+          <div className="text-[10px] text-slate-400 mt-1 truncate">
+            {[hoveredDevice.device.vendor, hoveredDevice.device.model].filter(Boolean).join(' ') || '厂商/型号未录入'}
+          </div>
+          {(hoveredDevice.device.mgmt_ip || hoveredDevice.device.bmc_ip) && (
+            <div className="text-[10px] text-slate-400 font-mono mt-0.5">
+              {hoveredDevice.device.mgmt_ip ? `管理 ${hoveredDevice.device.mgmt_ip}` : ''}
+              {hoveredDevice.device.mgmt_ip && hoveredDevice.device.bmc_ip ? ' · ' : ''}
+              {hoveredDevice.device.bmc_ip ? `BMC ${hoveredDevice.device.bmc_ip}` : ''}
+            </div>
+          )}
+          {(hoveredDevice.device.owner || (hoveredDevice.device.tags && hoveredDevice.device.tags.length > 0)) && (
+            <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
+              {hoveredDevice.device.owner && (
+                <span className="text-[9px] text-slate-300 border border-slate-700 rounded px-1.5 py-[1px]">
+                  使用人 {hoveredDevice.device.owner}
+                </span>
+              )}
+              {hoveredDevice.device.tags?.map((t) => (
+                <span
+                  key={t.id}
+                  className="text-[9px] rounded px-1.5 py-[1px] font-medium"
+                  style={{ background: `${t.color}22`, color: t.color, border: `1px solid ${t.color}66` }}
+                >
+                  {t.name}
+                </span>
+              ))}
+            </div>
+          )}
+          <div className="flex items-center gap-2 mt-1.5 text-[9px] text-slate-500">
+            <span>
+              {hoveredDevice.device.telemetry?.online_status === 'online'
+                ? '在线'
+                : hoveredDevice.device.telemetry?.online_status === 'offline'
+                ? '离线'
+                : '状态未知'}
+            </span>
+            {hoveredDevice.device.telemetry?.max_temp_c != null && (
+              <span className="text-amber-400 font-mono">
+                {Math.round(hoveredDevice.device.telemetry.max_temp_c)}°C
+              </span>
+            )}
+            {hoveredDevice.device.telemetry?.disk_count ? (
+              <span className="font-mono">{hoveredDevice.device.telemetry.disk_count} 盘</span>
+            ) : null}
+          </div>
+        </div>
+      )}
+
+      {hoveredRack && !hoveredDevice && (
         <div className="absolute bottom-4 left-4 pointer-events-none p-3.5 rounded-lg bg-slate-900/95 border border-sky-500/50 backdrop-blur shadow-2xl">
           <div className="flex items-center gap-3">
             <span className="font-mono text-sm font-bold text-sky-400">{hoveredRack.code}</span>

@@ -1,4 +1,4 @@
-import { User, RoomRow, Rack, Device, AuditLog, LayoutApplyPayload } from '../types';
+import { User, RoomRow, Rack, Device, AuditLog, LayoutApplyPayload, Tag } from '../types';
 
 const TOKEN_KEY = 'rackops_jwt_token';
 
@@ -117,6 +117,22 @@ export const api = {
     request<Device>('/api/v1/devices', {
       method: 'POST',
       body: JSON.stringify(body),
+    }),
+  // ---- 标签管理 ----
+  getTags: () => request<Tag[]>('/api/v1/tags'),
+  createTag: (body: { name: string; color: string }) =>
+    request<Tag>('/api/v1/tags', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateTag: (id: number, body: { name: string; color: string }) =>
+    request<{ message: string }>(`/api/v1/tags/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteTag: (id: number) =>
+    request<{ message: string }>(`/api/v1/tags/${id}`, {
+      method: 'DELETE',
     }),
   updateDevice: (id: number, body: unknown) =>
     request<{ message: string }>(`/api/v1/devices/${id}`, {

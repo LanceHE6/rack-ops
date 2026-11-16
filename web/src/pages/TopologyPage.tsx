@@ -498,7 +498,7 @@ export function TopologyPage({ currentUser }: Props) {
         {/* 全局搜索 */}
         <div className="relative w-80">
           <Input
-            placeholder="搜索设备名 / IP / 型号 / 资产号 / SN..."
+            placeholder="搜索设备名 / IP / 型号 / 资产号 / SN / 使用人 / 标签..."
             size="sm"
             value={searchQuery}
             onChange={(e) => handleSearch(e.target.value)}
@@ -510,7 +510,9 @@ export function TopologyPage({ currentUser }: Props) {
           {searchQuery && searchResults.length > 0 && (
             <div className="absolute right-0 top-11 w-96 max-h-80 overflow-y-auto z-50 bg-slate-900 border border-slate-700 rounded-lg shadow-2xl p-2 space-y-1">
               <div className="text-[11px] font-semibold text-slate-400 px-2 py-1">
-                匹配到 {searchResults.length} 台设备（点击定位并打开机柜）：
+                 {viewMode === '3d'
+                  ? `匹配到 ${searchResults.length} 台设备（点击在 3D 机柜上高亮该设备块）：`
+                  : `匹配到 ${searchResults.length} 台设备（点击定位并打开机柜）：`}
               </div>
               {searchResults.map((d) => (
                 <div
@@ -518,10 +520,15 @@ export function TopologyPage({ currentUser }: Props) {
                   onClick={() => {
                     setHighlightRackId(d.rack_id);
                     setHighlightDeviceId(d.id);
+                    setSearchResults([]);
+                    if (viewMode === '3d') {
+                      // 3D 视图只高亮设备块，不跳转机柜视图
+                      showToast(`已在 3D 视图中高亮：${d.name}`);
+                      return;
+                    }
                     const matchedRow = rows.find((r) => r.racks?.some((rk) => rk.id === d.rack_id));
                     const matchedRack = matchedRow?.racks?.find((rk) => rk.id === d.rack_id);
                     if (matchedRack) openRack(matchedRack, d.id);
-                    setSearchResults([]);
                     setSearchQuery('');
                   }}
                   className="p-2 rounded bg-slate-800 hover:bg-sky-950/70 border border-slate-700 hover:border-sky-500 cursor-pointer transition-colors"
@@ -564,7 +571,7 @@ export function TopologyPage({ currentUser }: Props) {
                 ? '拖动按整格吸附 · Ctrl+Z 撤销 · Ctrl+Y 重做 · 保存后生效'
                 : '点击机排标签进入机排视角 · 点击机柜查看设备'
               : '点击机柜卡片或设备格子查看详情'
-            : '点击 3D 机柜进入机柜视角'}
+            : '搜索设备时会直接在 3D 机柜上高亮设备块 · 悬停查看设备信息'}
         </span>
       </div>
 
@@ -576,6 +583,7 @@ export function TopologyPage({ currentUser }: Props) {
               rows={rows}
               devicesByRack={devicesByRack}
               highlightRackId={highlightRackId}
+              highlightDeviceId={highlightDeviceId}
               onSelectRack={(rk) => openRack(rk)}
             />
           </div>

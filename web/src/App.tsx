@@ -16,6 +16,9 @@ import {
   Layers,
   History,
   Users,
+  Tag as TagIcon,
+  Sun,
+  Moon,
   LogOut,
   User as UserIcon,
 } from 'lucide-react';
@@ -25,11 +28,27 @@ import { LoginPage } from './pages/LoginPage';
 import { TopologyPage } from './pages/TopologyPage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { UsersPage } from './pages/UsersPage';
+import { TagsPage } from './pages/TagsPage';
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [activeTab, setActiveTab] = useState<'topology' | 'audit' | 'users'>('topology');
+  const [activeTab, setActiveTab] = useState<'topology' | 'audit' | 'users' | 'tags'>('topology');
   const [initializing, setInitializing] = useState(true);
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    const saved = localStorage.getItem('rackops_theme');
+    return saved === 'light' ? 'light' : 'dark';
+  });
+
+  // 主题写入 html 属性 + HeroUI 的 dark 类，配合 index.css 的浅色覆盖层生效
+  useEffect(() => {
+    const dark = theme === 'dark';
+    document.documentElement.setAttribute('data-theme', theme);
+    document.documentElement.classList.toggle('dark', dark);
+    document.body.classList.toggle('dark', dark);
+    localStorage.setItem('rackops_theme', theme);
+  }, [theme]);
+
+  const toggleTheme = () => setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
 
   useEffect(() => {
     const checkAuth = async () => {
@@ -127,9 +146,31 @@ export default function App() {
               </Button>
             </NavbarItem>
           )}
+          <NavbarItem isActive={activeTab === 'tags'}>
+            <Button
+              variant={activeTab === 'tags' ? 'flat' : 'light'}
+              color={activeTab === 'tags' ? 'primary' : 'default'}
+              size="sm"
+              startContent={<TagIcon className="w-4 h-4" />}
+              onPress={() => setActiveTab('tags')}
+              className="text-xs"
+            >
+              标签管理
+            </Button>
+          </NavbarItem>
         </NavbarContent>
 
         <NavbarContent justify="end">
+          <Button
+            size="sm"
+            variant="flat"
+            isIconOnly
+            className="bg-slate-800 text-slate-200 min-w-8 w-8 h-8"
+            title={theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'}
+            onPress={toggleTheme}
+          >
+            {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </Button>
           <Dropdown placement="bottom-end" className="bg-slate-900 border border-slate-700 text-slate-100">
             <DropdownTrigger>
               <Button size="sm" variant="flat" className="gap-2 bg-slate-800 text-slate-200 text-xs">
@@ -163,6 +204,7 @@ export default function App() {
         {activeTab === 'topology' && <TopologyPage currentUser={currentUser} />}
         {activeTab === 'audit' && <AuditLogsPage />}
         {activeTab === 'users' && currentUser.role === 'admin' && <UsersPage />}
+        {activeTab === 'tags' && <TagsPage userRole={currentUser.role} />}
       </main>
     </div>
   );
