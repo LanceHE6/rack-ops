@@ -238,3 +238,20 @@ html[data-theme='light'] {
 }
 .rk-sel { background-color: var(--rk-sel-bg); }
 .rk-sel-hover:hover { background-color: var(--rk-sel-bg-hover); }
+
+/* ---- HeroUI 下拉/弹层：禁用容器自身过渡，避免打开与关闭时尺寸/透明度“闪一下” ---- */
+/* content 容器带 transition: all，弹层首次测量尺寸会从触发宽度撑到内容宽度，逐帧可见放大闪烁 */
+[data-slot='content'] {
+  transition: none !important;
+  animation: none !important;
+}
+/* 弹层内列表容器同样禁止过渡引起的二次撑开 */
+[data-slot='content'] > * {
+  transition: none !important;
+}
+/* 弹层本体被 framer-motion 做了 scale 脉冲（1 → 0.96 → 1），看起来就是“闪一下”，直接钉住 */
+[data-slot='popover'] [data-slot='base'],
+[data-slot='popover'] > [data-slot='base'] {
+  transform: none !important;
+  opacity: 1 !important;
+}

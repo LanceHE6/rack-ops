@@ -45,6 +45,8 @@ interface Props {
   userRole: Role;
   highlightDeviceId?: number | null;
   onSelectDeviceId?: (id: number | null) => void;
+  /** 从网口对端跳转到 3D 视图定位设备 */
+  onJumpToPeer?: (deviceId: number, rackId?: number) => void;
   onDeviceChange: () => void;
 }
 
@@ -55,6 +57,7 @@ export function RackDetailDrawer({
   userRole,
   highlightDeviceId,
   onSelectDeviceId,
+  onJumpToPeer,
   onDeviceChange,
 }: Props) {
   const [rack, setRack] = useState<Rack | null>(null);
@@ -617,6 +620,7 @@ export function RackDetailDrawer({
                     deviceName={selectedDevice.name}
                     role={userRole}
                     onChanged={() => fetchRack()}
+                    onJumpToPeer={onJumpToPeer}
                   />
 
                   {/* 状态徽标与快捷刷新 */}

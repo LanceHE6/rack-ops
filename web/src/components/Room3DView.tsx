@@ -13,6 +13,8 @@ interface Props {
   devicesByRack: Record<number, Device[]>;
   highlightRackId?: number | null;
   highlightDeviceId?: number | null;
+  /** 外部要求聚焦到某机柜所在的机排（从网口对端跳转时用） */
+  autoFocusRackId?: number | null;
   onSelectRack: (rack: Rack) => void;
   onSelectDevice: (rack: Rack, device: Device) => void;
 }
@@ -64,7 +66,7 @@ function makeLabelTexture(code: string, name: string): THREE.CanvasTexture {
   return tex;
 }
 
-export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDeviceId, onSelectRack, onSelectDevice }: Props) {
+export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDeviceId, autoFocusRackId, onSelectRack, onSelectDevice }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const theme = useTheme();
@@ -115,6 +117,13 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
   useEffect(() => {
     renderApiRef.current?.applyFocus(focusRowId);
   }, [focusRowId]);
+
+  // 外部跳转（如点击网口对端）时，自动切换到该机柜所在的机排视角
+  useEffect(() => {
+    if (autoFocusRackId == null) return;
+    const row = rows.find((r) => (r.racks || []).some((rk) => rk.id === autoFocusRackId));
+    if (row) setFocusRowId(row.id);
+  }, [autoFocusRackId, rows]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -691,7 +700,7 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
           {panelDevice.kind === 'highlight' && (
             <div className="flex items-center gap-1 text-[9px] text-sky-300 mb-1 font-mono">
               <Search className="w-3 h-3" />
-              搜索命中
+              已定位
             </div>
           )}
           <div className="flex items-start justify-between gap-2">

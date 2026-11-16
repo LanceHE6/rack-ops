@@ -59,6 +59,7 @@ export function TopologyPage({ currentUser }: Props) {
 
   const [highlightRackId, setHighlightRackId] = useState<number | null>(null);
   const [highlightDeviceId, setHighlightDeviceId] = useState<number | null>(null);
+  const [autoFocusRackId, setAutoFocusRackId] = useState<number | null>(null);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [selectedRackId, setSelectedRackId] = useState<number>(0);
@@ -268,6 +269,18 @@ export function TopologyPage({ currentUser }: Props) {
     } catch (err: any) {
       showToast(`进入机排失败: ${err.message}`);
     }
+  };
+
+  // 从设备网口点击对端 → 切到 3D 视图，定位对端所在机排与设备
+  const jumpToPeerIn3D = (deviceId: number, rackId?: number) => {
+    setDrawerOpen(false);
+    setViewMode('3d');
+    setAutoFocusRackId(rackId ?? null);
+    setHighlightRackId(rackId ?? null);
+    setHighlightDeviceId(deviceId);
+    setSearchQuery('');
+    setSearchResults([]);
+    showToast('已切换到 3D 视图并定位对端设备');
   };
 
   const openRack = (rack: Rack, deviceId?: number) => {
@@ -627,6 +640,7 @@ export function TopologyPage({ currentUser }: Props) {
               devicesByRack={devicesByRack}
               highlightRackId={highlightRackId}
               highlightDeviceId={highlightDeviceId}
+              autoFocusRackId={autoFocusRackId}
               onSelectRack={(rk) => openRack(rk)}
               onSelectDevice={(rk, dev) => openRack(rk, dev.id)}
             />
@@ -671,6 +685,7 @@ export function TopologyPage({ currentUser }: Props) {
           userRole={currentUser.role}
           highlightDeviceId={highlightDeviceId}
           onSelectDeviceId={(id) => setHighlightDeviceId(id)}
+          onJumpToPeer={jumpToPeerIn3D}
           onDeviceChange={refreshAll}
         />
       )}

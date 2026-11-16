@@ -246,6 +246,7 @@ type PortLinkView struct {
 	PeerPortID     *int64 `json:"peer_port_id,omitempty"`
 	PeerPortName   string `json:"peer_port_name"`
 	PeerDeviceID   *int64 `json:"peer_device_id,omitempty"`
+	PeerRackID     *int64 `json:"peer_rack_id,omitempty"`
 	PeerDeviceName string `json:"peer_device_name"`
 	PeerRackCode   string `json:"peer_rack_code"`
 	PeerRackName   string `json:"peer_rack_name"`

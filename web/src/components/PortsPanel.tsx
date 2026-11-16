@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Button, Tooltip } from '@heroui/react';
-import { Plug, Unplug, Plus, Wand2, Edit, Trash2 } from 'lucide-react';
+import { Plug, Unplug, Plus, Wand2, Edit, Trash2, Box } from 'lucide-react';
 import { api } from '../api/client';
 import { DevicePort, Role } from '../types';
 import { LinkModal } from './LinkModal';
@@ -49,10 +49,12 @@ interface Props {
   deviceName: string;
   role: Role;
   onChanged: () => void;
+  /** 点击对端设备时跳转到 3D 视图并定位该设备 */
+  onJumpToPeer?: (deviceId: number, rackId?: number) => void;
 }
 
 /** 设备网口面板：端口占用、对端信息、接线/断线、端口增删改 */
-export function PortsPanel({ deviceId, deviceName, role, onChanged }: Props) {
+export function PortsPanel({ deviceId, deviceName, role, onChanged, onJumpToPeer }: Props) {
   const [ports, setPorts] = useState<DevicePort[]>([]);
   const [loading, setLoading] = useState(false);
   const [active, setActive] = useState<DevicePort | null>(null);
@@ -280,7 +282,7 @@ export function PortsPanel({ deviceId, deviceName, role, onChanged }: Props) {
                     <Tooltip content={`删除网卡 ${g.key}（${g.ports.length} 个端口）`} placement="top" className="text-[11px]">
                       <button
                         onClick={() => askDeleteCard(g)}
-                        className="p-0.5 rounded text-slate-500 hover:text-rose-400 hover:bg-slate-800 transition"
+                        className="p-0.5 rounded text-rose-500 hover:text-rose-300 hover:bg-rose-500/10 transition"
                         aria-label={`删除网卡 ${g.key}`}
                       >
                         <Trash2 className="w-3 h-3" />
@@ -386,11 +388,19 @@ export function PortsPanel({ deviceId, deviceName, role, onChanged }: Props) {
           {active.link ? (
             <div className="text-sky-300">
               连接 →{' '}
-              {active.link.peer_device_id
-                ? `${active.link.peer_device_name} · ${active.link.peer_port_name}${
-                    active.link.peer_rack_code ? `（${active.link.peer_rack_code} 柜）` : ''
-                  }`
-                : active.link.peer_external || '外部端点'}
+              {active.link.peer_device_id ? (
+                <button
+                  onClick={() => onJumpToPeer?.(active.link!.peer_device_id!, active.link!.peer_rack_id)}
+                  className="underline decoration-dotted underline-offset-2 hover:text-sky-200 hover:decoration-solid inline-flex items-center gap-0.5"
+                  title="在 3D 视图中定位该对端设备"
+                >
+                  {active.link.peer_device_name} · {active.link.peer_port_name}
+                  {active.link.peer_rack_code ? `（${active.link.peer_rack_code} 柜）` : ''}
+                  <Box className="w-3 h-3" />
+                </button>
+              ) : (
+                active.link.peer_external || '外部端点'
+              )}
               {' · '}
               <span className="text-slate-400">
                 {active.link.cable_kind}

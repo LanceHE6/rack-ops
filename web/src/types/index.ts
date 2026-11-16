@@ -178,6 +178,7 @@ export interface PortLinkView {
   peer_port_name: string;
   peer_device_id?: number;
   peer_device_name: string;
+  peer_rack_id?: number;
   peer_rack_code: string;
   peer_rack_name: string;
   peer_external: string;

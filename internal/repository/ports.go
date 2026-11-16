@@ -20,7 +20,7 @@ func (r *Repository) ListPortsByDevice(deviceID int64) ([]model.DevicePort, erro
 	rows, err := r.db.Query(`
 		SELECT `+portSelectCols+`,
 		       l.id, l.status, l.cable_kind, l.cable_label, l.length_m, l.note,
-		       peer.id, peer.name, pd.id, pd.name, pr.code, pr.name,
+		       peer.id, peer.name, pd.id, pd.name, pr.id, pr.code, pr.name,
 		       CASE WHEN l.a_port_id = p.id THEN l.b_external ELSE '' END
 		FROM device_ports p
 		LEFT JOIN port_links l ON l.status <> 'fault' AND (l.a_port_id = p.id OR l.b_port_id = p.id)
@@ -38,13 +38,14 @@ func (r *Repository) ListPortsByDevice(deviceID int64) ([]model.DevicePort, erro
 	for rows.Next() {
 		var p model.DevicePort
 		var linkID, peerPortID, peerDevID sql.NullInt64
+		var peerRackID sql.NullInt64
 		var status, cableKind, cableLabel, note, peerPortName, peerDevName, peerRackCode, peerRackName, peerExternal sql.NullString
 		var lengthM sql.NullFloat64
 		if err := rows.Scan(
 			&p.ID, &p.DeviceID, &p.Name, &p.Kind, &p.SpeedMbps, &p.Media, &p.Seq, &p.Source,
 			&p.Mac, &p.Adapter, &p.LinkStatus, &p.Note, &p.CreatedAt, &p.UpdatedAt,
 			&linkID, &status, &cableKind, &cableLabel, &lengthM, &note,
-			&peerPortID, &peerPortName, &peerDevID, &peerDevName, &peerRackCode, &peerRackName, &peerExternal,
+			&peerPortID, &peerPortName, &peerDevID, &peerDevName, &peerRackID, &peerRackCode, &peerRackName, &peerExternal,
 		); err != nil {
 			return nil, err
 		}
@@ -68,6 +69,10 @@ func (r *Repository) ListPortsByDevice(deviceID int64) ([]model.DevicePort, erro
 			if peerDevID.Valid {
 				id := peerDevID.Int64
 				v.PeerDeviceID = &id
+			}
+			if peerRackID.Valid {
+				id := peerRackID.Int64
+				v.PeerRackID = &id
 			}
 			if lengthM.Valid {
 				m := lengthM.Float64
