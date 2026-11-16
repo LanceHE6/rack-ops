@@ -36,6 +36,7 @@ import { Rack3DView } from './Rack3DView';
 import { PlacementModal } from './PlacementModal';
 import { RackEditModal } from './RackEditModal';
 import { PortsPanel } from './PortsPanel';
+import { ConfirmDialog } from './ConfirmDialog';
 
 interface Props {
   isOpen: boolean;
@@ -76,6 +77,8 @@ export function RackDetailDrawer({
   const [editingDevice, setEditingDevice] = useState<Device | null>(null);
   const [placementOpen, setPlacementOpen] = useState(false);
   const [rackEditOpen, setRackEditOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Device | null>(null);
+  const [actionError, setActionError] = useState('');
   const [placementStartU, setPlacementStartU] = useState<number>(1);
 
   const [termOpen, setTermOpen] = useState(false);
@@ -128,14 +131,20 @@ export function RackDetailDrawer({
   }, [isOpen]);
 
   const handleDeleteDevice = async (dev: Device) => {
-    if (!window.confirm(`确定要删除设备 ${dev.name} 吗？`)) return;
+    setDeleteTarget(dev);
+  };
+
+  const doDeleteDevice = async () => {
+    const dev = deleteTarget;
+    if (!dev) return;
+    setDeleteTarget(null);
     try {
       await api.deleteDevice(dev.id);
       fetchRack();
       onDeviceChange();
       if (selectedDevice?.id === dev.id) selectDevice(null);
     } catch (err: any) {
-      alert(err.message || '删除失败');
+      setActionError(err.message || '删除失败');
     }
   };
 
@@ -750,6 +759,14 @@ export function RackDetailDrawer({
                 </div>
               )}
             </div>
+            <ConfirmDialog
+              isOpen={!!deleteTarget}
+              title="删除设备"
+              message={`确定要删除设备 ${deleteTarget?.name || ''} 吗？机柜内该 U 位会被释放，该操作不可恢复。`}
+              onConfirm={doDeleteDevice}
+              onClose={() => setDeleteTarget(null)}
+            />
+            {actionError && <div className="text-xs text-rose-400 px-2">{actionError}</div>}
             <RackEditModal
               isOpen={rackEditOpen}
               rack={rack}
