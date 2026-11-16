@@ -369,24 +369,7 @@ export function buildRackShell(spec: RackShellSpec): RackShell {
   const frontTopFrame = frontFrame.clone();
   frontTopFrame.position.y = h - 0.03;
   group.add(frontTopFrame);
-  const handle = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.22, 0.02), darkMat);
-  handle.position.set(w * 0.42, h * 0.55, d / 2 + 0.02);
-  group.add(handle);
-
-  // 机柜背面保持敞开（不装后罩）：只保留门框立柱与走线，方便直接看到设备背面
-  // 后部走线束：底部几束横向线缆 + 竖直束线带
-  const cableMat = new THREE.MeshStandardMaterial({ color: light ? 0x64748b : 0x2f3d52, roughness: 0.9 });
-  for (let i = 0; i < 4; i++) {
-    const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, w * 0.8, 8), cableMat);
-    cable.rotation.z = Math.PI / 2;
-    cable.position.set(0, h * 0.1 + i * 0.035, -d / 2 + 0.12);
-    group.add(cable);
-  }
-  for (const sx of [-1, 1]) {
-    const strap = new THREE.Mesh(new THREE.BoxGeometry(0.02, h * 0.2, 0.02), darkMat);
-    strap.position.set(sx * (w * 0.3), h * 0.16, -d / 2 + 0.12);
-    group.add(strap);
-  }
+  // 机柜背面保持敞开（不装后罩、走线栏）：可直接看到设备背面
 
   // 内部安装导轨（左右各一条竖向 + 刻度横档示意）
   for (const sx of [-1, 1]) {

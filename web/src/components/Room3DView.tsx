@@ -218,7 +218,8 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
     const projW = Math.max(spanX, 2.4) + 0.8;
     const distH = (projH / 2) / tanHalf;
     const distW = (projW / 2) / (tanHalf * Math.min(aspect, 1.9));
-    const fitDist = Math.max(distH, distW) * 1.1 + 0.8;
+    // 收紧留白：原来固定加 0.8 的补偿量在机柜少时会让模型显得很小，改为按内容比例留边
+    const fitDist = Math.max(distH, distW) * 1.05 + 0.25;
     const dir = new THREE.Vector3(0.42, 0.52, 0.86).normalize();
     camera.position.set(dir.x * fitDist, 1.1 + dir.y * fitDist, dir.z * fitDist);
     controls.maxDistance = Math.max(60, fitDist * 3);
