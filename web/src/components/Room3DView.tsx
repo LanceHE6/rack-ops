@@ -55,6 +55,10 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
   const [hoveredRack, setHoveredRack] = useState<Rack | null>(null);
   const [hoveredDevice, setHoveredDevice] = useState<PanelDevice | null>(null);
   const [webglFailed, setWebglFailed] = useState(false);
+  // 默认「背面视角」：与进机房时面对的方向一致（柜号左→右 13→18）
+  const [viewSide, setViewSide] = useState<'back' | 'front'>(
+    () => (typeof localStorage !== 'undefined' && localStorage.getItem('rackops3d_side') === 'front' ? 'front' : 'back')
+  );
 
   // 搜索命中的设备：即使没有悬停，也显示一份信息面板（跟随设备块位置）
   const highlightDevice: PanelDevice | null = (() => {
@@ -84,7 +88,7 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
   }, [rows, devicesByRack]);
 
   const viewRef = useRef<{ pos: [number, number, number]; target: [number, number, number] } | null>(null);
-  const renderApiRef = useRef<{ positionPanel: () => void } | null>(null);
+  const renderApiRef = useRef<{ positionPanel: () => void; applySide: (side: 'back' | 'front') => void } | null>(null);
   const highlightRef = useRef<number | null | undefined>(null);
   highlightRef.current = highlightRackId;
   const highlightDevRef = useRef<number | null | undefined>(null);
@@ -258,6 +262,8 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
         const zBase = (row.pos_y + rk.rel_y - centerGZ) * CELL_M + rackD / 2;
         const group = new THREE.Group();
         group.position.set(x, 0, zBase);
+        // 机柜正面朝 -Z：进机房的默认视角（从背面看）下，柜号左→右与平面图一致
+        group.rotation.y = Math.PI;
 
         const totalU = rk.total_u || 42;
         const shell = buildRackShell({ w: rackW, h: rackH, d: rackD, totalU, light });
@@ -447,7 +453,18 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
       panelEl.style.top = `${Math.round(py)}px`;
       panelEl.style.opacity = '1';
     };
-    renderApiRef.current = { positionPanel };
+    // 视角切换：绕垂直轴 180° 换个方向看（距离保持不变）
+    const applySide = (side: 'back' | 'front') => {
+      const dist = camera.position.distanceTo(controls.target) || 3.2;
+      const dir = (side === 'front' ? new THREE.Vector3(-0.42, 0.52, -0.86) : new THREE.Vector3(0.42, 0.52, 0.86)).normalize();
+      camera.position.set(
+        controls.target.x + dir.x * dist,
+        controls.target.y + dir.y * dist,
+        controls.target.z + dir.z * dist
+      );
+      controls.update();
+    };
+    renderApiRef.current = { positionPanel, applySide };
     controls.addEventListener('change', positionPanel);
 
     let animId = 0;
@@ -554,6 +571,11 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
 
   // 面板内容变化后立刻摆到设备块旁边，避免等到下一帧才可见
   useEffect(() => {
+    renderApiRef.current?.applySide(viewSide);
+    if (typeof localStorage !== 'undefined') localStorage.setItem('rackops3d_side', viewSide);
+  }, [viewSide]);
+
+  useEffect(() => {
     renderApiRef.current?.positionPanel();
   }, [panelDevice, theme]);
 
@@ -575,6 +597,24 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
         </span>
         <span className="text-xs text-slate-300 bg-slate-900/80 px-2.5 py-1 rounded border border-slate-800">
           拖动旋转 · 滚轮缩放 · 右键平移 · 机柜正面色条 = 设备真实 U 位
+        </span>
+      </div>
+
+      <div className="absolute top-3 left-3 flex items-center gap-1 px-1.5 py-1 rounded-lg bg-slate-900/85 border border-slate-800 text-[11px]">
+        <span className="px-1 text-slate-400">视角</span>
+        {(['back', 'front'] as const).map((side) => (
+          <button
+            key={side}
+            onClick={() => setViewSide(side)}
+            className={`px-2 py-0.5 rounded transition-colors ${
+              viewSide === side ? 'bg-sky-600 text-white' : 'text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            {side === 'back' ? '背面（进机房方向）' : '正面'}
+          </button>
+        ))}
+        <span className="px-1 text-slate-500">
+          {viewSide === 'back' ? '左→右 13→18' : '左→右 18→13'}
         </span>
       </div>
 
