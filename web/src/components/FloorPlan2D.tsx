@@ -454,7 +454,7 @@ export function FloorPlan2D({
                 className={`absolute z-10 flex items-center gap-1.5 pl-2 pr-1.5 py-1 rounded-lg border text-xs font-semibold select-none ${
                   editMode
                     ? 'bg-amber-500/15 border-amber-400/50 text-amber-200 cursor-grab'
-                    : 'bg-slate-900/95 border-sky-500/40 text-sky-300 cursor-pointer hover:bg-sky-950'
+                    : 'bg-slate-900/95 border-sky-500/40 text-sky-300 cursor-pointer rk-sel-hover'
                 }`}
                 style={{ left: zx + 8, top: zy - 14, pointerEvents: 'auto' }}
                 onPointerDown={
@@ -675,14 +675,6 @@ export function FloorPlan2D({
 
       {/* 左上角状态 */}
       <div className="absolute top-3 left-4 flex flex-col gap-2 pointer-events-none">
-        <div className="flex items-center gap-2">
-          <span className="px-2.5 py-1 rounded-lg bg-slate-900/90 border border-slate-700 text-xs font-mono text-sky-300">
-            机房俯视平面图
-          </span>
-          <span className="px-2 py-1 rounded-lg bg-slate-900/70 border border-slate-800 text-[10px] text-slate-400">
-            1 格 = 1 机柜位（0.6m）· 滚轮缩放 · 空白处拖动平移
-          </span>
-        </div>
         {editMode && (
           <div className="px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/40 text-[11px] text-amber-200 max-w-md">
             编辑模式：拖动机柜/机排标签按整格吸附 · 虚线框添加机柜 · × 删除 · 修改需点击「保存修改」生效

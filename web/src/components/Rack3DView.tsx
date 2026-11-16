@@ -1,3 +1,4 @@
+import { useTheme } from '../useTheme';
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -105,6 +106,7 @@ function makeURulerTexture(totalU: number): THREE.CanvasTexture {
 }
 
 export function Rack3DView({ rack, selectedDeviceId, onSelectDevice }: Props) {
+  const light = useTheme() === 'light';
   const containerRef = useRef<HTMLDivElement>(null);
   const [hoveredDevice, setHoveredDevice] = useState<Device | null>(null);
   const [webglFailed, setWebglFailed] = useState(false);
@@ -138,7 +140,7 @@ export function Rack3DView({ rack, selectedDeviceId, onSelectDevice }: Props) {
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x080d1a);
+    scene.background = new THREE.Color(light ? 0xeef3fa : 0x080d1a);
 
     const totalU = rack.total_u || 42;
     const uUnit = 0.08;
@@ -170,7 +172,7 @@ export function Rack3DView({ rack, selectedDeviceId, onSelectDevice }: Props) {
 
     // 灯光
     scene.add(new THREE.AmbientLight(0xdce7fb, 0.95));
-    scene.add(new THREE.HemisphereLight(0xb8d0ff, 0x2a3a56, 0.7));
+    scene.add(new THREE.HemisphereLight(light ? 0xffffff : 0xb8d0ff, light ? 0xd2dbe8 : 0x2a3a56, light ? 1.0 : 0.7));
     const key = new THREE.DirectionalLight(0xfff2e0, 1.4);
     key.position.set(4, 7, 6);
     scene.add(key);
@@ -184,7 +186,7 @@ export function Rack3DView({ rack, selectedDeviceId, onSelectDevice }: Props) {
     const disposables: Array<{ dispose: () => void }> = [];
 
     // 框架
-    const frameMat = new THREE.MeshStandardMaterial({ color: 0x8899ad, metalness: 0.65, roughness: 0.35 });
+    const frameMat = new THREE.MeshStandardMaterial({ color: light ? 0xb7c4d6 : 0x8899ad, metalness: light ? 0.25 : 0.65, roughness: light ? 0.7 : 0.35 });
     disposables.push(frameMat);
     const colGeo = new THREE.BoxGeometry(0.07, rackH + 0.1, 0.07);
     disposables.push(colGeo);
@@ -220,7 +222,7 @@ export function Rack3DView({ rack, selectedDeviceId, onSelectDevice }: Props) {
     // 内部 U 网格背板
     const interiorTex = makeInteriorTexture(totalU);
     const interiorMat = new THREE.MeshStandardMaterial({
-      map: interiorTex, metalness: 0.2, roughness: 0.8, emissive: 0x1e2f4d, emissiveIntensity: 0.5,
+      map: interiorTex, metalness: 0.2, roughness: 0.8, emissive: light ? 0xdbe4f0 : 0x1e2f4d, emissiveIntensity: light ? 0.25 : 0.5,
     });
     const interiorGeo = new THREE.PlaneGeometry(rackW - 0.12, rackH);
     const interior = new THREE.Mesh(interiorGeo, interiorMat);
@@ -237,7 +239,7 @@ export function Rack3DView({ rack, selectedDeviceId, onSelectDevice }: Props) {
     scene.add(ruler);
     disposables.push(rulerTex, rulerMat, rulerGeo);
 
-    const grid = new THREE.GridHelper(16, 32, 0x1d4ed8, 0x1a2740);
+    const grid = new THREE.GridHelper(16, 32, light ? 0x94a9c4 : 0x1d4ed8, light ? 0xd6e0ec : 0x1a2740);
     (grid.material as THREE.Material).transparent = true;
     (grid.material as THREE.Material).opacity = 0.5;
     grid.position.y = -0.05;
@@ -376,7 +378,7 @@ export function Rack3DView({ rack, selectedDeviceId, onSelectDevice }: Props) {
       container.innerHTML = '';
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rack.id, deviceSig, rack.total_u]);
+  }, [rack.id, deviceSig, rack.total_u, light]);
 
   if (webglFailed) {
     return (

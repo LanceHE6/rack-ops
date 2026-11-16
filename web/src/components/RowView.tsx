@@ -1,3 +1,4 @@
+import { useTheme } from '../useTheme';
 import { Button, Chip } from '@heroui/react';
 import {
   ArrowLeft,
@@ -97,6 +98,7 @@ function RackElevationCard({
 }) {
   const totalU = rack.total_u || 42;
   const devices = rack.devices || [];
+  const light = useTheme() === 'light';
   const used = rack.used_u || 0;
   const servers = devices.filter((d) => d.type === 'server').length;
   const switches = devices.filter((d) => d.type === 'switch').length;
@@ -155,8 +157,10 @@ function RackElevationCard({
         <div
           className="absolute inset-0 rounded border border-slate-700/60"
           style={{
-            background: '#0a0f1c',
-            backgroundImage: `repeating-linear-gradient(0deg, transparent 0 ${CELL - 1}px, rgba(71, 85, 105, 0.35) ${CELL - 1}px ${CELL}px)`,
+            background: light ? '#eef3fa' : '#0a0f1c',
+            backgroundImage: light
+              ? `repeating-linear-gradient(0deg, transparent 0 ${CELL - 1}px, rgba(148, 163, 184, 0.5) ${CELL - 1}px ${CELL}px)`
+              : `repeating-linear-gradient(0deg, transparent 0 ${CELL - 1}px, rgba(71, 85, 105, 0.35) ${CELL - 1}px ${CELL}px)`,
           }}
         />
         {uLabels}

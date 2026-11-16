@@ -532,7 +532,7 @@ export function TopologyPage({ currentUser }: Props) {
                     if (matchedRack) openRack(matchedRack, d.id);
                     setSearchQuery('');
                   }}
-                  className="p-2 rounded bg-slate-800 hover:bg-sky-950/70 border border-slate-700 hover:border-sky-500 cursor-pointer transition-colors"
+                  className="p-2 rounded bg-slate-800 rk-sel-hover border border-slate-700 hover:border-sky-500 cursor-pointer transition-colors"
                 >
                   <div className="flex justify-between items-center">
                     <span className="text-xs font-bold text-slate-100">{d.name}</span>

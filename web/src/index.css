@@ -226,3 +226,15 @@ html[data-theme='light'] [class*='text-indigo-400'] { color: #4338ca !important;
 /* 浅色主题下 Tabs / 分段按钮的标签文字（HeroUI 选中态会把令牌覆成白色） */
 html[data-theme='light'] [role='tab'] { color: #0f172a !important; }
 html[data-theme='light'] [role='tab'] [class*='text-default-foreground'] { color: #0f172a !important; }
+
+/* ---- 语义色：选中态 / 悬停底色（两种主题各自取值） ---- */
+:root {
+  --rk-sel-bg: rgba(8, 47, 73, 0.7);
+  --rk-sel-bg-hover: rgba(8, 47, 73, 0.55);
+}
+html[data-theme='light'] {
+  --rk-sel-bg: rgba(186, 230, 253, 0.75);
+  --rk-sel-bg-hover: rgba(186, 230, 253, 0.5);
+}
+.rk-sel { background-color: var(--rk-sel-bg); }
+.rk-sel-hover:hover { background-color: var(--rk-sel-bg-hover); }

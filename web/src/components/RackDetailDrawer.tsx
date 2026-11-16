@@ -249,7 +249,7 @@ export function RackDetailDrawer({
             }}
             className={`relative flex items-center justify-between px-3 py-1.5 my-0.5 rounded cursor-pointer border transition-all ${
               isHighlight
-                ? 'border-sky-400 bg-sky-950/70 shadow-lg ring-1 ring-sky-400'
+                ? 'border-sky-400 rk-sel shadow-lg ring-1 ring-sky-400'
                 : 'border-slate-700 bg-slate-800/90 hover:bg-slate-700/80'
             } ${dragging ? (dragU!.valid ? 'ring-2 ring-emerald-400' : 'ring-2 ring-red-400') : ''}`}
             style={{
