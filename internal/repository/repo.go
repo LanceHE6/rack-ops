@@ -307,6 +307,8 @@ func (r *Repository) ListDevicesByRackID(rackID int64) ([]*model.Device, error) 
 		}
 		devices = append(devices, dev)
 	}
+	r.attachDetailTelemetry(devices)
+	r.attachDeviceTags(devices)
 	return devices, nil
 }
 
@@ -329,6 +331,8 @@ func (r *Repository) GetDeviceByID(id int64) (*model.Device, error) {
 	if err != nil {
 		return nil, err
 	}
+	r.attachDetailTelemetry([]*model.Device{dev})
+	r.attachDeviceTags([]*model.Device{dev})
 
 	cred, err := r.GetDeviceCredential(id)
 	if err == nil {
@@ -614,12 +618,14 @@ func (r *Repository) GetDecryptedDeviceCredential(deviceID int64) (*model.Device
 
 func (r *Repository) UpdateTelemetry(t *model.DeviceTelemetry) error {
 	now := time.Now()
+	disksJSON, tempsJSON := marshalDetail(t)
 	_, err := r.db.Exec(`
 		INSERT INTO device_telemetry (
 			device_id, online_status, power_state, health_status, max_temp_c, inlet_temp_c,
 			cpu_model, cpu_count, memory_gb, disk_count, disk_health_summary,
-			firmware_version, os_info, raw_sensors_json, last_collected_at, last_error
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			firmware_version, os_info, raw_sensors_json, last_collected_at, last_error,
+			disk_details_json, temps_json
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(device_id) DO UPDATE SET
 			online_status = excluded.online_status,
 			power_state = excluded.power_state,
@@ -635,10 +641,13 @@ func (r *Repository) UpdateTelemetry(t *model.DeviceTelemetry) error {
 			os_info = excluded.os_info,
 			raw_sensors_json = excluded.raw_sensors_json,
 			last_collected_at = excluded.last_collected_at,
-			last_error = excluded.last_error`,
+			last_error = excluded.last_error,
+			disk_details_json = excluded.disk_details_json,
+			temps_json = excluded.temps_json`,
 		t.DeviceID, t.OnlineStatus, t.PowerState, t.HealthStatus, t.MaxTempC, t.InletTempC,
 		t.CPUModel, t.CPUCount, t.MemoryGB, t.DiskCount, t.DiskHealthSummary,
-		t.FirmwareVersion, t.OSInfo, t.RawSensorsJSON, now, t.LastError)
+		t.FirmwareVersion, t.OSInfo, t.RawSensorsJSON, now, t.LastError,
+		disksJSON, tempsJSON)
 	return err
 }
 
@@ -670,6 +679,8 @@ func (r *Repository) ListAllDevices() ([]*model.Device, error) {
 		}
 		devices = append(devices, dev)
 	}
+	r.attachDetailTelemetry(devices)
+	r.attachDeviceTags(devices)
 	return devices, nil
 }
 
@@ -688,10 +699,14 @@ func (r *Repository) SearchDevices(query string) ([]*model.Device, error) {
 		LEFT JOIN device_telemetry t ON t.device_id = d.id
 		WHERE d.name LIKE ? OR d.hostname LIKE ? OR d.asset_tag LIKE ? OR d.mgmt_ip LIKE ?
 		   OR d.bmc_ip LIKE ? OR d.vendor LIKE ? OR d.model LIKE ? OR d.serial_number LIKE ?
-		   OR r.code LIKE ? OR rr.name LIKE ?
+		   OR r.code LIKE ? OR rr.name LIKE ? OR d.owner LIKE ?
+		   OR EXISTS (
+		     SELECT 1 FROM device_tags dt JOIN tags tg ON tg.id = dt.tag_id
+		     WHERE dt.device_id = d.id AND tg.name LIKE ?
+		   )
 		ORDER BY d.id DESC LIMIT 50
 	`
-	rows, err := r.db.Query(sqlText, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard)
+	rows, err := r.db.Query(sqlText, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard)
 	if err != nil {
 		return nil, err
 	}
@@ -705,6 +720,8 @@ func (r *Repository) SearchDevices(query string) ([]*model.Device, error) {
 		}
 		devices = append(devices, dev)
 	}
+	r.attachDetailTelemetry(devices)
+	r.attachDeviceTags(devices)
 	return devices, nil
 }
 

@@ -109,10 +109,11 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("/api/v1/devices/search", authWrapper(http.HandlerFunc(s.handleSearchDevices)))
 	mux.Handle("/api/v1/devices/collect", authWrapper(http.HandlerFunc(s.handleTriggerCollect)))
 
-	// 控制台 WebSocket & BMC 反代
+	// 控制台 WebSocket（WebSSH）
 	mux.Handle("/api/v1/console/webssh", authWrapper(http.HandlerFunc(s.console.HandleWebSSH)))
-	mux.Handle("/api/v1/console/ipmisol", authWrapper(http.HandlerFunc(s.console.HandleIPMISOL)))
-	mux.Handle("/api/v1/console/bmc-proxy/", authWrapper(http.HandlerFunc(s.console.HandleBMCProxy)))
+
+	// 标签列表（所有登录用户可读）
+	mux.Handle("/api/v1/tags", authWrapper(http.HandlerFunc(s.handleTags)))
 
 	// 审计日志
 	mux.Handle("/api/v1/audit-logs", authWrapper(http.HandlerFunc(s.handleListAuditLogs)))
@@ -121,6 +122,7 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	adminWrapper := auth.RequireRole(model.RoleAdmin)
 	mux.Handle("/api/v1/users", authWrapper(adminWrapper(http.HandlerFunc(s.handleUsers))))
 	mux.Handle("/api/v1/users/", authWrapper(adminWrapper(http.HandlerFunc(s.handleUserDetail))))
+	mux.Handle("/api/v1/tags/", authWrapper(adminWrapper(http.HandlerFunc(s.handleTagDetail))))
 }
 
 // 统一 JSON 返回工具
@@ -605,6 +607,7 @@ func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 			BmcIP        string           `json:"bmc_ip"`
 			Notes        string           `json:"notes"`
 			Owner        string           `json:"owner"`
+			TagIDs       *[]int64         `json:"tag_ids"`
 			Credential   *struct {
 				BmcProtocol string `json:"bmc_protocol"`
 				BmcPort     int    `json:"bmc_port"`
@@ -659,6 +662,12 @@ func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		if req.TagIDs != nil {
+			if err := s.repo.SetDeviceTags(created.ID, *req.TagIDs); err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+		}
 
 		s.auditor.Log(r, "device_create", "device", created.ID, created.Name, req, "success")
 		// 异步触发一次即时探测
@@ -667,6 +676,76 @@ func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 		}(created.ID)
 
 		writeJSON(w, http.StatusCreated, created)
+	default:
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}
+
+func (s *Server) handleTags(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		tags, err := s.repo.ListTags()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, tags)
+	case http.MethodPost:
+		claims := auth.GetUserClaims(r)
+		if claims.Role != model.RoleAdmin {
+			writeError(w, http.StatusForbidden, "admin required")
+			return
+		}
+		var req struct {
+			Name  string `json:"name"`
+			Color string `json:"color"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid body: "+err.Error())
+			return
+		}
+		tag, err := s.repo.CreateTag(req.Name, req.Color)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.auditor.Log(r, "tag_create", "tag", tag.ID, tag.Name, req, "success")
+		writeJSON(w, http.StatusCreated, tag)
+	default:
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}
+
+func (s *Server) handleTagDetail(w http.ResponseWriter, r *http.Request) {
+	idStr := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/tags/"), "/")
+	tagID, err := strconv.ParseInt(idStr, 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid tag id")
+		return
+	}
+	switch r.Method {
+	case http.MethodPut:
+		var req struct {
+			Name  string `json:"name"`
+			Color string `json:"color"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid body: "+err.Error())
+			return
+		}
+		if err := s.repo.UpdateTag(tagID, req.Name, req.Color); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.auditor.Log(r, "tag_update", "tag", tagID, req.Name, req, "success")
+		writeJSON(w, http.StatusOK, map[string]string{"message": "标签已更新"})
+	case http.MethodDelete:
+		if err := s.repo.DeleteTag(tagID); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.auditor.Log(r, "tag_delete", "tag", tagID, "", nil, "success")
+		writeJSON(w, http.StatusOK, map[string]string{"message": "标签已删除"})
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 	}
@@ -710,6 +789,7 @@ func (s *Server) handleDeviceDetail(w http.ResponseWriter, r *http.Request) {
 			BmcIP        string           `json:"bmc_ip"`
 			Notes        string           `json:"notes"`
 			Owner        string           `json:"owner"`
+			TagIDs       *[]int64         `json:"tag_ids"`
 			Credential   *struct {
 				BmcProtocol string `json:"bmc_protocol"`
 				BmcPort     int    `json:"bmc_port"`
@@ -759,6 +839,12 @@ func (s *Server) handleDeviceDetail(w http.ResponseWriter, r *http.Request) {
 		if err := s.repo.UpdateDevice(dev, cred); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
+		}
+		if req.TagIDs != nil {
+			if err := s.repo.SetDeviceTags(deviceID, *req.TagIDs); err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
 		}
 		s.auditor.Log(r, "device_update", "device", deviceID, dev.Name, req, "success")
 		go func(id int64) {

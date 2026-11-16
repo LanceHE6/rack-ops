@@ -236,13 +236,289 @@ func collectRedfish(dev *model.Device, cred *model.DeviceCredential, password st
 			sysURL = fmt.Sprintf("https://%s:%d%s", dev.BmcIP, port, sysURL)
 		}
 		parseRedfishSystem(client, sysURL, cred.BmcUser, password, t)
+		// 物理磁盘与存储控制器信息
+		parseRedfishStorage(client, fmt.Sprintf("https://%s:%d", dev.BmcIP, port), sysURL, cred.BmcUser, password, t)
 	}
 
-	// 探测温度 Chassis/Thermal
+	// 探测温度：优先 Chassis/1，失败则从 Chassis 集合取第一个机箱
 	thermalURL := fmt.Sprintf("https://%s:%d/redfish/v1/Chassis/1/Thermal", dev.BmcIP, port)
-	parseRedfishThermal(client, thermalURL, cred.BmcUser, password, t)
+	if !parseRedfishThermal(client, thermalURL, cred.BmcUser, password, t) {
+		if chassisURL := firstChassisURL(client, dev.BmcIP, port, cred.BmcUser, password); chassisURL != "" {
+			parseRedfishThermal(client, chassisURL+"/Thermal", cred.BmcUser, password, t)
+		}
+	}
 
 	return nil
+}
+
+// redfishGET 简单封装：带 BasicAuth 的 GET，返回 body 与是否成功
+func redfishGET(client *http.Client, url, user, pass string) ([]byte, bool) {
+	req, err := http.NewRequest("GET", url, nil)
+	if err != nil {
+		return nil, false
+	}
+	if user != "" {
+		req.SetBasicAuth(user, pass)
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, false
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, false
+	}
+	return body, true
+}
+
+// firstChassisURL 从 /Chassis 集合里取第一个机箱的 @odata.id
+func firstChassisURL(client *http.Client, ip string, port int, user, pass string) string {
+	body, ok := redfishGET(client, fmt.Sprintf("https://%s:%d/redfish/v1/Chassis", ip, port), user, pass)
+	if !ok {
+		return ""
+	}
+	var coll struct {
+		Members []struct {
+			ODataID string `json:"@odata.id"`
+		} `json:"Members"`
+	}
+	if json.Unmarshal(body, &coll) != nil || len(coll.Members) == 0 {
+		return ""
+	}
+	id := coll.Members[0].ODataID
+	if !strings.HasPrefix(id, "http") {
+		id = fmt.Sprintf("https://%s:%d%s", ip, port, id)
+	}
+	return id
+}
+
+// parseRedfishStorage 解析存储控制器与物理磁盘（型号/容量/介质/健康）
+func parseRedfishStorage(client *http.Client, base, sysURL, user, pass string, t *model.DeviceTelemetry) {
+	// 不同厂商的存储集合路径不一致：标准 /Storage，部分平台 /Storages
+	var storageURLs []string
+	for _, cand := range []string{sysURL + "/Storage", sysURL + "/Storages"} {
+		body, ok := redfishGET(client, cand, user, pass)
+		if !ok {
+			continue
+		}
+		refs := odataRefs(body)
+		if len(refs) == 0 {
+			continue
+		}
+		for _, r := range refs {
+			storageURLs = append(storageURLs, absURL(base, r))
+		}
+		if len(storageURLs) > 0 {
+			break
+		}
+	}
+
+	var drives []model.DiskDetail
+	seen := map[string]bool{}
+
+	collect := func(driveRefs []string) {
+		for _, du := range driveRefs {
+			if len(drives) >= 128 {
+				return
+			}
+			du = absURL(base, du)
+			if seen[du] {
+				continue
+			}
+			seen[du] = true
+			d, ok := readDrive(client, du, user, pass)
+			if ok {
+				drives = append(drives, d)
+			}
+		}
+	}
+
+	for _, su := range storageURLs {
+		body, ok := redfishGET(client, su, user, pass)
+		if !ok {
+			continue
+		}
+		var ctrl struct {
+			Drives []json.RawMessage `json:"Drives"`
+			Links  struct {
+				Drives []json.RawMessage `json:"Drives"`
+			} `json:"Links"`
+		}
+		if json.Unmarshal(body, &ctrl) != nil {
+			continue
+		}
+		refs := rawToRefs(ctrl.Drives)
+		if len(refs) == 0 {
+			refs = rawToRefs(ctrl.Links.Drives)
+		}
+		collect(refs)
+	}
+
+	// 兜底：直接从机箱的 Drives 集合读取（部分平台只暴露机箱级磁盘）
+	if len(drives) == 0 {
+		if body, ok := redfishGET(client, base+"/redfish/v1/Chassis/1/Drives", user, pass); ok {
+			collect(odataRefs(body))
+		}
+	}
+
+	if len(drives) == 0 {
+		return
+	}
+	t.DiskDetails = drives
+	t.DiskCount = len(drives)
+	t.DiskHealthSummary = diskSummary(drives)
+}
+
+// readDrive 解析单块物理磁盘
+func readDrive(client *http.Client, url, user, pass string) (model.DiskDetail, bool) {
+	body, ok := redfishGET(client, url, user, pass)
+	if !ok {
+		return model.DiskDetail{}, false
+	}
+	var drive struct {
+		ID            string `json:"Id"`
+		Name          string `json:"Name"`
+		Model         string `json:"Model"`
+		Manufacturer  string `json:"Manufacturer"`
+		SerialNumber  string `json:"SerialNumber"`
+		CapacityBytes int64  `json:"CapacityBytes"`
+		MediaType     string `json:"MediaType"`
+		Protocol      string `json:"Protocol"`
+		RotationRPM   int    `json:"RotationSpeedRPM"`
+		Location      any    `json:"Location"`
+		Status        struct {
+			Health string `json:"Health"`
+			State  string `json:"State"`
+		} `json:"Status"`
+	}
+	if json.Unmarshal(body, &drive) != nil {
+		return model.DiskDetail{}, false
+	}
+	if drive.ID == "" && drive.Model == "" && drive.CapacityBytes == 0 {
+		return model.DiskDetail{}, false
+	}
+
+	dd := model.DiskDetail{
+		Name:   drive.ID,
+		Model:  strings.TrimSpace(drive.Model),
+		Serial: strings.TrimSpace(drive.SerialNumber),
+		SizeGB: int(drive.CapacityBytes / 1000000000),
+		Health: drive.Status.Health,
+	}
+	if dd.Name == "" {
+		dd.Name = drive.Name
+	}
+	// 部分平台不报型号，用厂商补位，避免列表里全是“未知”
+	if dd.Model == "" {
+		dd.Model = strings.TrimSpace(drive.Manufacturer)
+	}
+	media := strings.ToUpper(strings.TrimSpace(drive.MediaType))
+	switch {
+	case strings.Contains(media, "SSD"):
+		dd.Media = "SSD"
+	case strings.Contains(media, "HDD"):
+		dd.Media = "HDD"
+	case drive.RotationRPM > 0:
+		dd.Media = "HDD"
+	case drive.CapacityBytes > 0:
+		dd.Media = "SSD"
+	}
+	return dd, true
+}
+
+// odataRefs 从集合响应里取出成员引用（成员可能是字符串或对象）
+func odataRefs(body []byte) []string {
+	var coll struct {
+		Members []json.RawMessage `json:"Members"`
+	}
+	if json.Unmarshal(body, &coll) != nil {
+		return nil
+	}
+	return rawToRefs(coll.Members)
+}
+
+func rawToRefs(raw []json.RawMessage) []string {
+	var out []string
+	for _, r := range raw {
+		var s string
+		if json.Unmarshal(r, &s) == nil && s != "" {
+			out = append(out, s)
+			continue
+		}
+		var obj struct {
+			ODataID string `json:"@odata.id"`
+		}
+		if json.Unmarshal(r, &obj) == nil && obj.ODataID != "" {
+			out = append(out, obj.ODataID)
+		}
+	}
+	return out
+}
+
+// absURL 把相对 @odata.id 拼成绝对地址
+func absURL(base, ref string) string {
+	if ref == "" {
+		return ""
+	}
+	if strings.HasPrefix(ref, "http") {
+		return ref
+	}
+	return base + ref
+}
+
+func diskSummary(drives []model.DiskDetail) string {
+	byKey := map[string]int{}
+	order := []string{}
+	for _, d := range drives {
+		size := ""
+		if d.SizeGB >= 1000 {
+			size = fmt.Sprintf("%.1gTB", float64(d.SizeGB)/1000)
+		} else {
+			size = fmt.Sprintf("%dGB", d.SizeGB)
+		}
+		key := strings.TrimSpace(size + " " + d.Media)
+		if byKey[key] == 0 {
+			order = append(order, key)
+		}
+		byKey[key]++
+	}
+	parts := make([]string, 0, len(order))
+	for _, k := range order {
+		parts = append(parts, fmt.Sprintf("%d*%s", byKey[k], k))
+	}
+	return fmt.Sprintf("%d 块 · %s", len(drives), strings.Join(parts, " + "))
+}
+
+// parseLsblkSize 把 lsblk 的 SIZE 文本（如 8T / 1.92T / 500G）换算为 GB
+func parseLsblkSize(s string) int {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0
+	}
+	unit := s[len(s)-1]
+	if unit < '0' || unit > '9' {
+		s = s[:len(s)-1]
+	} else {
+		unit = 'G'
+	}
+	val, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err != nil {
+		return 0
+	}
+	switch unit {
+	case 'T', 't':
+		return int(val * 1000)
+	case 'G', 'g':
+		return int(val)
+	case 'M', 'm':
+		return int(val / 1000)
+	}
+	return 0
 }
 
 func parseRedfishSystem(client *http.Client, url, user, pass string, t *model.DeviceTelemetry) {
@@ -314,23 +590,25 @@ func parseRedfishSystem(client *http.Client, url, user, pass string, t *model.De
 	}
 }
 
-func parseRedfishThermal(client *http.Client, url, user, pass string, t *model.DeviceTelemetry) {
+func parseRedfishThermal(client *http.Client, url, user, pass string, t *model.DeviceTelemetry) bool {
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
-		return
+		return false
 	}
 	if user != "" {
 		req.SetBasicAuth(user, pass)
 	}
+	req.Header.Set("Accept", "application/json")
 	resp, err := client.Do(req)
 	if err != nil || resp.StatusCode != http.StatusOK {
-		return
+		return false
 	}
 	defer resp.Body.Close()
 
 	var data struct {
 		Temperatures []struct {
 			Name           string   `json:"Name"`
+			MemberID       string   `json:"MemberId"`
 			ReadingCelsius *float64 `json:"ReadingCelsius"`
 			Status         struct {
 				Health string `json:"Health"`
@@ -338,37 +616,74 @@ func parseRedfishThermal(client *http.Client, url, user, pass string, t *model.D
 		} `json:"Temperatures"`
 	}
 
-	body, _ := io.ReadAll(resp.Body)
-	if err := json.Unmarshal(body, &data); err != nil {
-		return
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err := json.Unmarshal(body, &data); err != nil || len(data.Temperatures) == 0 {
+		return false
 	}
 
 	var maxTemp float64
 	var foundMax bool
-
+	var inletTemp *float64
 	for _, temp := range data.Temperatures {
 		if temp.ReadingCelsius == nil {
 			continue
 		}
 		val := *temp.ReadingCelsius
+		if val <= 0 || val > 150 {
+			continue // 过滤未接入/异常传感器
+		}
+		name := strings.TrimSpace(temp.Name)
+		if name == "" {
+			name = temp.MemberID
+		}
+		group := tempGroup(name)
+		t.Temps = append(t.Temps, model.TempReading{
+			Name:   name,
+			Value:  val,
+			Group:  group,
+			Status: temp.Status.Health,
+		})
 		if !foundMax || val > maxTemp {
 			maxTemp = val
 			foundMax = true
 		}
-		nameLower := strings.ToLower(temp.Name)
-		if strings.Contains(nameLower, "inlet") || strings.Contains(nameLower, "ambient") {
-			inletVal := val
-			t.InletTempC = &inletVal
+		if group == "inlet" && inletTemp == nil {
+			v := val
+			inletTemp = &v
 		}
 	}
-	if foundMax {
-		t.MaxTempC = &maxTemp
-		if maxTemp >= 75 {
-			t.HealthStatus = "critical"
-		} else if maxTemp >= 60 && t.HealthStatus != "critical" {
-			t.HealthStatus = "warning"
-		}
+
+	if !foundMax {
+		return false
 	}
+	t.MaxTempC = &maxTemp
+	t.InletTempC = inletTemp
+	if maxTemp >= 75 {
+		t.HealthStatus = "critical"
+	} else if maxTemp >= 60 && t.HealthStatus != "critical" {
+		t.HealthStatus = "warning"
+	}
+	return true
+}
+
+// tempGroup 按传感器名称归类：进风、出风、CPU、内存、电源、主板、其他
+func tempGroup(name string) string {
+	n := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(name, "_", " "), "-", " "))
+	switch {
+	case strings.Contains(n, "inlet") || strings.Contains(n, "intake") || strings.Contains(n, "ambient"):
+		return "inlet"
+	case strings.Contains(n, "exhaust") || strings.Contains(n, "outlet") || strings.Contains(n, "outlet"):
+		return "exhaust"
+	case strings.Contains(n, "cpu") || strings.Contains(n, "processor") || strings.Contains(n, "proc"):
+		return "cpu"
+	case strings.Contains(n, "dimm") || strings.Contains(n, "memory") || strings.Contains(n, "mem") || strings.Contains(n, "dram"):
+		return "memory"
+	case strings.Contains(n, "psu") || strings.Contains(n, "power supply") || strings.Contains(n, "pwr"):
+		return "psu"
+	case strings.Contains(n, "board") || strings.Contains(n, "system") || strings.Contains(n, "main") || strings.Contains(n, "chipset"):
+		return "board"
+	}
+	return "other"
 }
 
 func collectIPMIPing(dev *model.Device, cred *model.DeviceCredential, t *model.DeviceTelemetry) error {
@@ -442,15 +757,42 @@ func collectSSH(dev *model.Device, cred *model.DeviceCredential, secret string, 
 }
 
 func collectLinuxSSH(client *ssh.Client, t *model.DeviceTelemetry) {
-	// 探测磁盘数量与状态: lsblk -d -n -o NAME,TYPE | grep disk
+	// 物理磁盘明细：lsblk -d -n -o NAME,TYPE,SIZE,MODEL,ROTA
 	session, err := client.NewSession()
 	if err == nil {
-		out, _ := session.Output("lsblk -d -n -o NAME,TYPE 2>/dev/null | grep -c disk")
+		out, _ := session.Output("lsblk -d -n -o NAME,TYPE,SIZE,MODEL,ROTA 2>/dev/null")
 		session.Close()
-		countStr := strings.TrimSpace(string(out))
-		if count, err := strconv.Atoi(countStr); err == nil && count > 0 {
-			t.DiskCount = count
-			t.DiskHealthSummary = fmt.Sprintf("%d 块磁盘正常识别", count)
+		var disks []model.DiskDetail
+		for _, line := range strings.Split(string(out), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) < 2 || fields[1] != "disk" {
+				continue
+			}
+			sizeGB := parseLsblkSize(fields[2])
+			mdl := ""
+			if len(fields) > 3 {
+				mdl = strings.Join(fields[3:len(fields)-1], " ")
+			}
+			media := ""
+			if len(fields) >= 3 {
+				switch fields[len(fields)-1] {
+				case "0":
+					media = "SSD"
+				case "1":
+					media = "HDD"
+				}
+			}
+			disks = append(disks, model.DiskDetail{
+				Name:   fields[0],
+				Model:  mdl,
+				SizeGB: sizeGB,
+				Media:  media,
+			})
+		}
+		if len(disks) > 0 {
+			t.DiskDetails = disks
+			t.DiskCount = len(disks)
+			t.DiskHealthSummary = diskSummary(disks) + "（OS 视图）"
 		}
 	}
 

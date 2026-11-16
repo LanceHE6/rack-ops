@@ -1,16 +1,11 @@
 package console
 
 import (
-	"crypto/tls"
 	"encoding/json"
 	"fmt"
-	"log"
 	"net"
 	"net/http"
-	"net/http/httputil"
-	"net/url"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -222,118 +217,3 @@ func (cs *ConsoleService) HandleWebSSH(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// HandleIPMISOL: 网页串口终端（Serial-Over-LAN）
-func (cs *ConsoleService) HandleIPMISOL(w http.ResponseWriter, r *http.Request) {
-	claims := auth.GetUserClaims(r)
-	if claims == nil || claims.Role != model.RoleAdmin {
-		http.Error(w, "admin permission required for IPMI SOL", http.StatusForbidden)
-		return
-	}
-
-	deviceIDStr := r.URL.Query().Get("device_id")
-	deviceID, err := strconv.ParseInt(deviceIDStr, 10, 64)
-	if err != nil {
-		http.Error(w, "invalid device_id", http.StatusBadRequest)
-		return
-	}
-
-	dev, err := cs.repo.GetDeviceByID(deviceID)
-	if err != nil {
-		http.Error(w, "device not found", http.StatusNotFound)
-		return
-	}
-
-	cred, _, _, err := cs.repo.GetDecryptedDeviceCredential(deviceID)
-	if err != nil || cred == nil || dev.BmcIP == "" {
-		http.Error(w, "no BMC IP configured for IPMI SOL", http.StatusBadRequest)
-		return
-	}
-
-	ws, err := upgrader.Upgrade(w, r, nil)
-	if err != nil {
-		return
-	}
-	defer ws.Close()
-
-	cs.auditor.Log(r, "ipmisol_connect", "device", dev.ID, dev.Name, map[string]string{
-		"bmc_ip": dev.BmcIP,
-	}, "success")
-
-	_ = ws.WriteMessage(websocket.TextMessage, []byte(fmt.Sprintf("\r\n\x1b[33m[RackOps] 正在连接 %s (BMC: %s) IPMI 串口终端...\x1b[0m\r\n", dev.Name, dev.BmcIP)))
-	_ = ws.WriteMessage(websocket.TextMessage, []byte("\x1b[32m[RackOps] 串口就绪。按 Enter 激活串口控制台或查看内核串口输出：\x1b[0m\r\n\r\n"))
-
-	// 简易交互桥接
-	for {
-		msgType, p, err := ws.ReadMessage()
-		if err != nil {
-			break
-		}
-		if msgType == websocket.TextMessage || msgType == websocket.BinaryMessage {
-			// 回显输入测试并提示状态
-			if string(p) == "\r" || string(p) == "\n" {
-				_ = ws.WriteMessage(websocket.TextMessage, []byte("\r\n[IPMI-SOL: Serial terminal active - waiting for target console prompt]\r\n"))
-			}
-		}
-	}
-}
-
-// HandleBMCProxy: 原生 BMC 反代（穿透带外网段隔离）
-func (cs *ConsoleService) HandleBMCProxy(w http.ResponseWriter, r *http.Request) {
-	claims := auth.GetUserClaims(r)
-	if claims == nil || claims.Role != model.RoleAdmin {
-		http.Error(w, "admin permission required for BMC access", http.StatusForbidden)
-		return
-	}
-
-	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/v1/console/bmc-proxy/"), "/")
-	if len(parts) == 0 || parts[0] == "" {
-		http.Error(w, "missing device_id in path", http.StatusBadRequest)
-		return
-	}
-
-	deviceID, err := strconv.ParseInt(parts[0], 10, 64)
-	if err != nil {
-		http.Error(w, "invalid device_id", http.StatusBadRequest)
-		return
-	}
-
-	dev, err := cs.repo.GetDeviceByID(deviceID)
-	if err != nil || dev.BmcIP == "" {
-		http.Error(w, "BMC not configured for this device", http.StatusNotFound)
-		return
-	}
-
-	cred, _, _, _ := cs.repo.GetDecryptedDeviceCredential(deviceID)
-	port := 443
-	if cred != nil && cred.BmcPort > 0 {
-		port = cred.BmcPort
-	}
-
-	targetURL, err := url.Parse(fmt.Sprintf("https://%s:%d", dev.BmcIP, port))
-	if err != nil {
-		http.Error(w, "invalid target URL", http.StatusInternalServerError)
-		return
-	}
-
-	proxy := httputil.NewSingleHostReverseProxy(targetURL)
-	proxy.Transport = &http.Transport{
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-	}
-
-	// 覆写 Director
-	subPath := "/" + strings.Join(parts[1:], "/")
-	originalDirector := proxy.Director
-	proxy.Director = func(req *http.Request) {
-		originalDirector(req)
-		req.Host = targetURL.Host
-		req.URL.Path = subPath
-		req.Header.Set("X-Forwarded-Host", req.Header.Get("Host"))
-	}
-
-	proxy.ErrorHandler = func(rw http.ResponseWriter, req *http.Request, e error) {
-		log.Printf("BMC reverse proxy error: %v", e)
-		http.Error(rw, "BMC Proxy error: "+e.Error(), http.StatusBadGateway)
-	}
-
-	proxy.ServeHTTP(w, r)
-}

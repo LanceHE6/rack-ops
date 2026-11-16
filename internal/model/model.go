@@ -80,6 +80,7 @@ type Device struct {
 	BmcIP        string     `json:"bmc_ip"`
 	Notes        string     `json:"notes"`
 	Owner        string     `json:"owner"` // 使用人（默认空）
+	Tags         []*Tag     `json:"tags,omitempty"`
 	CreatedAt    time.Time  `json:"created_at"`
 	UpdatedAt    time.Time  `json:"updated_at"`
 
@@ -106,22 +107,52 @@ type DeviceCredential struct {
 }
 
 type DeviceTelemetry struct {
-	DeviceID          int64      `json:"device_id"`
-	OnlineStatus      string     `json:"online_status"` // online, offline, unknown
-	PowerState        string     `json:"power_state"`   // on, off, unknown
-	HealthStatus      string     `json:"health_status"` // ok, warning, critical, unknown
-	MaxTempC          *float64   `json:"max_temp_c"`
-	InletTempC        *float64   `json:"inlet_temp_c"`
-	CPUModel          string     `json:"cpu_model"`
-	CPUCount          int        `json:"cpu_count"`
-	MemoryGB          int        `json:"memory_gb"`
-	DiskCount         int        `json:"disk_count"`
-	DiskHealthSummary string     `json:"disk_health_summary"`
-	FirmwareVersion   string     `json:"firmware_version"`
-	OSInfo            string     `json:"os_info"`
-	RawSensorsJSON    string     `json:"raw_sensors_json,omitempty"`
-	LastCollectedAt   *time.Time `json:"last_collected_at"`
-	LastError         string     `json:"last_error"`
+	DeviceID          int64         `json:"device_id"`
+	OnlineStatus      string        `json:"online_status"` // online, offline, unknown
+	PowerState        string        `json:"power_state"`   // on, off, unknown
+	HealthStatus      string        `json:"health_status"` // ok, warning, critical, unknown
+	MaxTempC          *float64      `json:"max_temp_c"`
+	InletTempC        *float64      `json:"inlet_temp_c"`
+	CPUModel          string        `json:"cpu_model"`
+	CPUCount          int           `json:"cpu_count"`
+	MemoryGB          int           `json:"memory_gb"`
+	DiskCount         int           `json:"disk_count"`
+	DiskDetails       []DiskDetail  `json:"disk_details,omitempty"`
+	Temps             []TempReading `json:"temps,omitempty"`
+	DiskHealthSummary string        `json:"disk_health_summary"`
+	FirmwareVersion   string        `json:"firmware_version"`
+	OSInfo            string        `json:"os_info"`
+	RawSensorsJSON    string        `json:"raw_sensors_json,omitempty"`
+	LastCollectedAt   *time.Time    `json:"last_collected_at"`
+	LastError         string        `json:"last_error"`
+}
+
+// DiskDetail 单块物理磁盘信息（优先来自 BMC 的存储控制器视图）
+type DiskDetail struct {
+	Name   string `json:"name,omitempty"`   // 槽位/设备名，如 PhysicalDrive0 / Disk0
+	Model  string `json:"model,omitempty"`  // 型号
+	Serial string `json:"serial,omitempty"` // 序列号
+	SizeGB int    `json:"size_gb,omitempty"`
+	Media  string `json:"media,omitempty"`  // SSD / HDD
+	Health string `json:"health,omitempty"` // OK / Warning / Critical
+}
+
+// TempReading 单个温度传感器读数
+type TempReading struct {
+	Name   string  `json:"name"`
+	Value  float64 `json:"value"`
+	Group  string  `json:"group,omitempty"`  // inlet, exhaust, cpu, memory, psu, board, other
+	Status string  `json:"status,omitempty"` // OK / Warning / Critical
+}
+
+// Tag 设备标签
+type Tag struct {
+	ID          int64     `json:"id"`
+	Name        string    `json:"name"`
+	Color       string    `json:"color"`
+	DeviceCount int       `json:"device_count,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 type AuditLog struct {
