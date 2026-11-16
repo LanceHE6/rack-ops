@@ -239,20 +239,6 @@ export function Room3DView({ rows, devicesByRack, highlightRackId, highlightDevi
     grid.position.y = 0.006;
     scene.add(grid);
 
-    // 冷通道发光带（相邻机排之间）
-    const rowZ = Array.from(new Set(rows.map((r) => r.pos_y))).sort((a, b) => a - b);
-    for (let i = 0; i < rowZ.length - 1; i++) {
-      const z = ((rowZ[i] + rowZ[i + 1]) / 2 - centerGZ) * CELL_M;
-      const strip = new THREE.Mesh(
-        new THREE.PlaneGeometry(spanXM + 1.5, 0.8),
-        new THREE.MeshBasicMaterial({ color: 0x0ea5e9, transparent: true, opacity: light ? 0.16 : 0.1 })
-      );
-      strip.rotation.x = -Math.PI / 2;
-      strip.position.set(0, 0.01, z);
-      scene.add(strip);
-      disposables.push(strip.geometry, strip.material as THREE.Material);
-    }
-
     // 机柜外壳与设备模型由 three/hardware.ts 构建（立柱/顶底盖/侧板/前后门/导轨 + 面板细节）
 
     interface RackEntry {

@@ -6,6 +6,7 @@ import {
   RefreshCw,
   Box,
   Layers,
+  Thermometer,
   Pencil,
   Undo2,
   Redo2,
@@ -362,6 +363,24 @@ export function TopologyPage({ currentUser }: Props) {
   ).length;
   const onlinePct = devices.length ? Math.round((onlineCount / devices.length) * 100) : 0;
 
+  // 进风口温度区间：优先取遥测的 inlet_temp_c，缺失时从 temps 里找 group=inlet 的读数
+  const inletTemps = devices
+    .map((d) => {
+      const direct = d.telemetry?.inlet_temp_c;
+      if (typeof direct === 'number' && isFinite(direct)) return direct;
+      const fromList = d.telemetry?.temps?.find((t) => t.group === 'inlet')?.value;
+      return typeof fromList === 'number' && isFinite(fromList) ? fromList : null;
+    })
+    .filter((v): v is number => v != null);
+  const inletMin = inletTemps.length ? Math.min(...inletTemps) : null;
+  const inletMax = inletTemps.length ? Math.max(...inletTemps) : null;
+  const inletText =
+    inletMin == null || inletMax == null
+      ? '暂无进风口温度数据'
+      : inletMin === inletMax
+      ? `${inletMin.toFixed(1)}°C`
+      : `${inletMin.toFixed(1)}~${inletMax.toFixed(1)}°C`;
+
   const isAdmin = currentUser.role === 'admin';
   const inRoom2D = viewMode === '2d' && subView === 'room';
   const canUndo = historyIdxRef.current > 0;
@@ -574,6 +593,14 @@ export function TopologyPage({ currentUser }: Props) {
         </Chip>
         <Chip size="sm" variant="flat" className="bg-slate-800/80 text-slate-300 h-5 text-[11px]" startContent={<Server className="w-3 h-3 ml-1 text-emerald-400" />}>
           {devices.length} 台设备 · 在线率 {onlinePct}%
+        </Chip>
+        <Chip
+          size="sm"
+          variant="flat"
+          className="bg-slate-800/80 text-slate-300 h-5 text-[11px]"
+          startContent={<Thermometer className="w-3 h-3 ml-1 text-amber-400" />}
+        >
+          进风口温度 {inletText}
         </Chip>
         {alertCount > 0 && (
           <Chip size="sm" variant="flat" color="warning" className="h-5 text-[11px]" startContent={<AlertTriangle className="w-3 h-3 ml-1" />}>
