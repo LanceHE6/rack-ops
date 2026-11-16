@@ -283,7 +283,7 @@ export function TopologyPage({ currentUser }: Props) {
       return;
     }
     try {
-      const results = await api.searchDevices(val.trim());
+      const results = (await api.searchDevices(val.trim())) || [];
       setSearchResults(results);
       if (results.length > 0) {
         setHighlightRackId(results[0].rack_id);
@@ -524,6 +524,7 @@ export function TopologyPage({ currentUser }: Props) {
                     if (viewMode === '3d') {
                       // 3D 视图只高亮设备块，不跳转机柜视图
                       showToast(`已在 3D 视图中高亮：${d.name}`);
+                      setSearchQuery('');
                       return;
                     }
                     const matchedRow = rows.find((r) => r.racks?.some((rk) => rk.id === d.rack_id));
@@ -546,6 +547,14 @@ export function TopologyPage({ currentUser }: Props) {
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+          {searchQuery && searchResults.length === 0 && (
+            <div className="absolute right-0 top-11 w-80 z-50 bg-slate-900 border border-slate-700 rounded-lg shadow-2xl px-3 py-2.5">
+              <div className="text-[11px] text-slate-300">未找到匹配的设备</div>
+              <div className="text-[10px] text-slate-500 mt-1">
+                可尝试设备名、管理 IP、BMC 地址、厂商型号、资产号、序列号、使用人或标签名
+              </div>
             </div>
           )}
         </div>

@@ -130,6 +130,8 @@ const TYPE_DOT: Record<string, string> = {
   other: '#c084fc',
 };
 
+import { useTheme } from '../useTheme';
+
 export function FloorPlan2D({
   rows,
   userRole,
@@ -383,17 +385,20 @@ export function FloorPlan2D({
     onDraftChange(next);
   };
 
+  const theme = useTheme();
+  const light = theme === 'light';
+
   const px = (x: number) => (x - bounds.minX) * UNIT;
   const py = (y: number) => (y - bounds.minY) * UNIT;
 
   // 全屏网格：随画布平移缩放，铺满整个视口；偏移与机柜坐标原点对齐，确保吸附整格与可见网格完全重合
   const gridStyle: React.CSSProperties = {
-    backgroundColor: '#060911',
+    backgroundColor: light ? '#eef3fa' : '#060911',
     backgroundImage: `
-      linear-gradient(rgba(56, 189, 248, 0.09) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(56, 189, 248, 0.09) 1px, transparent 1px),
-      linear-gradient(rgba(56, 189, 248, 0.04) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(56, 189, 248, 0.04) 1px, transparent 1px)`,
+      linear-gradient(rgba(56, 189, 248, ${light ? 0.28 : 0.09}) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(56, 189, 248, ${light ? 0.28 : 0.09}) 1px, transparent 1px),
+      linear-gradient(rgba(56, 189, 248, ${light ? 0.12 : 0.04}) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(56, 189, 248, ${light ? 0.12 : 0.04}) 1px, transparent 1px)`,
     backgroundSize: `
       ${UNIT * scale}px ${UNIT * scale}px,
       ${UNIT * scale}px ${UNIT * scale}px,
@@ -529,15 +534,17 @@ export function FloorPlan2D({
                     {/* 卡片在格内留出空隙，相邻机柜之间可见网格线，不再紧贴 */}
                     <div
                       className={`absolute rounded-lg border overflow-hidden transition-shadow ${
-                        isHighlight ? 'rack-highlight border-sky-400' : 'border-slate-600/70'
+                        isHighlight ? 'rack-highlight border-sky-400' : light ? 'border-slate-300' : 'border-slate-600/70'
                       } ${editMode ? 'hover:border-amber-400/70' : 'hover:border-sky-400/80'} ${
                         rack.id < 0 ? 'ring-1 ring-amber-400/40' : ''
                       }`}
                       style={{
                         position: 'absolute',
                         inset: RACK_INSET,
-                        background: 'linear-gradient(160deg, #1a2537 0%, #101827 60%, #0c1322 100%)',
-                        boxShadow: isHighlight ? undefined : '0 6px 18px rgba(0,0,0,0.45)',
+                        background: light
+                          ? 'linear-gradient(160deg, #ffffff 0%, #f5f8fd 60%, #e9eff8 100%)'
+                          : 'linear-gradient(160deg, #1a2537 0%, #101827 60%, #0c1322 100%)',
+                        boxShadow: isHighlight ? undefined : light ? '0 6px 18px rgba(15,23,42,0.12)' : '0 6px 18px rgba(0,0,0,0.45)',
                       }}
                     >
                       <div className="absolute inset-x-2 top-1.5 h-1 rounded-full bg-slate-600/40" />

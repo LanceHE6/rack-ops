@@ -29,26 +29,20 @@ import { TopologyPage } from './pages/TopologyPage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { UsersPage } from './pages/UsersPage';
 import { TagsPage } from './pages/TagsPage';
+import { getTheme, applyTheme } from './theme';
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [activeTab, setActiveTab] = useState<'topology' | 'audit' | 'users' | 'tags'>('topology');
   const [initializing, setInitializing] = useState(true);
-  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
-    const saved = localStorage.getItem('rackops_theme');
-    return saved === 'light' ? 'light' : 'dark';
-  });
+  const [theme, setThemeState] = useState<'dark' | 'light'>(getTheme());
 
   // 主题写入 html 属性 + HeroUI 的 dark 类，配合 index.css 的浅色覆盖层生效
   useEffect(() => {
-    const dark = theme === 'dark';
-    document.documentElement.setAttribute('data-theme', theme);
-    document.documentElement.classList.toggle('dark', dark);
-    document.body.classList.toggle('dark', dark);
-    localStorage.setItem('rackops_theme', theme);
+    applyTheme(theme);
   }, [theme]);
 
-  const toggleTheme = () => setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
+  const toggleTheme = () => setThemeState((t) => (t === 'dark' ? 'light' : 'dark'));
 
   useEffect(() => {
     const checkAuth = async () => {
