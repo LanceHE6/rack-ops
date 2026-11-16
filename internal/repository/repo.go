@@ -299,7 +299,7 @@ func (r *Repository) ListDevicesByRackID(rackID int64) ([]*model.Device, error) 
 	}
 	defer rows.Close()
 
-	var devices []*model.Device
+	var devices []*model.Device = []*model.Device{}
 	for rows.Next() {
 		dev, err := scanDeviceRow(rows)
 		if err != nil {
@@ -671,7 +671,7 @@ func (r *Repository) ListAllDevices() ([]*model.Device, error) {
 	}
 	defer rows.Close()
 
-	var devices []*model.Device
+	var devices []*model.Device = []*model.Device{}
 	for rows.Next() {
 		dev, err := scanDeviceRow(rows)
 		if err != nil {
@@ -712,7 +712,7 @@ func (r *Repository) SearchDevices(query string) ([]*model.Device, error) {
 	}
 	defer rows.Close()
 
-	var devices []*model.Device
+	var devices []*model.Device = []*model.Device{}
 	for rows.Next() {
 		dev, err := scanDeviceRow(rows)
 		if err != nil {
