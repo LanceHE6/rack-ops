@@ -790,25 +790,36 @@ export function Room3DView({
           })
           .sort((a, b) => a.key.localeCompare(b.key));
 
-        const laneH = devH / rowLimit;
+        // 网卡一律横向排开（单 lane），端口在竖向最多两行（4U 及以上放宽到四行）
+        const maxPortRows = (ga.u || 1) >= 4 ? 4 : 2;
+        const laneH = devH;
         const padW = 0.008;
         const usableW = panelW - padW * 2;
 
-        // 每个组按竖向可用空间决定最多能堆几行端口（1U 一般 2 行，2U 可到 4 行）
+        // 先尽量一行排开（网卡内的端口也横着排），放不下再让最宽的组折行
+        const maxColsByWidth = Math.max(1, Math.floor(usableW / 0.0205));
+        const maxColsByHeight = groupList.reduce((acc, g) => {
+          const rowsFit = Math.max(1, Math.min(maxPortRows, Math.floor((laneH - g.size.h * 0.35) / (g.size.h * 1.7))));
+          return acc + rowsFit;
+        }, 0);
+        const colBudget = Math.max(maxColsByWidth, Math.min(maxColsByWidth * maxPortRows, maxColsByHeight));
         const metrics = groupList.map((g) => {
           const vStep = g.size.h * 1.7;
-          const rows = Math.max(1, Math.min(4, Math.floor((laneH - g.size.h * 0.5) / vStep)));
-          const cols = Math.ceil(g.ports.length / rows);
-          return { ...g, rows, cols, vStep };
+          const rowsFit = Math.max(1, Math.min(maxPortRows, Math.floor((laneH - g.size.h * 0.35) / vStep)));
+          return { ...g, rows: 1, rowsFit, cols: g.ports.length, vStep };
         });
-
-        // 分到各 lane：按估算宽度均衡（多排设备最多两行）
-        const lanes = Array.from({ length: rowLimit }, () => ({ items: [] as typeof metrics, cols: 0 }));
-        for (const m of metrics) {
-          const lane = lanes.reduce((a, b) => (a.cols <= b.cols ? a : b));
-          lane.items.push(m);
-          lane.cols += m.cols;
+        let totalCols = metrics.reduce((sum, m) => sum + m.cols, 0);
+        while (totalCols > colBudget) {
+          // 挑当前列数最多、还能折行的组再折一行
+          const cand = metrics.reduce((a, b) => (b.rows < b.rowsFit && b.cols > a.cols ? b : a), metrics[0]);
+          if (!cand || cand.rows >= cand.rowsFit) break;
+          totalCols -= cand.cols;
+          cand.rows += 1;
+          cand.cols = Math.ceil(cand.ports.length / cand.rows);
+          totalCols += cand.cols;
         }
+
+        const lanes = [{ items: metrics, cols: totalCols }];
 
         // 每 lane 内按列均分宽度，端口居中放在自己的格子里（和真实面板一致）
         lanes.forEach((lane, li) => {
