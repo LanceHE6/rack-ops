@@ -72,7 +72,7 @@ def sheet_rows(z, shared, path):
         cells = {}
         for c in r.findall("m:c", NS):
             ref = c.get("r") or ""
-            m = re.match(r"[A-Z]+", ref)
+            m = re.match(r"[A-Z]+", ref or "")
             if not m:
                 continue
             col = m.group(0)
@@ -80,7 +80,7 @@ def sheet_rows(z, shared, path):
             v = c.find("m:v", NS)
             isv = c.find("m:is", NS)
             if t == "s" and v is not None:
-                val = shared[int(v.text)]
+                val = shared[int(v.text or 0)]
             elif isv is not None:
                 val = "".join(x.text or "" for x in isv.iter("{%s}t" % NS["m"]))
             else:
