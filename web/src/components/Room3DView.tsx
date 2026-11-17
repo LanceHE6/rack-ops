@@ -685,25 +685,25 @@ export function Room3DView({
 
     // 端口材质按主题取色：深色主题用亮金属口，浅色主题用深色口，保证与设备面板有对比
     const portCageMat = new THREE.MeshStandardMaterial({
-      color: light ? 0x536070 : 0xc2d0e2,
+      color: light ? 0x4a5666 : 0xdfe9f7,
       metalness: 0.35,
       roughness: 0.36,
       emissive: light ? 0x000000 : 0x7c8da6,
       emissiveIntensity: light ? 0 : 1,
     });
     const portPlasticMat = new THREE.MeshStandardMaterial({
-      color: light ? 0x2f3742 : 0x232a35,
-      metalness: 0.15,
-      roughness: 0.72,
-      emissive: light ? 0x000000 : 0x1a212b,
-      emissiveIntensity: light ? 0 : 0.25,
+      color: light ? 0x46525f : 0x8b96a6,
+      metalness: 0.2,
+      roughness: 0.55,
+      emissive: light ? 0x000000 : 0x39424f,
+      emissiveIntensity: light ? 0 : 0.35,
     });
     const portCavityMat = new THREE.MeshStandardMaterial({
-      color: light ? 0x2a323d : 0x161d27,
-      metalness: 0.15,
-      roughness: 0.85,
-      emissive: light ? 0x000000 : 0x0a1119,
-      emissiveIntensity: light ? 0 : 0.6,
+      color: light ? 0x38424f : 0x2b3440,
+      metalness: 0.2,
+      roughness: 0.75,
+      emissive: light ? 0x000000 : 0x1b2430,
+      emissiveIntensity: light ? 0 : 1,
     });
     // 网卡挡板：每张网卡一块底板，相邻网卡换颜色，端口按卡分组更好辨认
     const plateColorsDark = [0x63738b, 0x7a6a86, 0x6f7f6a, 0x86756a, 0x6a7f86, 0x86777f];
@@ -727,6 +727,14 @@ export function Room3DView({
       emissiveIntensity: light ? 0 : 0.55,
     });
     disposables.push(portModuleMat);
+    const portPinMat = new THREE.MeshStandardMaterial({
+      color: 0xc9a24a,
+      metalness: 0.85,
+      roughness: 0.35,
+      emissive: 0x6b5320,
+      emissiveIntensity: 0.5,
+    });
+    disposables.push(portPinMat);
     const ledOnMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
     const ledOffMat = new THREE.MeshBasicMaterial({ color: light ? 0x8a97a6 : 0x1e293b });
     disposables.push(ledOnMat, ledOffMat);
@@ -882,8 +890,12 @@ export function Room3DView({
           const laneWidth = lane.items.reduce((sum, m) => sum + widthOf(m) * tightFit, 0) + groupGap * (lane.items.length - 1);
           // 服务器网卡按真机从面板中部向右排（PCIe 槽位），交换机/存储居中铺开
           const rightEdge = panelW / 2 - padW;
-          let cursor = ga.type === 'server' ? 0 : -laneWidth / 2;
-          if (ga.type === 'server' && cursor + laneWidth > rightEdge) cursor = rightEdge - laneWidth;
+          // 机柜可能被旋转 180°，局部 +x 与"面向背面时看到的右边"不一定一致，这里按四元数换算
+          const localToRight = new THREE.Vector3(1, 0, 0).applyQuaternion(rackEntry.group.quaternion).x >= 0 ? 1 : -1;
+          const isServer = ga.type === 'server';
+          let cursor = isServer ? 0 : -laneWidth / 2;
+          if (isServer && cursor + laneWidth > rightEdge) cursor = rightEdge - laneWidth;
+          const mirror = isServer ? localToRight : 1;
 
           lane.items.forEach((m, gi) => {
             const size = m.size;
@@ -899,21 +911,21 @@ export function Room3DView({
               new THREE.BoxGeometry(groupW + size.w * 0.18, m.rows * vStep + size.h * 0.45, 0.0035),
               cardPlateMats[(li * 2 + gi) % cardPlateMats.length]
             );
-            plate.position.set(cursor + groupW / 2, laneCenterY, zRear - 0.0018);
+            plate.position.set(mirror * (cursor + groupW / 2), laneCenterY, zRear - 0.0018);
             plate.userData.isPort = true;
             parent.add(plate);
 
             m.ports.forEach((pt, i) => {
               const subRow = Math.floor(i / m.cols);
               const col = i % m.cols;
-              const x = cursor + pitch * (col + 0.5);
+              const x = mirror * (cursor + pitch * (col + 0.5));
               const y = laneCenterY + ((m.rows - 1) / 2 - subRow) * vStep;
               const cageZ = zRear - d / 2 - 0.003;
 
               const isRj45 = pt.kind === 'rj45' || pt.kind === 'unknown';
               const isLc = pt.kind === 'lc';
               // 壳体用带开口的挤出边框：正面是真实插口，不再靠盒体互相穿插，避免闪面
-              const wall = Math.min(w, h) * (isRj45 ? 0.17 : 0.14);
+              const wall = Math.min(w, h) * (isRj45 ? 0.26 : 0.2);
               const frameGeo = geoOf(`${pt.kind}:frame:${w.toFixed(4)}`, () =>
                 frameGeometry(size.w, size.h, size.d, wall / fit, Math.min(size.h, size.w) * 0.16)
               );
@@ -947,6 +959,18 @@ export function Room3DView({
                 notch.position.set(x, y + h * 0.36, cageZ + d / 2 - d * 0.3);
                 notch.userData.isPort = true;
                 parent.add(notch);
+
+                // 口内镀金触点（8P8C 针脚），让电口开口里不是一片空白
+                const pins = new THREE.Mesh(
+                  geoOf(`${pt.kind}:pins:${w.toFixed(4)}`, () =>
+                    new THREE.BoxGeometry((size.w - wall / fit * 2) * 0.72, size.h * 0.1, size.d * 0.62)
+                  ),
+                  portPinMat
+                );
+                pins.scale.set(fit, fit, fit);
+                pins.position.set(x, y - h * 0.2, cageZ + d / 2 - d * 0.28);
+                pins.userData.isPort = true;
+                parent.add(pins);
               }
 
               // 光口：金属卡扣横杆（在开口上沿外侧）
@@ -1001,10 +1025,10 @@ export function Room3DView({
               }
 
               const led = new THREE.Mesh(
-                geoOf('led', () => new THREE.BoxGeometry(0.0022, 0.0022, 0.0012)),
+                geoOf('led', () => new THREE.BoxGeometry(0.0032, 0.0032, 0.0016)),
                 pt.link_status === 'up' ? ledOnMat : ledOffMat
               );
-              led.position.set(x + w * 0.44, y + h * 0.42, cageZ + d / 2 - 0.0008);
+              led.position.set(x - w * 0.34, y + h * 0.52 + 0.0008, cageZ + d / 2 + 0.0006);
               led.userData.isPort = true;
               parent.add(led);
 
