@@ -127,8 +127,8 @@ func (r *Repository) CreatePort(p *model.DevicePort) (*model.DevicePort, error) 
 
 // UpdatePort 改名/类型/速率/介质/顺序/备注
 func (r *Repository) UpdatePort(id int64, p *model.DevicePort) error {
-	_, err := r.db.Exec(`UPDATE device_ports SET name = ?, kind = ?, speed_mbps = ?, media = ?, seq = ?, note = ?, updated_at = ? WHERE id = ?`,
-		p.Name, p.Kind, p.SpeedMbps, p.Media, p.Seq, p.Note, time.Now(), id)
+	_, err := r.db.Exec(`UPDATE device_ports SET name = ?, kind = ?, speed_mbps = ?, media = ?, seq = ?, note = ?, link_status = COALESCE(NULLIF(?, ''), link_status), updated_at = ? WHERE id = ?`,
+		p.Name, p.Kind, p.SpeedMbps, p.Media, p.Seq, p.Note, p.LinkStatus, time.Now(), id)
 	if err != nil {
 		return fmt.Errorf("端口更新失败（端口名可能重复）: %w", err)
 	}

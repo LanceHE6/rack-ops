@@ -114,12 +114,13 @@ func (s *Server) handlePortDetail(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var req struct {
-			Name      string `json:"name"`
-			Kind      string `json:"kind"`
-			SpeedMbps int    `json:"speed_mbps"`
-			Media     string `json:"media"`
-			Seq       int    `json:"seq"`
-			Note      string `json:"note"`
+			Name       string `json:"name"`
+			Kind       string `json:"kind"`
+			SpeedMbps  int    `json:"speed_mbps"`
+			Media      string `json:"media"`
+			Seq        int    `json:"seq"`
+			Note       string `json:"note"`
+			LinkStatus string `json:"link_status"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid body: "+err.Error())
@@ -127,7 +128,7 @@ func (s *Server) handlePortDetail(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := s.repo.UpdatePort(portID, &model.DevicePort{
 			Name: strings.TrimSpace(req.Name), Kind: req.Kind, SpeedMbps: req.SpeedMbps,
-			Media: req.Media, Seq: req.Seq, Note: req.Note,
+			Media: req.Media, Seq: req.Seq, Note: req.Note, LinkStatus: req.LinkStatus,
 		}); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
