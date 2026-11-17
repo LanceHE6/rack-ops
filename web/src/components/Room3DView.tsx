@@ -661,21 +661,22 @@ export function Room3DView({
     // 真实网口只有 1~2cm 宽，这个尺度下几乎看不见，统一放大 1.2 倍（再大就与设备模块比例失调）
     const PORT_SCALE = 1.2;
     const portSize = (kind: string) => {
+      // 按真实接口尺寸（毫米）：RJ45 约 13×9，SFP 笼子约 14×7.5，QSFP 约 19×9，LC 约 10×7
       const k = (() => {
         switch (kind) {
           case 'rj45':
-            return { w: 0.0162, h: 0.0084, d: 0.0065, metal: false };
+            return { w: 0.0118, h: 0.0088, d: 0.0088, metal: false };
           case 'qsfp':
           case 'qsfp28':
-            return { w: 0.0195, h: 0.0088, d: 0.014, metal: true };
+            return { w: 0.0178, h: 0.0086, d: 0.0135, metal: true };
           case 'lc':
-            return { w: 0.0105, h: 0.0072, d: 0.009, metal: true };
+            return { w: 0.0102, h: 0.0072, d: 0.0095, metal: true };
           case 'sfp':
           case 'sfp_plus':
           case 'sfp28':
-            return { w: 0.0142, h: 0.0076, d: 0.012, metal: true };
+            return { w: 0.0138, h: 0.0074, d: 0.0118, metal: true };
           default:
-            return { w: 0.0132, h: 0.0074, d: 0.008, metal: false };
+            return { w: 0.0125, h: 0.0078, d: 0.0088, metal: false };
         }
       })();
       return { w: k.w * PORT_SCALE, h: k.h * PORT_SCALE, d: k.d * PORT_SCALE, metal: k.metal };
@@ -796,51 +797,56 @@ export function Room3DView({
         const padW = 0.008;
         const usableW = panelW - padW * 2;
 
-        // 先尽量一行排开（网卡内的端口也横着排），放不下再让最宽的组折行
-        const maxColsByWidth = Math.max(1, Math.floor(usableW / 0.0205));
-        const maxColsByHeight = groupList.reduce((acc, g) => {
-          const rowsFit = Math.max(1, Math.min(maxPortRows, Math.floor((laneH - g.size.h * 0.35) / (g.size.h * 1.7))));
-          return acc + rowsFit;
-        }, 0);
-        const colBudget = Math.max(maxColsByWidth, Math.min(maxColsByWidth * maxPortRows, maxColsByHeight));
+        // 真实网卡/交换机端口是紧挨着排的：间距按端口宽度 1.12 倍起算，不再摊满整个面板
+        const PITCH_K = 1.12;
         const metrics = groupList.map((g) => {
-          const vStep = g.size.h * 1.7;
-          const rowsFit = Math.max(1, Math.min(maxPortRows, Math.floor((laneH - g.size.h * 0.35) / vStep)));
-          return { ...g, rows: 1, rowsFit, cols: g.ports.length, vStep };
+          const vStep = g.size.h * 1.55;
+          const rowsFit = Math.max(1, Math.min(maxPortRows, Math.floor((laneH - g.size.h * 0.3) / vStep)));
+          return {
+            ...g,
+            rows: 1,
+            rowsFit,
+            cols: g.ports.length,
+            vStep,
+            pitch: g.size.w * PITCH_K,
+            width: g.ports.length * g.size.w * PITCH_K,
+          };
         });
-        let totalCols = metrics.reduce((sum, m) => sum + m.cols, 0);
-        while (totalCols > colBudget) {
-          // 挑当前列数最多、还能折行的组再折一行
-          const cand = metrics.reduce((a, b) => (b.rows < b.rowsFit && b.cols > a.cols ? b : a), metrics[0]);
+        const widthOf = (m: { cols: number; pitch: number }) => m.cols * m.pitch;
+        const groupGap = 0.008;
+        const totalWidth = () => metrics.reduce((sum, m) => sum + widthOf(m), 0) + groupGap * (metrics.length - 1);
+        // 超宽就让最宽的组折行（竖向行数受设备高度限制）
+        while (totalWidth() > usableW) {
+          const cand = metrics.reduce((a, b) => (b.rows < b.rowsFit && widthOf(b) > widthOf(a) ? b : a), metrics[0]);
           if (!cand || cand.rows >= cand.rowsFit) break;
-          totalCols -= cand.cols;
           cand.rows += 1;
           cand.cols = Math.ceil(cand.ports.length / cand.rows);
-          totalCols += cand.cols;
         }
+        // 折到极限仍放不下：整体等比缩一缩
+        const tightFit = Math.min(1, usableW / totalWidth());
+        const totalCols = metrics.reduce((sum, m) => sum + m.cols, 0);
 
         const lanes = [{ items: metrics, cols: totalCols }];
 
         // 每 lane 内按列均分宽度，端口居中放在自己的格子里（和真实面板一致）
         lanes.forEach((lane, li) => {
           if (!lane.items.length) return;
-          const totalCols = lane.items.reduce((sum, m) => sum + m.cols, 0);
-          const slot = usableW / totalCols;
           const laneCenterY = devH / 2 - laneH * (li + 0.5);
-          let cursor = -panelW / 2 + padW;
+          const laneWidth = lane.items.reduce((sum, m) => sum + widthOf(m) * tightFit, 0) + groupGap * (lane.items.length - 1);
+          let cursor = -laneWidth / 2;
 
           lane.items.forEach((m, gi) => {
             const size = m.size;
-            // 格子太窄时按格子收一收，避免端口互相穿插
-            const fit = Math.min(1, (slot * 0.94) / size.w);
+            const fit = tightFit;
             const w = size.w * fit;
             const h = size.h * fit;
             const d = size.d * fit;
-            const vStep = Math.min(m.vStep, laneH / Math.max(m.rows, 1));
-            const groupW = slot * m.cols;
+            const vStep = Math.min(m.vStep * fit, laneH / Math.max(m.rows, 1));
+            const pitch = w * PITCH_K;
+            const groupW = pitch * m.cols;
 
             const plate = new THREE.Mesh(
-              new THREE.BoxGeometry(groupW - 0.002, m.rows * vStep + size.h * 0.5, 0.0035),
+              new THREE.BoxGeometry(groupW + size.w * 0.18, m.rows * vStep + size.h * 0.45, 0.0035),
               cardPlateMats[(li * 2 + gi) % cardPlateMats.length]
             );
             plate.position.set(cursor + groupW / 2, laneCenterY, zRear - 0.0018);
@@ -850,7 +856,7 @@ export function Room3DView({
             m.ports.forEach((pt, i) => {
               const subRow = Math.floor(i / m.cols);
               const col = i % m.cols;
-              const x = cursor + slot * (col + 0.5);
+              const x = cursor + pitch * (col + 0.5);
               const y = laneCenterY + ((m.rows - 1) / 2 - subRow) * vStep;
               const cageZ = zRear - d / 2 - 0.003;
 
@@ -889,7 +895,7 @@ export function Room3DView({
                 hole.userData.isPort = true;
                 parent.add(hole);
 
-                // RJ45 防呆凹槽
+                // RJ45 防呆凹槽 + 金属屏蔽框
                 if (isRj45) {
                   const notch = new THREE.Mesh(
                     geoOf('rj45:notch', () => new THREE.BoxGeometry(size.w * 0.16, size.h * 0.16, size.d * 0.9)),
@@ -899,6 +905,18 @@ export function Room3DView({
                   notch.position.set(x, y + h * 0.33, cageZ - d * 0.05);
                   notch.userData.isPort = true;
                   parent.add(notch);
+
+                  // 口前沿一圈金属屏蔽（比塑料壳略窄、贴着口）
+                  const shield = new THREE.Mesh(
+                    geoOf('rj45:shield', () =>
+                      new RoundedBoxGeometry(size.w * 0.86, size.h * 0.86, size.d * 0.28, 2, size.h * 0.06)
+                    ),
+                    portCageMat
+                  );
+                  shield.scale.set(fit, fit, fit);
+                  shield.position.set(x, y - h * 0.02, cageZ - d * 0.36);
+                  shield.userData.isPort = true;
+                  parent.add(shield);
                 }
               }
 
@@ -912,6 +930,17 @@ export function Room3DView({
                 mod.position.set(x, y, cageZ - d * 0.1);
                 mod.userData.isPort = true;
                 parent.add(mod);
+
+                // 光模块前端的拉手环（bail latch）
+                const bail = new THREE.Mesh(
+                  geoOf('sfp:bail', () => new THREE.TorusGeometry(size.h * 0.34, size.h * 0.055, 6, 14, Math.PI)),
+                  portCageMat
+                );
+                bail.scale.set(fit, fit, fit);
+                bail.rotation.z = Math.PI;
+                bail.position.set(x, y - h * 0.08, cageZ - d * 0.46);
+                bail.userData.isPort = true;
+                parent.add(bail);
               }
 
               // 光口卡扣横杆
@@ -938,7 +967,7 @@ export function Room3DView({
                 geoOf('pick', () => new THREE.BoxGeometry(1, 1, 1)),
                 new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
               );
-              pickBox.scale.set(Math.max(slot * 0.95, w * 1.2), Math.max(vStep * 0.9, h * 1.6), d * 2.4);
+              pickBox.scale.set(pitch * 0.98, Math.max(vStep * 0.92, h * 1.5), d * 2.4);
               pickBox.position.set(x, y, cageZ);
               pickBox.userData.isPort = true;
               pickBox.userData.portId = pt.id;
@@ -952,7 +981,7 @@ export function Room3DView({
               portAnchor.set(pt.id, { p: world, n: normal });
             });
 
-            cursor += groupW;
+            cursor += groupW + groupGap;
           });
         });
       }
