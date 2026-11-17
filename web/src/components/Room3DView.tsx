@@ -105,7 +105,8 @@ export function Room3DView({
     }
     return null;
   })();
-  const panelDevice: PanelDevice | null = hoveredDevice || highlightDevice;
+  // 悬停网口或跳线时不弹设备信息面板，避免遮挡端口
+  const panelDevice: PanelDevice | null = hoveredPort || hoveredCable ? null : hoveredDevice || highlightDevice;
 
   // 有网口建模的设备：这些设备背面不再画装饰模块
   const portDeviceIds = useMemo(() => {
@@ -695,15 +696,20 @@ export function Room3DView({
       emissiveIntensity: light ? 0 : 0.9,
     });
     const portCavityMat = new THREE.MeshStandardMaterial({ color: light ? 0x11161f : 0x03060b, metalness: 0.1, roughness: 0.9 });
-    // 网卡挡板：每张网卡一块底板，端口按卡分组更好辨认
-    const cardPlateMat = new THREE.MeshStandardMaterial({
-      color: light ? 0x8492a4 : 0x63738b,
-      metalness: 0.3,
-      roughness: 0.5,
-      emissive: light ? 0x000000 : 0x4c5b72,
-      emissiveIntensity: light ? 0 : 0.8,
-    });
-    disposables.push(portCageMat, portPlasticMat, portCavityMat, cardPlateMat);
+    // 网卡挡板：每张网卡一块底板，相邻网卡换颜色，端口按卡分组更好辨认
+    const plateColorsDark = [0x63738b, 0x7a6a86, 0x6f7f6a, 0x86756a, 0x6a7f86, 0x86777f];
+    const plateColorsLight = [0x8492a4, 0x96869f, 0x8b9c86, 0xa19186, 0x86a0a8, 0xa1949b];
+    const cardPlateMats = (light ? plateColorsLight : plateColorsDark).map(
+      (c) =>
+        new THREE.MeshStandardMaterial({
+          color: c,
+          metalness: 0.3,
+          roughness: 0.5,
+          emissive: light ? 0x000000 : c,
+          emissiveIntensity: light ? 0 : 0.45,
+        })
+    );
+    disposables.push(portCageMat, portPlasticMat, portCavityMat, ...cardPlateMats);
 
     // 设备背板上按网卡建模端口：每张网卡占一条横向带，带内端口依次排开
     const portParents = new Set<THREE.Object3D>();
@@ -768,10 +774,11 @@ export function Room3DView({
           const yCenter = devH / 2 - devH * 0.07 - bandH * (ci + 0.5);
           const localY = yCenter;
 
-          // 网卡挡板：贴在设备背面外侧，压住端口那一排
+          // 网卡挡板：贴在设备背面外侧，压住端口那一排；高度留出间隙，卡与卡之间不连成一片
+          const plateH = Math.min(size.h * 2.2, bandH * 0.72);
           const plate = new THREE.Mesh(
-            new THREE.BoxGeometry(totalW + size.w * 1.1, size.h * 2.4, 0.004),
-            cardPlateMat
+            new THREE.BoxGeometry(totalW + size.w * 1.1, plateH, 0.004),
+            cardPlateMats[ci % cardPlateMats.length]
           );
           plate.position.set(0, localY, zRear - 0.002);
           plate.userData.isPort = true;
@@ -803,7 +810,7 @@ export function Room3DView({
             parent.add(led);
             // 拾取用（比端口略大）
             const pickBox = new THREE.Mesh(
-              new THREE.BoxGeometry(size.w * 1.4, size.h * 1.8, size.d * 1.8),
+              new THREE.BoxGeometry(size.w * 1.8, size.h * 2.2, size.d * 2.4),
               new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
             );
             pickBox.position.copy(cage.position);
@@ -858,8 +865,13 @@ export function Room3DView({
           const mesh = o as THREE.Mesh;
           mesh.geometry?.dispose?.();
           const m = mesh.material as THREE.Material | THREE.Material[] | undefined;
-          if (Array.isArray(m)) m.forEach((x) => x.dispose());
-          else m?.dispose?.();
+          const kill = (x: THREE.Material) => {
+            const mm = x as THREE.MeshStandardMaterial;
+            mm.map?.dispose?.();
+            x.dispose();
+          };
+          if (Array.isArray(m)) m.forEach(kill);
+          else if (m) kill(m);
         });
       }
       pickTubes.length = 0;
@@ -880,27 +892,29 @@ export function Room3DView({
         const color = cableColor(l.cable_kind, l.status);
 
         // 接头处先沿网口轴线走一段直管，再用三次贝塞尔（起止切线都沿网口轴向）过渡，避免接头处乱弯
-        const LEAD = 0.05;
+        const LEAD = 0.055;
         const leadA = a.p.clone().add(a.n.clone().multiplyScalar(LEAD));
         const leadB = b.p.clone().add(b.n.clone().multiplyScalar(LEAD));
         const span = leadA.distanceTo(leadB);
-        const sag = Math.min(0.16, span * 0.07);
-        const c1 = leadA.clone().add(a.n.clone().multiplyScalar(Math.max(0.12, span * 0.22)));
-        const c2 = leadB.clone().add(b.n.clone().multiplyScalar(Math.max(0.12, span * 0.22)));
+        // 跳线自重下垂：跨度越大垂得越多，长线接近悬链线
+        const sag = Math.min(0.22, span * 0.12);
+        const c1 = leadA.clone().add(a.n.clone().multiplyScalar(Math.max(0.1, span * 0.16)));
+        const c2 = leadB.clone().add(b.n.clone().multiplyScalar(Math.max(0.1, span * 0.16)));
         const lane = laneOf(l.id);
         const side = new THREE.Vector3().subVectors(leadB, leadA).cross(new THREE.Vector3(0, 1, 0)).normalize();
-        c1.y -= sag;
-        c2.y -= sag;
+        c1.y -= sag * 0.55;
+        c2.y -= sag * 0.55;
         c1.add(side.clone().multiplyScalar(lane));
         c2.add(side.clone().multiplyScalar(lane));
         const curve = new THREE.CubicBezierCurve3(leadA, c1, c2, leadB);
 
-        const geo = new THREE.TubeGeometry(curve, 64, radius, 10, false);
+        // 线身：偏哑光的 PVC/LSZH 护套质感
+        const geo = new THREE.TubeGeometry(curve, 72, radius, 14, false);
         const mat = new THREE.MeshStandardMaterial({
           color,
-          emissive: new THREE.Color(color).multiplyScalar(0.12),
-          roughness: 0.4,
-          metalness: 0.2,
+          emissive: new THREE.Color(color).multiplyScalar(0.08),
+          roughness: 0.62,
+          metalness: 0.02,
         });
         const tube = new THREE.Mesh(geo, mat);
         tube.renderOrder = 4;
@@ -909,22 +923,51 @@ export function Room3DView({
         cableMats.set(l.id, mat);
         cableById.set(l.id, l);
 
-        // 两端直管（贴死网口，不随曲线晃动）
+        // 接头：深色注塑插头 + 渐缩的护套（strain relief），比线身略粗
+        const plugMat = new THREE.MeshStandardMaterial({
+          color: new THREE.Color(color).multiplyScalar(0.55).getHex(),
+          roughness: 0.5,
+          metalness: 0.12,
+        });
         for (const [p0, n0] of [[a.p, a.n], [b.p, b.n]] as Array<[THREE.Vector3, THREE.Vector3]>) {
-          const lead = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, LEAD, 10), mat);
+          // 贴死网口的直管
+          const lead = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, LEAD, 12), mat);
           lead.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n0.clone().normalize());
           lead.position.copy(p0).add(n0.clone().multiplyScalar(LEAD / 2));
           lead.renderOrder = 4;
           cableGroup.add(lead);
-        }
 
-        // 两端插头
-        for (const [anchor] of [[a], [b]] as Array<[typeof a]>) {
-          const plug = new THREE.Mesh(new THREE.BoxGeometry(radius * 2.6, radius * 2.2, 0.016), mat);
-          plug.position.copy(anchor.p).add(anchor.n.clone().multiplyScalar(0.009));
-          plug.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), anchor.n.clone().normalize());
+          // 插头本体
+          const plug = new THREE.Mesh(new THREE.BoxGeometry(radius * 2.9, radius * 2.4, 0.015), plugMat);
+          plug.position.copy(p0).add(n0.clone().multiplyScalar(0.0095));
+          plug.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n0.clone().normalize());
           plug.renderOrder = 5;
           cableGroup.add(plug);
+
+          // 注塑护套：从插头口径渐缩到线径
+          const boot = new THREE.Mesh(
+            new THREE.CylinderGeometry(radius * 1.55, radius * 1.02, 0.016, 12),
+            plugMat
+          );
+          boot.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n0.clone().normalize());
+          boot.position.copy(p0).add(n0.clone().multiplyScalar(0.025));
+          boot.renderOrder = 5;
+          cableGroup.add(boot);
+        }
+
+        // 线身标签：挂在弧线中点，用 Sprite 让它始终朝向镜头
+        if (l.cable_label) {
+          const tex = labelTexture(l.cable_label);
+          if (tex) {
+            const mid = curve.getPoint(0.5);
+            const tag = new THREE.Sprite(
+              new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false })
+            );
+            tag.position.copy(mid).add(new THREE.Vector3(0, -0.02, 0));
+            tag.scale.set(0.075, 0.0235, 1);
+            tag.renderOrder = 6;
+            cableGroup.add(tag);
+          }
         }
 
         const pick = new THREE.Mesh(
@@ -935,6 +978,33 @@ export function Room3DView({
         cableGroup.add(pick);
         pickTubes.push(pick);
       }
+    };
+
+    // 跳线标签贴图：写线缆编号，画一次缓存复用
+    const labelCache = new Map<string, THREE.CanvasTexture>();
+    const labelTexture = (text: string): THREE.CanvasTexture | null => {
+      const key = `${text}|${light ? 'l' : 'd'}`;
+      const hit = labelCache.get(key);
+      if (hit) return hit;
+      const cv = document.createElement('canvas');
+      cv.width = 256;
+      cv.height = 80;
+      const ctx = cv.getContext('2d');
+      if (!ctx) return null;
+      ctx.fillStyle = light ? 'rgba(255,255,255,0.92)' : 'rgba(12,18,28,0.82)';
+      ctx.fillRect(0, 0, cv.width, cv.height);
+      ctx.strokeStyle = light ? 'rgba(70,90,110,0.7)' : 'rgba(160,190,220,0.55)';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(2, 2, cv.width - 4, cv.height - 4);
+      ctx.fillStyle = light ? '#334155' : '#dbeafe';
+      ctx.font = 'bold 40px ui-sans-serif, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, cv.width / 2, cv.height / 2 + 2);
+      const tex = new THREE.CanvasTexture(cv);
+      tex.anisotropy = 4;
+      labelCache.set(key, tex);
+      return tex;
     };
 
     // 悬停跳线：加亮该线并给出两端端口信息
@@ -962,6 +1032,12 @@ export function Room3DView({
     if (/^(localhost|127\.0\.0\.1)$/.test(window.location.hostname)) {
       (window as any).__rackopsCables = {
         count: () => pickTubes.length,
+        portCount: () => portPicks.length,
+        pickPortAt: (nx: number, ny: number) => {
+          raycaster.setFromCamera(new THREE.Vector2(nx, ny), camera);
+          const hits = raycaster.intersectObjects(portPicks, false);
+          return hits.length ? { id: hits[0].object.userData.portId, dist: +hits[0].distance.toFixed(3) } : null;
+        },
         pickAt: (nx: number, ny: number) => {
           raycaster.setFromCamera(new THREE.Vector2(nx, ny), camera);
           const hits = raycaster.intersectObjects(pickTubes, false);
