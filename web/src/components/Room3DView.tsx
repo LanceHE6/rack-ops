@@ -334,6 +334,8 @@ export function Room3DView({
     }
     const entries: RackEntry[] = [];
     const devEntries: DevEntry[] = [];
+    // 设备模型组 + 局部几何：端口要挂到设备组上，跟随悬停缩放，且不会被放大的机箱包住
+    const devGroups = new Map<number, { obj: THREE.Group; h: number; d: number }>();
 
     rows.forEach((row) => {
       (row.racks || []).forEach((rk) => {
@@ -400,6 +402,7 @@ export function Room3DView({
             alert: dev.telemetry?.health_status === 'critical',
           });
           disposables.push(model.chassisMat, model.pick.geometry);
+          devGroups.set(dev.id, { obj: model.group, h: dh, d: devD });
         });
 
         const labelTex = makeLabelTexture(rk.code, rk.name);
@@ -676,22 +679,45 @@ export function Room3DView({
       return { w: k.w * PORT_SCALE, h: k.h * PORT_SCALE, d: k.d * PORT_SCALE, metal: k.metal };
     };
 
-    const portCageMat = new THREE.MeshStandardMaterial({ color: 0x93a3b8, metalness: 0.92, roughness: 0.34 });
-    const portPlasticMat = new THREE.MeshStandardMaterial({ color: 0x1a222e, metalness: 0.25, roughness: 0.7 });
-    const portCavityMat = new THREE.MeshStandardMaterial({ color: 0x05080e, metalness: 0.1, roughness: 0.9 });
+    // 端口材质按主题取色：深色主题用亮金属口，浅色主题用深色口，保证与设备面板有对比
+    const portCageMat = new THREE.MeshStandardMaterial({
+      color: light ? 0x536070 : 0xc2d0e2,
+      metalness: 0.35,
+      roughness: 0.36,
+      emissive: light ? 0x000000 : 0x7c8da6,
+      emissiveIntensity: light ? 0 : 1,
+    });
+    const portPlasticMat = new THREE.MeshStandardMaterial({
+      color: light ? 0x39434f : 0x4a5566,
+      metalness: 0.2,
+      roughness: 0.65,
+      emissive: light ? 0x000000 : 0x5a6879,
+      emissiveIntensity: light ? 0 : 0.9,
+    });
+    const portCavityMat = new THREE.MeshStandardMaterial({ color: light ? 0x11161f : 0x03060b, metalness: 0.1, roughness: 0.9 });
     // 网卡挡板：每张网卡一块底板，端口按卡分组更好辨认
-    const cardPlateMat = new THREE.MeshStandardMaterial({ color: 0x39424f, metalness: 0.65, roughness: 0.45 });
+    const cardPlateMat = new THREE.MeshStandardMaterial({
+      color: light ? 0x8492a4 : 0x63738b,
+      metalness: 0.3,
+      roughness: 0.5,
+      emissive: light ? 0x000000 : 0x4c5b72,
+      emissiveIntensity: light ? 0 : 0.8,
+    });
     disposables.push(portCageMat, portPlasticMat, portCavityMat, cardPlateMat);
 
     // 设备背板上按网卡建模端口：每张网卡占一条横向带，带内端口依次排开
+    const portParents = new Set<THREE.Object3D>();
     const setPorts = (list: PortGeom[]) => {
-      for (const child of [...portGroup.children]) {
-        portGroup.remove(child);
-        child.traverse((o) => {
-          const mesh = o as THREE.Mesh;
-          mesh.geometry?.dispose?.();
-        });
+      // 清掉旧端口（端口挂在设备模型组上，跟随设备悬停缩放）
+      for (const parent of portParents) {
+        for (const child of [...parent.children]) {
+          if (child.userData?.isPort) {
+            parent.remove(child);
+            (child as THREE.Mesh).geometry?.dispose?.();
+          }
+        }
       }
+      portParents.clear();
       portPicks.length = 0;
       portMeshes.clear();
       portAnchor.clear();
@@ -701,9 +727,6 @@ export function Room3DView({
       const MAX_PORTS = 1500;
       const capped = list.length > MAX_PORTS ? list.slice(0, MAX_PORTS) : list;
 
-      const byRack = new Map<number, RackEntry>();
-      for (const en of entries) byRack.set(en.rack.id, en);
-
       const byDevice = new Map<number, PortGeom[]>();
       for (const pt of capped) {
         const arr = byDevice.get(pt.device_id);
@@ -712,21 +735,17 @@ export function Room3DView({
       }
 
       for (const [devId, ports] of byDevice) {
-        const entry = byRack.get(ports[0].rack_id);
-        if (!entry) continue;
-        const totalU = ports[0].total_u || 42;
-        const uBase = 0.05;
-        const uH = (rackH - uBase - 0.04) / totalU;
-        const startU = ports[0].start_u;
-        const uHgt = ports[0].u_height || 1;
-        const yBot = uBase + (startU - 1) * uH + 0.004;
-        const yTop = uBase + (startU - 1 + uHgt) * uH - 0.004;
+        const ga = devGroups.get(devId);
+        const rackEntry = entries.find((en) => en.rack.id === ports[0].rack_id);
+        if (!ga || !rackEntry) continue;
+        const parent = ga.obj;
+        portParents.add(parent);
+        parent.updateWorldMatrix(true, false);
+        // 设备组局部坐标：原点在设备中心，背面在 z = -d/2
+        const devH = ga.h;
+        const zRear = -ga.d / 2;
+        const usableH = devH * 0.86;
         const panelW = 0.4826;
-        // 设备后表面：与场景里设备模型的进深一致（交换机 0.45、存储 0.8、服务器 0.72、其它 0.6）
-        const dtype = ports[0].device_type || 'other';
-        const devD = dtype === 'switch' ? 0.45 : dtype === 'storage' ? Math.min(rackD - 0.05, 0.8) : dtype === 'server' ? 0.72 : 0.6;
-        const zBack = rackD / 2 - devD - 0.05 + 0.002;
-        entry.group.updateWorldMatrix(true, false);
 
         // 按网卡分组
         const cards = new Map<string, PortGeom[]>();
@@ -737,73 +756,67 @@ export function Room3DView({
           else cards.set(k, [pt]);
         }
         const cardKeys = [...cards.keys()].sort();
-        const bandH = (yTop - yBot) / Math.max(cardKeys.length, 1);
+        const bandH = usableH / Math.max(cardKeys.length, 1);
 
         cardKeys.forEach((ck, ci) => {
           const group = cards.get(ck)!;
           group.sort((a, b) => a.seq - b.seq || a.id - b.id);
           const size = portSize(group[0].kind);
           const n = group.length;
-          const gap = Math.min(size.w * 1.9, panelW / Math.max(n, 1));
+          const gap = Math.min(size.w * 1.8, panelW / Math.max(n, 1));
           const totalW = gap * n;
-          const yCenter = yTop - bandH * (ci + 0.5);
+          const yCenter = devH / 2 - devH * 0.07 - bandH * (ci + 0.5);
           const localY = yCenter;
-          // 设备局部坐标 → 世界坐标（机柜分组带旋转）
-          const toWorld = (x: number, y: number, z: number) =>
-            entry.group.localToWorld(new THREE.Vector3(x, y, z));
 
-          // 网卡挡板（比端口略大的一小块底板）
+          // 网卡挡板：贴在设备背面外侧，压住端口那一排
           const plate = new THREE.Mesh(
-            new THREE.BoxGeometry(totalW + size.w * 0.9, size.h * 2.1, 0.0035),
+            new THREE.BoxGeometry(totalW + size.w * 1.1, size.h * 2.4, 0.004),
             cardPlateMat
           );
-          plate.position.copy(toWorld(0, localY, zBack + 0.0015));
-          plate.quaternion.copy(entry.group.quaternion);
-          portGroup.add(plate);
+          plate.position.set(0, localY, zRear - 0.002);
+          plate.userData.isPort = true;
+          parent.add(plate);
 
           const mkPort = (pt: PortGeom, x: number) => {
             const cage = new THREE.Mesh(
               new THREE.BoxGeometry(size.w, size.h, size.d),
               size.metal ? portCageMat : portPlasticMat
             );
-            cage.position.copy(toWorld(x, localY, zBack - size.d / 2));
-            cage.quaternion.copy(entry.group.quaternion);
-            portGroup.add(cage);
+            cage.position.set(x, localY, zRear - size.d / 2 - 0.003);
+            cage.userData.isPort = true;
+            parent.add(cage);
             // 口内空腔
             const cavity = new THREE.Mesh(
-              new THREE.BoxGeometry(size.w * 0.72, size.h * 0.5, size.d * 0.5),
+              new THREE.BoxGeometry(size.w * 0.72, size.h * 0.5, size.d * 0.45),
               portCavityMat
             );
-            cavity.position.copy(toWorld(x, localY, zBack - size.d * 0.75));
-            cavity.quaternion.copy(entry.group.quaternion);
-            portGroup.add(cavity);
-            // 状态小灯：已连线绿、未连线灰
-            const ledColor = pt.link_status === 'up' ? 0x22c55e : 0x1e293b;
+            cavity.position.set(x, localY, zRear - size.d * 0.62 - 0.003);
+            cavity.userData.isPort = true;
+            parent.add(cavity);
+            // 状态小灯：已连线绿、空闲暗
             const led = new THREE.Mesh(
-              new THREE.BoxGeometry(0.0026, 0.0026, 0.0015),
-              new THREE.MeshBasicMaterial({ color: ledColor })
+              new THREE.BoxGeometry(0.0028, 0.0028, 0.0016),
+              new THREE.MeshBasicMaterial({ color: pt.link_status === 'up' ? 0x22c55e : light ? 0x8a97a6 : 0x1e293b })
             );
-            led.position.copy(toWorld(x + size.w * 0.42, localY + size.h * 0.42, zBack - size.d));
-            led.quaternion.copy(entry.group.quaternion);
-            portGroup.add(led);
+            led.position.set(x + size.w * 0.42, localY + size.h * 0.45, zRear - size.d - 0.004);
+            led.userData.isPort = true;
+            parent.add(led);
             // 拾取用（比端口略大）
             const pickBox = new THREE.Mesh(
-              new THREE.BoxGeometry(size.w * 1.3, size.h * 1.6, size.d * 1.6),
+              new THREE.BoxGeometry(size.w * 1.4, size.h * 1.8, size.d * 1.8),
               new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
             );
             pickBox.position.copy(cage.position);
-            pickBox.quaternion.copy(entry.group.quaternion);
+            pickBox.userData.isPort = true;
             pickBox.userData.portId = pt.id;
-            portGroup.add(pickBox);
+            parent.add(pickBox);
             portPicks.push(pickBox);
             portMeshes.set(pt.id, pickBox);
-            const normal = new THREE.Vector3(0, 0, -1).applyQuaternion(entry.group.quaternion).normalize();
             portInfo.set(pt.id, pt);
-            portAnchor.set(pt.id, {
-              p: toWorld(x, localY, zBack - size.d),
-              n: normal,
-            });
-            return cage;
+
+            const normal = new THREE.Vector3(0, 0, -1).applyQuaternion(rackEntry.group.quaternion).normalize();
+            const world = parent.localToWorld(new THREE.Vector3(x, localY, zRear - size.d - 0.004));
+            portAnchor.set(pt.id, { p: world, n: normal });
           };
 
           group.forEach((pt, i) => {
