@@ -107,6 +107,13 @@ export function Room3DView({
   })();
   const panelDevice: PanelDevice | null = hoveredDevice || highlightDevice;
 
+  // 有网口建模的设备：这些设备背面不再画装饰模块
+  const portDeviceIds = useMemo(() => {
+    const set = new Set<number>();
+    for (const pt of ports || []) set.add(pt.device_id);
+    return set;
+  }, [ports]);
+
   // 场景重建需要稳定依据：用设备 U 位/类型/在线态的签名，避免父组件普通重渲染就重建 WebGL 场景
   const dataKey = useMemo(() => {
     const parts: string[] = [];
@@ -118,8 +125,8 @@ export function Room3DView({
         }
       }
     }
-    return parts.join('|');
-  }, [rows, devicesByRack]);
+    return parts.join('|') + `#ports:${[...portDeviceIds].sort((a, b) => a - b).join(',')}`;
+  }, [rows, devicesByRack, portDeviceIds]);
 
   const viewRef = useRef<{ pos: [number, number, number]; target: [number, number, number] } | null>(null);
   const [focusRowId, setFocusRowId] = useState<number | null>(null);
@@ -355,6 +362,7 @@ export function Room3DView({
             dev.type === 'switch' ? 0.45 : dev.type === 'storage' ? Math.min(rackD - 0.05, 0.8) : dev.type === 'server' ? 0.72 : 0.6;
           const model = buildDeviceModel({
             type: dev.type,
+            rearBare: portDeviceIds.has(dev.id),
             w: 0.4826,          // 19 英寸标准面板宽度
             h: dh,
             d: devD,
@@ -645,8 +653,8 @@ export function Room3DView({
     };
 
     // 端口外形尺寸（米）：电口 RJ45、光口 SFP 笼子、QSFP 更宽、LC 口更小
-    // 真实网口只有 1~2cm 宽，在这个尺度下几乎看不见，统一按 1.5 倍放大以便辨识
-    const PORT_SCALE = 1.5;
+    // 真实网口只有 1~2cm 宽，这个尺度下几乎看不见，统一放大 1.2 倍（再大就与设备模块比例失调）
+    const PORT_SCALE = 1.2;
     const portSize = (kind: string) => {
       const k = (() => {
         switch (kind) {
@@ -671,7 +679,9 @@ export function Room3DView({
     const portCageMat = new THREE.MeshStandardMaterial({ color: 0x93a3b8, metalness: 0.92, roughness: 0.34 });
     const portPlasticMat = new THREE.MeshStandardMaterial({ color: 0x1a222e, metalness: 0.25, roughness: 0.7 });
     const portCavityMat = new THREE.MeshStandardMaterial({ color: 0x05080e, metalness: 0.1, roughness: 0.9 });
-    disposables.push(portCageMat, portPlasticMat, portCavityMat);
+    // 网卡挡板：每张网卡一块底板，端口按卡分组更好辨认
+    const cardPlateMat = new THREE.MeshStandardMaterial({ color: 0x39424f, metalness: 0.65, roughness: 0.45 });
+    disposables.push(portCageMat, portPlasticMat, portCavityMat, cardPlateMat);
 
     // 设备背板上按网卡建模端口：每张网卡占一条横向带，带内端口依次排开
     const setPorts = (list: PortGeom[]) => {
@@ -741,6 +751,15 @@ export function Room3DView({
           // 设备局部坐标 → 世界坐标（机柜分组带旋转）
           const toWorld = (x: number, y: number, z: number) =>
             entry.group.localToWorld(new THREE.Vector3(x, y, z));
+
+          // 网卡挡板（比端口略大的一小块底板）
+          const plate = new THREE.Mesh(
+            new THREE.BoxGeometry(totalW + size.w * 0.9, size.h * 2.1, 0.0035),
+            cardPlateMat
+          );
+          plate.position.copy(toWorld(0, localY, zBack + 0.0015));
+          plate.quaternion.copy(entry.group.quaternion);
+          portGroup.add(plate);
 
           const mkPort = (pt: PortGeom, x: number) => {
             const cage = new THREE.Mesh(
@@ -847,19 +866,22 @@ export function Room3DView({
         const radius = mediaRadius(l.cable_kind);
         const color = cableColor(l.cable_kind, l.status);
 
-        // 插头先沿网口轴线直出 2.5cm，再开始弯曲；中段按跨距自然下垂
-        const o1 = a.p.clone().add(a.n.clone().multiplyScalar(0.025));
-        const o2 = b.p.clone().add(b.n.clone().multiplyScalar(0.025));
-        const mid = o1.clone().add(o2).multiplyScalar(0.5);
-        const outward = a.n.clone().add(b.n).normalize();
-        if (outward.lengthSq() < 0.1) outward.set(0, 0, 1);
-        mid.add(outward.multiplyScalar(0.1));
+        // 接头处先沿网口轴线走一段直管，再用三次贝塞尔（起止切线都沿网口轴向）过渡，避免接头处乱弯
+        const LEAD = 0.05;
+        const leadA = a.p.clone().add(a.n.clone().multiplyScalar(LEAD));
+        const leadB = b.p.clone().add(b.n.clone().multiplyScalar(LEAD));
+        const span = leadA.distanceTo(leadB);
+        const sag = Math.min(0.16, span * 0.07);
+        const c1 = leadA.clone().add(a.n.clone().multiplyScalar(Math.max(0.12, span * 0.22)));
+        const c2 = leadB.clone().add(b.n.clone().multiplyScalar(Math.max(0.12, span * 0.22)));
         const lane = laneOf(l.id);
-        mid.add(new THREE.Vector3(-outward.z, 0, outward.x).multiplyScalar(lane));
-        const span = o1.distanceTo(o2);
-        mid.y -= Math.min(0.32, span * 0.16);   // 跳线自重下垂
+        const side = new THREE.Vector3().subVectors(leadB, leadA).cross(new THREE.Vector3(0, 1, 0)).normalize();
+        c1.y -= sag;
+        c2.y -= sag;
+        c1.add(side.clone().multiplyScalar(lane));
+        c2.add(side.clone().multiplyScalar(lane));
+        const curve = new THREE.CubicBezierCurve3(leadA, c1, c2, leadB);
 
-        const curve = new THREE.CatmullRomCurve3([a.p, o1, mid, o2, b.p], false, 'catmullrom', 0.3);
         const geo = new THREE.TubeGeometry(curve, 64, radius, 10, false);
         const mat = new THREE.MeshStandardMaterial({
           color,
@@ -874,10 +896,19 @@ export function Room3DView({
         cableMats.set(l.id, mat);
         cableById.set(l.id, l);
 
-        // 两端插头：沿网口轴线的一小段，视觉上像真的插进去了
+        // 两端直管（贴死网口，不随曲线晃动）
+        for (const [p0, n0] of [[a.p, a.n], [b.p, b.n]] as Array<[THREE.Vector3, THREE.Vector3]>) {
+          const lead = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, LEAD, 10), mat);
+          lead.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n0.clone().normalize());
+          lead.position.copy(p0).add(n0.clone().multiplyScalar(LEAD / 2));
+          lead.renderOrder = 4;
+          cableGroup.add(lead);
+        }
+
+        // 两端插头
         for (const [anchor] of [[a], [b]] as Array<[typeof a]>) {
-          const plug = new THREE.Mesh(new THREE.BoxGeometry(radius * 2.6, radius * 2.2, 0.018), mat);
-          plug.position.copy(anchor.p).add(anchor.n.clone().multiplyScalar(0.011));
+          const plug = new THREE.Mesh(new THREE.BoxGeometry(radius * 2.6, radius * 2.2, 0.016), mat);
+          plug.position.copy(anchor.p).add(anchor.n.clone().multiplyScalar(0.009));
           plug.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), anchor.n.clone().normalize());
           plug.renderOrder = 5;
           cableGroup.add(plug);

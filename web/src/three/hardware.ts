@@ -22,6 +22,8 @@ export interface DeviceModelSpec {
   d: number;
   /** 类型强调色（底部类型条，十六进制） */
   accent: number;
+  /** 背面是否留空（有网卡端口建模时不再画电源/风扇等装饰模块，避免网口与其重叠） */
+  rearBare?: boolean;
   /** 状态指示灯颜色（健康状态：红=严重 黄=告警 灰=离线 绿=正常） */
   statusColor: number;
   light: boolean;
@@ -279,7 +281,8 @@ export function buildDeviceModel(spec: DeviceModelSpec): DeviceModel {
   }
   // 类型强调条：底部一条类型色，远距离也能一眼区分服务器/交换机/存储
   parts.push(box(W * 0.94, Math.max(H * 0.14, W * 0.01), W * 0.012, 0, -H * 0.42, zFront + plateD, spec.accent));
-  parts.push(...rearPanel(spec, p, W, H, zRear - plateD * 0.75));
+  // 有网卡的设备背面留给真实端口建模，不再叠加电源/风扇等装饰模块
+  if (!spec.rearBare) parts.push(...rearPanel(spec, p, W, H, zRear - plateD * 0.75));
 
   const merged = mergeGeometries(parts, false);
   parts.forEach((g) => g.dispose());
