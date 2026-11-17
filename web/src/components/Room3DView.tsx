@@ -337,7 +337,7 @@ export function Room3DView({
     const entries: RackEntry[] = [];
     const devEntries: DevEntry[] = [];
     // 设备模型组 + 局部几何：端口要挂到设备组上，跟随悬停缩放，且不会被放大的机箱包住
-    const devGroups = new Map<number, { obj: THREE.Group; h: number; d: number; u: number }>();
+    const devGroups = new Map<number, { obj: THREE.Group; h: number; d: number; u: number; type: string }>();
 
     rows.forEach((row) => {
       (row.racks || []).forEach((rk) => {
@@ -404,7 +404,7 @@ export function Room3DView({
             alert: dev.telemetry?.health_status === 'critical',
           });
           disposables.push(model.chassisMat, model.pick.geometry);
-          devGroups.set(dev.id, { obj: model.group, h: dh, d: devD, u: dev.u_height || 1 });
+          devGroups.set(dev.id, { obj: model.group, h: dh, d: devD, u: dev.u_height || 1, type: dev.type });
         });
 
         const labelTex = makeLabelTexture(rk.code, rk.name);
@@ -640,6 +640,7 @@ export function Room3DView({
     const portAnchor = new Map<number, { p: THREE.Vector3; n: THREE.Vector3 }>();
     const portInfo = new Map<number, PortGeom>();
     const cableMats = new Map<number, THREE.MeshStandardMaterial>();
+    const cableTags = new Map<number, THREE.Sprite>();
     const cableById = new Map<number, CablingLinkRow>();
     const pickTubes: THREE.Mesh[] = [];
     let hoveredCableId: number | null = null;
@@ -697,7 +698,13 @@ export function Room3DView({
       emissive: light ? 0x000000 : 0x1a212b,
       emissiveIntensity: light ? 0 : 0.25,
     });
-    const portCavityMat = new THREE.MeshStandardMaterial({ color: light ? 0x11161f : 0x03060b, metalness: 0.1, roughness: 0.9 });
+    const portCavityMat = new THREE.MeshStandardMaterial({
+      color: light ? 0x2a323d : 0x161d27,
+      metalness: 0.15,
+      roughness: 0.85,
+      emissive: light ? 0x000000 : 0x0a1119,
+      emissiveIntensity: light ? 0 : 0.6,
+    });
     // 网卡挡板：每张网卡一块底板，相邻网卡换颜色，端口按卡分组更好辨认
     const plateColorsDark = [0x63738b, 0x7a6a86, 0x6f7f6a, 0x86756a, 0x6a7f86, 0x86777f];
     const plateColorsLight = [0x8492a4, 0x96869f, 0x8b9c86, 0xa19186, 0x86a0a8, 0xa1949b];
@@ -729,6 +736,46 @@ export function Room3DView({
     const portParents = new Set<THREE.Object3D>();
     // 端口零件几何缓存（同类端口共用几何，减少内存与 GC）
     const portGeoCache = new Map<string, THREE.BufferGeometry>();
+    // 带开口的边框几何：外形 + 内孔做 ExtrudeGeometry，正面就是真实的插口开口（不靠穿插伪造）
+    const frameGeometry = (w: number, h: number, d: number, wall: number, radius: number) => {
+      const shape = new THREE.Shape();
+      const rw = Math.min(radius, w * 0.25);
+      shape.moveTo(-w / 2 + rw, -h / 2);
+      shape.lineTo(w / 2 - rw, -h / 2);
+      shape.quadraticCurveTo(w / 2, -h / 2, w / 2, -h / 2 + rw);
+      shape.lineTo(w / 2, h / 2 - rw);
+      shape.quadraticCurveTo(w / 2, h / 2, w / 2 - rw, h / 2);
+      shape.lineTo(-w / 2 + rw, h / 2);
+      shape.quadraticCurveTo(-w / 2, h / 2, -w / 2, h / 2 - rw);
+      shape.lineTo(-w / 2, -h / 2 + rw);
+      shape.quadraticCurveTo(-w / 2, -h / 2, -w / 2 + rw, -h / 2);
+
+      const iw = w - wall * 2;
+      const ih = h - wall * 2;
+      const ir = Math.min(radius * 0.6, iw * 0.22);
+      const hole = new THREE.Path();
+      hole.moveTo(-iw / 2 + ir, -ih / 2);
+      hole.lineTo(iw / 2 - ir, -ih / 2);
+      hole.quadraticCurveTo(iw / 2, -ih / 2, iw / 2, -ih / 2 + ir);
+      hole.lineTo(iw / 2, ih / 2 - ir);
+      hole.quadraticCurveTo(iw / 2, ih / 2, iw / 2 - ir, ih / 2);
+      hole.lineTo(-iw / 2 + ir, ih / 2);
+      hole.quadraticCurveTo(-iw / 2, ih / 2, -iw / 2, ih / 2 - ir);
+      hole.lineTo(-iw / 2, -ih / 2 + ir);
+      hole.quadraticCurveTo(-iw / 2, -ih / 2, -iw / 2 + ir, -ih / 2);
+      shape.holes.push(hole);
+
+      const g = new THREE.ExtrudeGeometry(shape, {
+        depth: d,
+        bevelEnabled: true,
+        bevelSize: wall * 0.25,
+        bevelThickness: wall * 0.25,
+        bevelSegments: 1,
+        curveSegments: 3,
+      });
+      g.translate(0, 0, -d);
+      return g;
+    };
     const geoOf = (key: string, make: () => THREE.BufferGeometry) => {
       const hit = portGeoCache.get(key);
       if (hit) return hit;
@@ -833,7 +880,10 @@ export function Room3DView({
           if (!lane.items.length) return;
           const laneCenterY = devH / 2 - laneH * (li + 0.5);
           const laneWidth = lane.items.reduce((sum, m) => sum + widthOf(m) * tightFit, 0) + groupGap * (lane.items.length - 1);
-          let cursor = -laneWidth / 2;
+          // 服务器网卡按真机从面板中部向右排（PCIe 槽位），交换机/存储居中铺开
+          const rightEdge = panelW / 2 - padW;
+          let cursor = ga.type === 'server' ? 0 : -laneWidth / 2;
+          if (ga.type === 'server' && cursor + laneWidth > rightEdge) cursor = rightEdge - laneWidth;
 
           lane.items.forEach((m, gi) => {
             const size = m.size;
@@ -861,105 +911,100 @@ export function Room3DView({
               const cageZ = zRear - d / 2 - 0.003;
 
               const isRj45 = pt.kind === 'rj45' || pt.kind === 'unknown';
-              const shellGeo = geoOf(`${pt.kind}:shell`, () =>
-                new RoundedBoxGeometry(size.w, size.h, size.d, 2, Math.min(size.h, size.w, size.d) * 0.18)
+              const isLc = pt.kind === 'lc';
+              // 壳体用带开口的挤出边框：正面是真实插口，不再靠盒体互相穿插，避免闪面
+              const wall = Math.min(w, h) * (isRj45 ? 0.17 : 0.14);
+              const frameGeo = geoOf(`${pt.kind}:frame:${w.toFixed(4)}`, () =>
+                frameGeometry(size.w, size.h, size.d, wall / fit, Math.min(size.h, size.w) * 0.16)
               );
-              const shell = new THREE.Mesh(shellGeo, isRj45 ? portPlasticMat : portCageMat);
-              shell.scale.set(fit, fit, fit);
-              shell.position.set(x, y, cageZ);
-              shell.userData.isPort = true;
-              parent.add(shell);
+              const frame = new THREE.Mesh(frameGeo, isRj45 ? portPlasticMat : portCageMat);
+              frame.scale.set(fit, fit, fit);
+              frame.position.set(x, y, cageZ + d / 2);
+              frame.userData.isPort = true;
+              parent.add(frame);
 
-              const holeMat = portCavityMat;
-              if (pt.kind === 'lc') {
-                for (const dx of [-w * 0.24, w * 0.24]) {
-                  const hole = new THREE.Mesh(
-                    geoOf('lc:hole', () => new THREE.CylinderGeometry(size.h * 0.16, size.h * 0.16, size.d * 0.8, 10)),
-                    holeMat
-                  );
-                  hole.rotation.x = Math.PI / 2;
-                  hole.scale.set(fit, fit, fit);
-                  hole.position.set(x + dx, y, cageZ - d * 0.2);
-                  hole.userData.isPort = true;
-                  parent.add(hole);
-                }
-              } else {
-                const hole = new THREE.Mesh(
-                  geoOf(`${pt.kind}:hole`, () =>
-                    new RoundedBoxGeometry(size.w * (isRj45 ? 0.62 : 0.68), size.h * 0.5, size.d * 0.9, 2, size.h * 0.12)
+              // 开口后面的暗腔（比内孔略小，绝不与边框相交）
+              const cavity = new THREE.Mesh(
+                geoOf(`${pt.kind}:cav:${w.toFixed(4)}`, () =>
+                  new THREE.BoxGeometry(size.w - wall / fit * 2.06, size.h - wall / fit * 2.06, size.d * 0.9)
+                ),
+                portCavityMat
+              );
+              cavity.scale.set(fit, fit, fit);
+              cavity.position.set(x, y - (isRj45 ? h * 0.03 : 0), cageZ + d / 2 - d * 0.5);
+              cavity.userData.isPort = true;
+              parent.add(cavity);
+
+              // RJ45 顶部防呆凹槽（放在腔内，贴在开口上方）
+              if (isRj45) {
+                const notch = new THREE.Mesh(
+                  geoOf(`${pt.kind}:notch:${w.toFixed(4)}`, () =>
+                    new THREE.BoxGeometry((size.w - wall / fit * 2) * 0.2, size.h * 0.18, size.d * 0.5)
                   ),
-                  holeMat
+                  portCavityMat
                 );
-                hole.scale.set(fit, fit, fit);
-                hole.position.set(x, y - (isRj45 ? h * 0.07 : 0), cageZ - d * 0.08);
-                hole.userData.isPort = true;
-                parent.add(hole);
-
-                // RJ45 防呆凹槽 + 金属屏蔽框
-                if (isRj45) {
-                  const notch = new THREE.Mesh(
-                    geoOf('rj45:notch', () => new THREE.BoxGeometry(size.w * 0.16, size.h * 0.16, size.d * 0.9)),
-                    holeMat
-                  );
-                  notch.scale.set(fit, fit, fit);
-                  notch.position.set(x, y + h * 0.33, cageZ - d * 0.05);
-                  notch.userData.isPort = true;
-                  parent.add(notch);
-
-                  // 口前沿一圈金属屏蔽（比塑料壳略窄、贴着口）
-                  const shield = new THREE.Mesh(
-                    geoOf('rj45:shield', () =>
-                      new RoundedBoxGeometry(size.w * 0.86, size.h * 0.86, size.d * 0.28, 2, size.h * 0.06)
-                    ),
-                    portCageMat
-                  );
-                  shield.scale.set(fit, fit, fit);
-                  shield.position.set(x, y - h * 0.02, cageZ - d * 0.36);
-                  shield.userData.isPort = true;
-                  parent.add(shield);
-                }
+                notch.scale.set(fit, fit, fit);
+                notch.position.set(x, y + h * 0.36, cageZ + d / 2 - d * 0.3);
+                notch.userData.isPort = true;
+                parent.add(notch);
               }
 
-              // 已插线光口：笼子里露出的金属模块
-              if (!isRj45 && pt.kind !== 'lc' && pt.link_status === 'up') {
-                const mod = new THREE.Mesh(
-                  geoOf(`${pt.kind}:mod`, () => new RoundedBoxGeometry(size.w * 0.8, size.h * 0.62, size.d * 0.7, 2, size.h * 0.1)),
-                  portModuleMat
-                );
-                mod.scale.set(fit, fit, fit);
-                mod.position.set(x, y, cageZ - d * 0.1);
-                mod.userData.isPort = true;
-                parent.add(mod);
-
-                // 光模块前端的拉手环（bail latch）
-                const bail = new THREE.Mesh(
-                  geoOf('sfp:bail', () => new THREE.TorusGeometry(size.h * 0.34, size.h * 0.055, 6, 14, Math.PI)),
-                  portCageMat
-                );
-                bail.scale.set(fit, fit, fit);
-                bail.rotation.z = Math.PI;
-                bail.position.set(x, y - h * 0.08, cageZ - d * 0.46);
-                bail.userData.isPort = true;
-                parent.add(bail);
-              }
-
-              // 光口卡扣横杆
-              if (!isRj45 && pt.kind !== 'lc') {
+              // 光口：金属卡扣横杆（在开口上沿外侧）
+              if (!isRj45 && !isLc) {
                 const latch = new THREE.Mesh(
-                  geoOf('sfp:latch', () => new RoundedBoxGeometry(size.w * 0.9, size.h * 0.16, 0.0012, 2, 0.0004)),
+                  geoOf('sfp:latch', () => new THREE.BoxGeometry(1, 1, 1)),
                   portCageMat
                 );
-                latch.scale.set(fit, fit, fit);
-                latch.position.set(x, y + h * 0.42, cageZ - d * 0.5);
+                latch.scale.set(w * 0.92, h * 0.14, 0.0014);
+                latch.position.set(x, y + h * 0.52, cageZ + d / 2 - 0.0012);
                 latch.userData.isPort = true;
                 parent.add(latch);
               }
 
+              // 已插线光口：笼子里露出的金属模块 + 拉手环
+              if (!isRj45 && !isLc && pt.link_status === 'up') {
+                const mod = new THREE.Mesh(
+                  geoOf(`${pt.kind}:mod:${w.toFixed(4)}`, () =>
+                    new THREE.BoxGeometry(size.w - wall / fit * 2.2, size.h - wall / fit * 2.2, size.d * 0.62)
+                  ),
+                  portModuleMat
+                );
+                mod.scale.set(fit, fit, fit);
+                mod.position.set(x, y, cageZ + d / 2 - d * 0.28);
+                mod.userData.isPort = true;
+                parent.add(mod);
+
+                const bail = new THREE.Mesh(
+                  geoOf('sfp:bail', () => new THREE.TorusGeometry(size.h * 0.3, size.h * 0.05, 5, 12, Math.PI)),
+                  portCageMat
+                );
+                bail.scale.set(fit, fit, fit);
+                bail.rotation.z = Math.PI;
+                bail.position.set(x, y - h * 0.02, cageZ + d / 2 - 0.0016);
+                bail.userData.isPort = true;
+                parent.add(bail);
+              }
+
+              // LC：双芯，两个圆孔腔体
+              if (isLc) {
+                for (const dx of [-w * 0.22, w * 0.22]) {
+                  const bore = new THREE.Mesh(
+                    geoOf('lc:bore', () => new THREE.CylinderGeometry(1, 1, 1, 10)),
+                    portCavityMat
+                  );
+                  bore.scale.set(h * 0.24, d * 0.7, h * 0.24);
+                  bore.rotation.x = Math.PI / 2;
+                  bore.position.set(x + dx, y, cageZ + d / 2 - d * 0.3);
+                  bore.userData.isPort = true;
+                  parent.add(bore);
+                }
+              }
+
               const led = new THREE.Mesh(
-                geoOf('led', () => new THREE.BoxGeometry(0.0024, 0.0024, 0.0016)),
+                geoOf('led', () => new THREE.BoxGeometry(0.0022, 0.0022, 0.0012)),
                 pt.link_status === 'up' ? ledOnMat : ledOffMat
               );
-              led.position.set(x + w * 0.42, y + h * 0.5, cageZ - d * 0.45);
+              led.position.set(x + w * 0.44, y + h * 0.42, cageZ + d / 2 - 0.0008);
               led.userData.isPort = true;
               parent.add(led);
 
@@ -977,7 +1022,7 @@ export function Room3DView({
               portInfo.set(pt.id, pt);
 
               const normal = new THREE.Vector3(0, 0, -1).applyQuaternion(rackEntry.group.quaternion).normalize();
-              const world = parent.localToWorld(new THREE.Vector3(x, y, zRear - d - 0.004));
+              const world = parent.localToWorld(new THREE.Vector3(x, y, zRear - 0.004));
               portAnchor.set(pt.id, { p: world, n: normal });
             });
 
@@ -990,13 +1035,13 @@ export function Room3DView({
     // 线缆颜色/线径按介质
     const mediaRadius = (kind: string) => {
       switch (kind) {
-        case 'dac': return 0.0052;
-        case 'cat6a': return 0.0044;
-        case 'cat6': return 0.004;
-        case 'mpo': return 0.0034;
+        case 'dac': return 0.0038;
+        case 'cat6a': return 0.0032;
+        case 'cat6': return 0.0029;
+        case 'mpo': return 0.0025;
         case 'om3':
-        case 'om4': return 0.0026;
-        default: return 0.0038;
+        case 'om4': return 0.0019;
+        default: return 0.0028;
       }
     };
 
@@ -1030,6 +1075,7 @@ export function Room3DView({
       pickTubes.length = 0;
       cableMats.clear();
       cableById.clear();
+      cableTags.clear();
       hoveredCableId = null;
       setHoveredCable(null);
       if (!list.length) return;
@@ -1090,36 +1136,48 @@ export function Room3DView({
           lead.renderOrder = 4;
           cableGroup.add(lead);
 
-          // 插头本体
-          const plug = new THREE.Mesh(new THREE.BoxGeometry(radius * 2.9, radius * 2.4, 0.015), plugMat);
-          plug.position.copy(p0).add(n0.clone().multiplyScalar(0.0095));
+          // 插头本体：按介质取接近真实的插头尺寸（RJ45 约 11.5×8.5mm，光模块约 8×7mm）
+          const isFiber = color !== 0x38bdf8 && l.cable_kind !== 'cat6' && l.cable_kind !== 'cat6a';
+          const plugW = isFiber ? 0.0078 : 0.0112;
+          const plugH = isFiber ? 0.0068 : 0.0086;
+          const plugD = l.cable_kind === 'mpo' || l.cable_kind === 'qsfp' ? 0.0125 : 0.0115;
+          const plug = new THREE.Mesh(new THREE.BoxGeometry(plugW, plugH, plugD), plugMat);
+          plug.position.copy(p0).add(n0.clone().multiplyScalar(plugD / 2 + 0.001));
           plug.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n0.clone().normalize());
           plug.renderOrder = 5;
           cableGroup.add(plug);
 
           // 注塑护套：从插头口径渐缩到线径
+          // 注塑护套：从插头口径渐缩到线径（真实跳线的应力释放段）
           const boot = new THREE.Mesh(
-            new THREE.CylinderGeometry(radius * 1.55, radius * 1.02, 0.016, 12),
+            new THREE.CylinderGeometry(Math.min(plugW, plugH) * 0.46, radius * 1.05, 0.014, 12),
             plugMat
           );
           boot.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n0.clone().normalize());
-          boot.position.copy(p0).add(n0.clone().multiplyScalar(0.025));
+          boot.position.copy(p0).add(n0.clone().multiplyScalar(plugD + 0.008));
           boot.renderOrder = 5;
           cableGroup.add(boot);
         }
 
-        // 线身标签：挂在弧线中点，用 Sprite 让它始终朝向镜头
+        // 线身标签：默认隐藏，只有悬停该线时才显示；位置偏到线的一侧，避免被线身贯穿
         if (l.cable_label) {
           const tex = labelTexture(l.cable_label);
           if (tex) {
-            const mid = curve.getPoint(0.5);
+            const t = 0.5;
+            const mid = curve.getPoint(t);
+            const dir = curve.getTangent(t);
+            const offsetDir = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0, 1, 0));
+            if (offsetDir.lengthSq() < 1e-6) offsetDir.set(1, 0, 0);
+            offsetDir.normalize();
             const tag = new THREE.Sprite(
               new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false })
             );
-            tag.position.copy(mid).add(new THREE.Vector3(0, -0.02, 0));
-            tag.scale.set(0.075, 0.0235, 1);
+            tag.position.copy(mid).add(offsetDir.multiplyScalar(0.055)).add(new THREE.Vector3(0, 0.018, 0));
+            tag.scale.set(0.054, 0.0169, 1);
             tag.renderOrder = 6;
+            tag.visible = false;
             cableGroup.add(tag);
+            cableTags.set(l.id, tag);
           }
         }
 
@@ -1169,11 +1227,15 @@ export function Room3DView({
       if (hoveredCableId != null) {
         const prevMat = cableMats.get(hoveredCableId);
         if (prevMat) prevMat.emissiveIntensity = 1;
+        const prevTag = cableTags.get(hoveredCableId);
+        if (prevTag) prevTag.visible = false;
       }
       hoveredCableId = id;
       if (id != null) {
         const mat = cableMats.get(id);
         if (mat) mat.emissiveIntensity = 3;
+        const tag = cableTags.get(id);
+        if (tag) tag.visible = true;
         const link = cableById.get(id);
         if (link && client) setHoveredCable({ link, x: client.x, y: client.y });
       } else {
