@@ -43,8 +43,12 @@ func main() {
 	repo := repository.NewRepository(database, cfg.SecretKey)
 	auditor := audit.NewAuditor(repo)
 	engine := collector.NewEngine(repo, cfg.PollInterval)
-	engine.Start()
-	defer engine.Stop()
+	if cfg.Collect {
+		engine.Start()
+		defer engine.Stop()
+	} else {
+		log.Printf("[RackOps] 自动采集已暂停（RACKOPS_COLLECT=0），界面「一键采集」仍可手动执行")
+	}
 
 	cs := console.NewConsoleService(repo, auditor)
 	server := api.NewServer(repo, auditor, engine, cs, cfg.JWTSecret)

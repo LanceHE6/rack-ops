@@ -12,7 +12,7 @@ import {
 } from '@heroui/react';
 import {
   Server,
-  Network,
+  EthernetPort,
   Database,
   Plus,
   Terminal,
@@ -27,6 +27,8 @@ import {
   X,
   User,
   HardDrive,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { Rack, Device, Role, DeviceTelemetry, TempReading, DiskDetail } from '../types';
 import { api } from '../api/client';
@@ -44,9 +46,12 @@ interface Props {
   rackId: number;
   userRole: Role;
   highlightDeviceId?: number | null;
+  highlightPortId?: number | null;
   onSelectDeviceId?: (id: number | null) => void;
   /** 从网口对端跳转到 3D 视图定位设备 */
-  onJumpToPeer?: (deviceId: number, rackId?: number) => void;
+  onJumpToPeer?: (deviceId: number, rackId?: number, linkId?: number) => void;
+  rowRacks?: Rack[];
+  onSelectRack?: (rack: Rack) => void;
   onDeviceChange: () => void;
 }
 
@@ -56,8 +61,11 @@ export function RackDetailDrawer({
   rackId,
   userRole,
   highlightDeviceId,
+  highlightPortId,
   onSelectDeviceId,
   onJumpToPeer,
+  rowRacks,
+  onSelectRack,
   onDeviceChange,
 }: Props) {
   const [rack, setRack] = useState<Rack | null>(null);
@@ -86,7 +94,7 @@ export function RackDetailDrawer({
   const [placementStartU, setPlacementStartU] = useState<number>(1);
 
   const [termOpen, setTermOpen] = useState(false);
-  const [termDevice, setTermDevice] = useState<{ id: number; name: string; ip: string } | null>(null);
+  const [termDevice, setTermDevice] = useState<{ id: number; name: string; ip: string; protocol: string } | null>(null);
 
   // U 位拖动改位：拖动交互点固定在行首（U 标签）
   const [dragU, setDragU] = useState<{ id: number; delta: number; valid: boolean } | null>(null);
@@ -330,7 +338,7 @@ export function RackDetailDrawer({
               )}
               <div className="flex items-center gap-1.5">
                 {dev.type === 'server' && <Server className="w-4 h-4 text-sky-400" />}
-                {dev.type === 'switch' && <Network className="w-4 h-4 text-emerald-400" />}
+                {dev.type === 'switch' && <EthernetPort className="w-4 h-4 text-emerald-400" />}
                 {dev.type === 'storage' && <Database className="w-4 h-4 text-amber-400" />}
                 {dev.type === 'other' && <Cpu className="w-4 h-4 text-purple-400" />}
                 <div className="flex flex-col">
@@ -482,6 +490,39 @@ export function RackDetailDrawer({
               <Chip size="sm" variant="bordered" className="text-xs border-slate-700">
                 总容量 {rack?.total_u || 42}U
               </Chip>
+              {(() => {
+                const siblings = [...(rowRacks || [])].sort(
+                  (a, b) => a.rel_x - b.rel_x || a.rel_y - b.rel_y || a.col_index - b.col_index || a.id - b.id
+                );
+                if (siblings.length <= 1) return null;
+                const curIdx = siblings.findIndex((r) => r.id === rackId);
+                const prevRack = curIdx > 0 ? siblings[curIdx - 1] : null;
+                const nextRack = curIdx >= 0 && curIdx < siblings.length - 1 ? siblings[curIdx + 1] : null;
+                return (
+                  <div className="flex items-center gap-1 ml-1">
+                    <Button
+                      size="sm"
+                      variant="bordered"
+                      className="text-xs border-slate-700 text-slate-300 h-7 px-2 min-w-0"
+                      isDisabled={!prevRack}
+                      startContent={<ChevronLeft className="w-3.5 h-3.5" />}
+                      onPress={() => prevRack && onSelectRack?.(prevRack)}
+                    >
+                      上一个机柜
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="bordered"
+                      className="text-xs border-slate-700 text-slate-300 h-7 px-2 min-w-0"
+                      isDisabled={!nextRack}
+                      endContent={<ChevronRight className="w-3.5 h-3.5" />}
+                      onPress={() => nextRack && onSelectRack?.(nextRack)}
+                    >
+                      下一个机柜
+                    </Button>
+                  </div>
+                );
+              })()}
             </div>
             <div className="flex items-center gap-2">
               {userRole === 'admin' && (
@@ -619,6 +660,7 @@ export function RackDetailDrawer({
                     deviceId={selectedDevice.id}
                     deviceName={selectedDevice.name}
                     role={userRole}
+                    initialPortId={highlightPortId}
                     onChanged={() => {
                       fetchRack();
                       onDeviceChange();
@@ -687,6 +729,19 @@ export function RackDetailDrawer({
                       远程交互控制台
                     </span>
                     <div className="grid grid-cols-1 gap-2">
+                      {onJumpToPeer && (
+                        <Button
+                          size="sm"
+                          variant="flat"
+                          color="secondary"
+                          className="justify-start text-xs"
+                          startContent={<Box className="w-3.5 h-3.5" />}
+                          onPress={() => onJumpToPeer(selectedDevice.id, rack?.id)}
+                        >
+                          在 3D 视图下查看
+                        </Button>
+                      )}
+
                       {selectedDevice.mgmt_ip && (
                         <Button
                           size="sm"
@@ -700,11 +755,12 @@ export function RackDetailDrawer({
                               id: selectedDevice.id,
                               name: selectedDevice.name,
                               ip: selectedDevice.mgmt_ip,
+                              protocol: selectedDevice.credential?.terminal_protocol || 'ssh',
                             });
                             setTermOpen(true);
                           }}
                         >
-                          打开 WebSSH 终端 ({selectedDevice.mgmt_ip})
+                          {selectedDevice.credential?.terminal_protocol === 'telnet' ? '打开 Telnet 终端' : '打开 WebSSH 终端'} ({selectedDevice.mgmt_ip})
                         </Button>
                       )}
 
@@ -838,6 +894,7 @@ export function RackDetailDrawer({
           deviceId={termDevice.id}
           deviceName={termDevice.name}
           ip={termDevice.ip}
+          protocol={termDevice.protocol}
         />
       )}
     </>

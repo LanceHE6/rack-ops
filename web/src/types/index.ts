@@ -80,6 +80,7 @@ export interface DeviceCredential {
   bmc_user: string;
   bmc_password_mask?: string;
   bmc_insecure_tls: boolean;
+  terminal_protocol?: string;
   ssh_port: number;
   ssh_user: string;
   ssh_auth_type: string;
@@ -133,7 +134,7 @@ export interface Tag {
 
 export interface LayoutApplyPayload {
   row_positions: { id: number; pos_x: number; pos_y: number }[];
-  rack_positions: { id: number; rel_x: number; rel_y: number }[];
+  rack_positions: { id: number; row_id?: number; rel_x: number; rel_y: number }[];
   rack_creates: { row_id: number; total_u: number; rel_x: number; rel_y: number }[];
   row_creates: {
     name: string;

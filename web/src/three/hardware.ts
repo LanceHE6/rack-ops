@@ -200,6 +200,28 @@ function storageFront(spec: DeviceModelSpec, p: Palette, W: number, H: number, z
   return geos;
 }
 
+/** 有网卡的服务器背面：端口在观察者右侧（设备局部 -X），左侧补上电源/风扇等装饰模块（互不重叠） */
+function serverRearLeftModules(p: Palette, W: number, H: number, z: number) {
+  const geos: THREE.BufferGeometry[] = [];
+  const depth = W * 0.014;
+  const dz = W * 0.007;
+
+  // 两块电源模块：横向 0.1125~0.2675W / 0.3025~0.4575W，中间留 3.5% 间隙
+  for (const sx of [0.19, 0.38]) {
+    geos.push(box(W * 0.155, H * 0.74, W * 0.019, W * sx, 0, z, p.psu));
+    geos.push(box(W * 0.125, H * 0.10, dz, W * sx, H * 0.24, z - dz, p.bayEdge));
+    geos.push(box(W * 0.155, H * 0.05, dz, W * sx, -H * 0.26, z - dz, p.psu));
+  }
+
+  // 风扇格栅：0.01~0.09W，与左侧电源模块留出空隙
+  geos.push(box(W * 0.08, H * 0.62, depth, W * 0.05, 0, z, p.fan));
+  geos.push(box(W * 0.06, H * 0.40, dz, W * 0.05, 0, z - dz, p.bayEdge));
+
+  // 风扇下方的管理/串口小接口（纵向避开风扇与底部类型条）
+  geos.push(box(W * 0.06, H * 0.07, dz, W * 0.05, -H * 0.40, z, p.slot));
+  return geos;
+}
+
 /** 后面板：按类型区分电源 / 风扇 / IO */
 function rearPanel(spec: DeviceModelSpec, p: Palette, W: number, H: number, z: number) {
   const geos: THREE.BufferGeometry[] = [];
@@ -281,8 +303,12 @@ export function buildDeviceModel(spec: DeviceModelSpec): DeviceModel {
   }
   // 类型强调条：底部一条类型色，远距离也能一眼区分服务器/交换机/存储
   parts.push(box(W * 0.94, Math.max(H * 0.14, W * 0.01), W * 0.012, 0, -H * 0.42, zFront + plateD, spec.accent));
-  // 有网卡的设备背面留给真实端口建模，不再叠加电源/风扇等装饰模块
-  if (!spec.rearBare) parts.push(...rearPanel(spec, p, W, H, zRear - plateD * 0.75));
+  // 有网卡的设备背面留给真实端口建模；服务器左侧仍补电源/风扇装饰，避免背面太单调
+  if (!spec.rearBare) {
+    parts.push(...rearPanel(spec, p, W, H, zRear - plateD * 0.75));
+  } else if (spec.type === 'server') {
+    parts.push(...serverRearLeftModules(p, W, H, zRear - plateD * 0.75));
+  }
 
   const merged = mergeGeometries(parts, false);
   parts.forEach((g) => g.dispose());

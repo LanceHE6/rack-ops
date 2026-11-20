@@ -28,13 +28,22 @@ import { RowConfigModal } from '../components/RowConfigModal';
 import { UndoToast, ToastState } from '../components/UndoToast';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 
+export interface LocateDeviceRequest {
+  deviceId: number;
+  rackId: number;
+  mode: 'drawer' | '3d';
+  nonce: number;
+}
+
 interface Props {
   currentUser: User;
+  locateRequest?: LocateDeviceRequest | null;
+  onLocateHandled?: () => void;
 }
 
 const cloneRows = (rows: RoomRow[]): RoomRow[] => JSON.parse(JSON.stringify(rows));
 
-export function TopologyPage({ currentUser }: Props) {
+export function TopologyPage({ currentUser, locateRequest, onLocateHandled }: Props) {
   const [rows, setRows] = useState<RoomRow[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);
   const [loading, setLoading] = useState(false);
@@ -60,6 +69,9 @@ export function TopologyPage({ currentUser }: Props) {
 
   const [highlightRackId, setHighlightRackId] = useState<number | null>(null);
   const [highlightDeviceId, setHighlightDeviceId] = useState<number | null>(null);
+  const [highlightPortId, setHighlightPortId] = useState<number | null>(null);
+  const [selectedLinkId, setSelectedLinkId] = useState<number | null>(null);
+  const [focusLinkNonce, setFocusLinkNonce] = useState(0);
   const [autoFocusRackId, setAutoFocusRackId] = useState<number | null>(null);
   const [links, setLinks] = useState<CablingLinkRow[]>([]);
   const [allPorts, setAllPorts] = useState<PortGeom[]>([]);
@@ -120,6 +132,28 @@ export function TopologyPage({ currentUser }: Props) {
     fetchTopology();
     fetchLinks();
   }, [fetchTopology, fetchLinks]);
+
+  useEffect(() => {
+    if (!locateRequest) return;
+    setSearchQuery('');
+    setSearchResults([]);
+    setHighlightPortId(null);
+    setSelectedLinkId(null);
+    if (locateRequest.mode === '3d') {
+      setDrawerOpen(false);
+      setViewMode('3d');
+      setAutoFocusRackId(locateRequest.rackId);
+      setHighlightRackId(locateRequest.rackId);
+      setHighlightDeviceId(locateRequest.deviceId);
+      showToast('已切换到 3D 视图并定位设备');
+    } else {
+      setSelectedRackId(locateRequest.rackId);
+      setHighlightRackId(locateRequest.rackId);
+      setHighlightDeviceId(locateRequest.deviceId);
+      setDrawerOpen(true);
+    }
+    onLocateHandled?.();
+  }, [locateRequest, onLocateHandled, showToast]);
 
   const devicesByRack = useMemo(() => {
     const map: Record<number, Device[]> = {};
@@ -216,8 +250,8 @@ export function TopologyPage({ currentUser }: Props) {
         for (const k of r.racks || []) {
           if (k.id > 0) {
             const ok = origRackById.get(k.id);
-            if (ok && (ok.rel_x !== k.rel_x || ok.rel_y !== k.rel_y)) {
-              rackPositions.push({ id: k.id, rel_x: k.rel_x, rel_y: k.rel_y });
+            if (ok && (ok.row_id !== r.id || ok.rel_x !== k.rel_x || ok.rel_y !== k.rel_y)) {
+              rackPositions.push({ id: k.id, row_id: r.id, rel_x: k.rel_x, rel_y: k.rel_y });
             }
           } else {
             rackCreates.push({ row_id: r.id, total_u: k.total_u, rel_x: k.rel_x, rel_y: k.rel_y });
@@ -289,9 +323,21 @@ export function TopologyPage({ currentUser }: Props) {
   };
 
   // 从设备网口点击对端 → 切到 3D 视图，定位对端所在机排与设备
-  const jumpToPeerIn3D = (deviceId: number, rackId?: number) => {
+  const jumpToPeerIn3D = (deviceId: number, rackId?: number, linkId?: number) => {
     setDrawerOpen(false);
     setViewMode('3d');
+    if (linkId != null) {
+      setAutoFocusRackId(null);
+      setHighlightRackId(null);
+      setHighlightDeviceId(null);
+      setSelectedLinkId(linkId);
+      setFocusLinkNonce((n) => n + 1);
+      setSearchQuery('');
+      setSearchResults([]);
+      showToast('已切换到 3D 视图并聚焦该连接两端设备');
+      return;
+    }
+    setSelectedLinkId(null);
     setAutoFocusRackId(rackId ?? null);
     setHighlightRackId(rackId ?? null);
     setHighlightDeviceId(deviceId);
@@ -300,10 +346,11 @@ export function TopologyPage({ currentUser }: Props) {
     showToast('已切换到 3D 视图并定位对端设备');
   };
 
-  const openRack = (rack: Rack, deviceId?: number) => {
+  const openRack = (rack: Rack, deviceId?: number, portId?: number) => {
     setSelectedRackId(rack.id);
     setHighlightRackId(rack.id);
     setHighlightDeviceId(deviceId ?? null);
+    setHighlightPortId(portId ?? null);
     setDrawerOpen(true);
   };
 
@@ -464,7 +511,7 @@ export function TopologyPage({ currentUser }: Props) {
                 startContent={<Cable className="w-3.5 h-3.5" />}
                 onPress={() => setShowAllCables((v) => !v)}
               >
-                {showAllCables ? '全部跳线' : '只看相关跳线'}
+                {showAllCables ? '全部跳线' : '仅设备跳线'}
               </Button>
               <span className="text-[11px] text-slate-500 hidden lg:inline">
                 {(() => {
@@ -472,7 +519,7 @@ export function TopologyPage({ currentUser }: Props) {
                   if (!internal) return '暂无库内跳线（外部端点不画线）';
                   return showAllCables
                     ? `共 ${internal} 条在画（上限 300）`
-                    : '选中设备或机柜后显示其相关跳线';
+                    : '默认不画线，右键点击设备显示它的连线';
                 })()}
               </span>
             </div>
@@ -576,7 +623,7 @@ export function TopologyPage({ currentUser }: Props) {
         </div>
 
         {/* 全局搜索 */}
-        <div className="relative w-80">
+        <div className="relative w-[430px] max-w-full">
           <Input
             placeholder="搜索设备名 / IP / 型号 / 资产号 / SN / 使用人 / 标签..."
             size="sm"
@@ -668,7 +715,7 @@ export function TopologyPage({ currentUser }: Props) {
                 ? '拖动按整格吸附 · Ctrl+Z 撤销 · Ctrl+Y 重做 · 保存后生效'
                 : '点击机排标签进入机排视角 · 点击机柜查看设备'
               : '点击机柜卡片或设备格子查看详情'
-            : '搜索设备时会直接在 3D 机柜上高亮设备块 · 悬停查看设备信息'}
+            : '左键设备打开详情 · 右键设备显示接线 · 右键拖动平移'}
         </span>
       </div>
 
@@ -685,8 +732,12 @@ export function TopologyPage({ currentUser }: Props) {
               cables={links}
               showAllCables={showAllCables}
               ports={allPorts}
+              selectedLinkId={selectedLinkId}
+              onSelectLinkId={setSelectedLinkId}
+              focusLinkNonce={focusLinkNonce}
               onSelectRack={(rk) => openRack(rk)}
-              onSelectDevice={(rk, dev) => openRack(rk, dev.id)}
+              // 3D 里左键点击设备 → 进入设备详情；右键设备 → 由 3D 视图显示其接线
+              onSelectDevice={(rk, dev, portId) => openRack(rk, dev.id, portId)}
             />
           </div>
         ) : subView === 'row' && activeRow ? (
@@ -728,8 +779,11 @@ export function TopologyPage({ currentUser }: Props) {
           rackId={selectedRackId}
           userRole={currentUser.role}
           highlightDeviceId={highlightDeviceId}
+          highlightPortId={highlightPortId}
           onSelectDeviceId={(id) => setHighlightDeviceId(id)}
           onJumpToPeer={jumpToPeerIn3D}
+          rowRacks={rows.find((r) => (r.racks || []).some((rk) => rk.id === selectedRackId))?.racks || []}
+          onSelectRack={(rk) => openRack(rk)}
           onDeviceChange={refreshAll}
         />
       )}

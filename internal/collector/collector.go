@@ -132,11 +132,8 @@ func (e *Engine) CollectDevice(deviceID int64) error {
 	}
 
 	// 2. 如果配置了 SSH，或者带外未完全获取到系统/硬件信息，通过 SSH 补充探测
-	var sshPortList []model.DevicePort
 	if dev.MgmtIP != "" && cred != nil && cred.SSHUser != "" {
-		_ = collectSSH(dev, cred, sshSecret, telemetry, func(c *ssh.Client) {
-			sshPortList = readSSHPorts(c)
-		})
+		_ = collectSSH(dev, cred, sshSecret, telemetry, nil)
 	}
 
 	// 3. 如果依然未连通，执行基础 TCP 探测确认存活
@@ -173,19 +170,7 @@ func (e *Engine) CollectDevice(deviceID int64) error {
 		}
 	}
 
-	// 4. 网口清单同步（全部只读）：Redfish 优先，SSH/OS 视图回退
-	func() {
-		var ports []model.DevicePort
-		if dev.BmcIP != "" && cred != nil && (cred.BmcProtocol == "redfish" || cred.BmcProtocol == "") {
-			ports = redfishPorts(dev, cred, bmcPass)
-		}
-		if len(ports) == 0 {
-			ports = sshPortList
-		}
-		if len(ports) > 0 {
-			_, _ = e.repo.UpsertCollectedPorts(deviceID, ports)
-		}
-	}()
+	// 采集仅更新 device_telemetry，不再自动写入或覆盖 device_ports 网口清单
 
 	return e.repo.UpdateTelemetry(telemetry)
 }

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import {
   Table,
@@ -18,7 +18,7 @@ import {
   Select,
   SelectItem,
 } from '@heroui/react';
-import { Users as UsersIcon, Plus, Trash2, KeyRound } from 'lucide-react';
+import { Users as UsersIcon, Plus, Trash2 } from 'lucide-react';
 import { User, Role } from '../types';
 import { api } from '../api/client';
 
@@ -31,7 +31,8 @@ export function UsersPage() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<Role>('viewer');
-  const [error, setError] = useState('');
+  const [modalError, setModalError] = useState('');
+  const [pageError, setPageError] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
 
   const fetchUsers = async () => {
@@ -50,12 +51,27 @@ export function UsersPage() {
     fetchUsers();
   }, []);
 
+  const adminCount = useMemo(
+    () => users.filter((u) => u.role === 'admin').length,
+    [users]
+  );
+
+  const getDeleteDisabledReason = (u: User): string | null => {
+    if (u.username === 'admin') {
+      return '默认系统管理员账号 admin 不可删除';
+    }
+    if (u.role === 'admin' && adminCount <= 1) {
+      return '至少需保留一名系统管理员账号';
+    }
+    return null;
+  };
+
   const handleCreate = async () => {
     if (!username.trim() || !password.trim()) {
-      setError('请输入用户名和密码');
+      setModalError('请输入用户名和密码');
       return;
     }
-    setError('');
+    setModalError('');
     try {
       await api.createUser({
         username: username.trim(),
@@ -67,21 +83,30 @@ export function UsersPage() {
       setPassword('');
       fetchUsers();
     } catch (err: any) {
-      setError(err.message || '创建用户失败');
+      setModalError(err.message || '创建用户失败');
     }
   };
 
-  const handleDelete = (u: User) => setDeleteTarget(u);
+  const handleDelete = (u: User) => {
+    const reason = getDeleteDisabledReason(u);
+    if (reason) {
+      setPageError(reason);
+      return;
+    }
+    setPageError('');
+    setDeleteTarget(u);
+  };
 
   const doDelete = async () => {
     const u = deleteTarget;
     if (!u) return;
     setDeleteTarget(null);
+    setPageError('');
     try {
       await api.deleteUser(u.id);
       fetchUsers();
     } catch (err: any) {
-      setError(err.message || '删除失败');
+      setPageError(err.message || '删除失败');
     }
   };
 
@@ -108,11 +133,20 @@ export function UsersPage() {
           size="sm"
           color="primary"
           startContent={<Plus className="w-4 h-4" />}
-          onPress={() => setModalOpen(true)}
+          onPress={() => {
+            setModalError('');
+            setModalOpen(true);
+          }}
         >
           新建用户
         </Button>
       </div>
+
+      {pageError && (
+        <div className="p-2.5 text-xs rounded-lg bg-red-950/70 border border-red-800 text-red-200">
+          {pageError}
+        </div>
+      )}
 
       <div className="bg-slate-900/60 border border-slate-800 rounded-xl overflow-hidden p-2">
         <Table
@@ -131,41 +165,48 @@ export function UsersPage() {
             <TableColumn>创建时间</TableColumn>
             <TableColumn>操作</TableColumn>
           </TableHeader>
-          <TableBody emptyContent="暂无用户" items={users}>
-            {(u) => (
-              <TableRow key={u.id}>
-                <TableCell className="font-semibold text-slate-200">{u.username}</TableCell>
-                <TableCell>
-                  <Chip
-                    size="sm"
-                    color={u.role === 'admin' ? 'primary' : 'default'}
-                    variant="flat"
-                    className="text-xs"
-                  >
-                    {u.role === 'admin' ? '系统管理员' : '只读查看者'}
-                  </Chip>
-                </TableCell>
-                <TableCell>
-                  <Chip size="sm" color={u.enabled ? 'success' : 'danger'} variant="dot" className="text-xs">
-                    {u.enabled ? '正常启用' : '已禁用'}
-                  </Chip>
-                </TableCell>
-                <TableCell className="font-mono text-slate-400">
-                  {new Date(u.created_at).toLocaleString()}
-                </TableCell>
-                <TableCell>
-                  <Button
-                    size="sm"
-                    variant="light"
-                    color="danger"
-                    isIconOnly
-                    onPress={() => handleDelete(u)}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </Button>
-                </TableCell>
-              </TableRow>
-            )}
+          <TableBody emptyContent={loading ? '加载中...' : '暂无用户'} items={users}>
+            {(u) => {
+              const disabledReason = getDeleteDisabledReason(u);
+              return (
+                <TableRow key={u.id}>
+                  <TableCell className="font-semibold text-slate-200">{u.username}</TableCell>
+                  <TableCell>
+                    <Chip
+                      size="sm"
+                      color={u.role === 'admin' ? 'primary' : 'default'}
+                      variant="flat"
+                      className="text-xs"
+                    >
+                      {u.role === 'admin' ? '系统管理员' : '只读查看者'}
+                    </Chip>
+                  </TableCell>
+                  <TableCell>
+                    <Chip size="sm" color={u.enabled ? 'success' : 'danger'} variant="dot" className="text-xs">
+                      {u.enabled ? '正常启用' : '已禁用'}
+                    </Chip>
+                  </TableCell>
+                  <TableCell className="font-mono text-slate-400">
+                    {new Date(u.created_at).toLocaleString()}
+                  </TableCell>
+                  <TableCell>
+                    <span className="inline-block" title={disabledReason || '删除用户'}>
+                      <Button
+                        size="sm"
+                        variant="light"
+                        color="danger"
+                        isIconOnly
+                        isDisabled={Boolean(disabledReason)}
+                        aria-label={disabledReason || '删除用户'}
+                        onPress={() => handleDelete(u)}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </Button>
+                    </span>
+                  </TableCell>
+                </TableRow>
+              );
+            }}
           </TableBody>
         </Table>
       </div>
@@ -174,9 +215,9 @@ export function UsersPage() {
         <ModalContent>
           <ModalHeader className="border-b border-slate-800">新建账号</ModalHeader>
           <ModalBody className="py-4 space-y-3">
-            {error && (
+            {modalError && (
               <div className="p-2 text-xs rounded bg-red-950 border border-red-800 text-red-200">
-                {error}
+                {modalError}
               </div>
             )}
             <Input
@@ -195,6 +236,7 @@ export function UsersPage() {
               classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
             />
             <Select
+              disableAnimation
               label="角色权限"
               size="sm"
               selectedKeys={[role]}

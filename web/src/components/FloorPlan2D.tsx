@@ -9,7 +9,7 @@ import {
   Maximize2,
   ChevronRight,
   Server,
-  Network,
+  EthernetPort,
   Database,
   Cpu,
   Thermometer,
@@ -258,9 +258,23 @@ export function FloorPlan2D({
       const ny = s.origY + dy;
       s.latestX = nx;
       s.latestY = ny;
-      // 吸附预览：显示落点所在的标准网格单元
+      // 吸附预览：显示落点所在的标准网格单元（机柜拖拽支持跨排落入其他机排）
       if (s.kind === 'rack' && s.row) {
-        setPreview({ x: snapGrid(nx), y: snapGrid(ny), w: RACK_W, h: RACK_D });
+        const wx = s.row.pos_x + nx;
+        const wy = s.row.pos_y + ny;
+        const target = localRowsRef.current.find((r) => {
+          if (r.id === s.row!.id) return false;
+          const lb = rowLocalBounds(r);
+          return (
+            wx + RACK_W / 2 >= r.pos_x + lb.minX - 0.8 &&
+            wx + RACK_W / 2 <= r.pos_x + lb.maxX + 0.8 &&
+            wy + RACK_D / 2 >= r.pos_y + lb.minY - 0.8 &&
+            wy + RACK_D / 2 <= r.pos_y + lb.maxY + 0.8
+          );
+        }) || s.row;
+        const snX = snapGrid(wx - target.pos_x);
+        const snY = snapGrid(wy - target.pos_y);
+        setPreview({ x: target.pos_x - s.row.pos_x + snX, y: target.pos_y - s.row.pos_y + snY, w: RACK_W, h: RACK_D });
       } else if (s.kind === 'row' && s.row) {
         const lb = rowLocalBounds(s.row);
         setPreview({
@@ -297,20 +311,50 @@ export function FloorPlan2D({
         return;
       }
 
-      const snappedX = s.latestX !== undefined ? snapGrid(s.latestX) : s.origX;
-      const snappedY = s.latestY !== undefined ? snapGrid(s.latestY) : s.origY;
-      // 基于当前本地数据同步计算，避免在 setState 更新函数内产生副作用
       const base = localRowsRef.current;
-      const next = base.map((row) => {
-        if (s.kind === 'row' && row.id === s.id) return { ...row, pos_x: snappedX, pos_y: snappedY };
-        if (s.kind === 'rack' && row.id === s.row?.id) {
-          return {
-            ...row,
-            racks: (row.racks || []).map((rk) => (rk.id === s.id ? { ...rk, rel_x: snappedX, rel_y: snappedY } : rk)),
-          };
+      let next: RoomRow[];
+      if (s.kind === 'rack' && s.row) {
+        const latestRelX = s.latestX !== undefined ? s.latestX : s.origX;
+        const latestRelY = s.latestY !== undefined ? s.latestY : s.origY;
+        const wx = s.row.pos_x + latestRelX;
+        const wy = s.row.pos_y + latestRelY;
+        const targetRow = base.find((r) => {
+          if (r.id === s.row!.id) return false;
+          const lb = rowLocalBounds(r);
+          return (
+            wx + RACK_W / 2 >= r.pos_x + lb.minX - 0.8 &&
+            wx + RACK_W / 2 <= r.pos_x + lb.maxX + 0.8 &&
+            wy + RACK_D / 2 >= r.pos_y + lb.minY - 0.8 &&
+            wy + RACK_D / 2 <= r.pos_y + lb.maxY + 0.8
+          );
+        }) || s.row;
+        const newRelX = snapGrid(wx - targetRow.pos_x);
+        const newRelY = snapGrid(wy - targetRow.pos_y);
+        if (targetRow.id === s.row.id) {
+          next = base.map((row) =>
+            row.id === s.row!.id
+              ? { ...row, racks: (row.racks || []).map((rk) => (rk.id === s.id ? { ...rk, rel_x: newRelX, rel_y: newRelY } : rk)) }
+              : row
+          );
+        } else {
+          const movedRack = (base.find((r) => r.id === s.row!.id)?.racks || []).find((rk) => rk.id === s.id);
+          next = base.map((row) => {
+            if (row.id === s.row!.id) {
+              return { ...row, racks: (row.racks || []).filter((rk) => rk.id !== s.id) };
+            }
+            if (row.id === targetRow.id && movedRack) {
+              return { ...row, racks: [...(row.racks || []), { ...movedRack, row_id: targetRow.id, rel_x: newRelX, rel_y: newRelY }] };
+            }
+            return row;
+          });
         }
-        return row;
-      });
+      } else {
+        const snappedX = s.latestX !== undefined ? snapGrid(s.latestX) : s.origX;
+        const snappedY = s.latestY !== undefined ? snapGrid(s.latestY) : s.origY;
+        next = base.map((row) =>
+          s.kind === 'row' && row.id === s.id ? { ...row, pos_x: snappedX, pos_y: snappedY } : row
+        );
+      }
       setLocalRows(next);
       onDraftChange(next);
     };
@@ -711,7 +755,7 @@ export function FloorPlan2D({
 
       <div className="absolute bottom-3 left-4 flex items-center gap-3 px-3 py-1.5 rounded-lg bg-slate-900/85 border border-slate-800 text-[10px] text-slate-400 pointer-events-none">
         <span className="flex items-center gap-1"><Server className="w-3 h-3 text-sky-400" />服务器</span>
-        <span className="flex items-center gap-1"><Network className="w-3 h-3 text-emerald-400" />交换机</span>
+        <span className="flex items-center gap-1"><EthernetPort className="w-3 h-3 text-emerald-400" />交换机</span>
         <span className="flex items-center gap-1"><Database className="w-3 h-3 text-amber-400" />存储</span>
         <span className="flex items-center gap-1"><Cpu className="w-3 h-3 text-purple-400" />其他</span>
         <span className="w-px h-3 bg-slate-700" />

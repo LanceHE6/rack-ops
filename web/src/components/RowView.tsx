@@ -1,17 +1,20 @@
+import { useState } from 'react';
 import { useTheme } from '../useTheme';
 import { Button, Chip } from '@heroui/react';
 import {
   ArrowLeft,
   Plus,
   Server,
-  Network,
+  EthernetPort,
   Database,
   Cpu,
   Thermometer,
   ChevronRight,
+  Trash2,
 } from 'lucide-react';
 import { RoomRow, Rack, Device, Role } from '../types';
 import { api } from '../api/client';
+import { ConfirmDialog } from './ConfirmDialog';
 
 const CELL = 11; // 每 U 像素高度
 const RAIL_W = 26; // 左侧 U 编号轨宽
@@ -28,7 +31,7 @@ interface Props {
 
 const TYPE_STYLE: Record<string, { bg: string; border: string; icon: typeof Server }> = {
   server: { bg: 'linear-gradient(135deg, #0284c7 0%, #1d4ed8 100%)', border: 'rgba(125, 211, 252, 0.5)', icon: Server },
-  switch: { bg: 'linear-gradient(135deg, #059669 0%, #047857 100%)', border: 'rgba(110, 231, 183, 0.5)', icon: Network },
+  switch: { bg: 'linear-gradient(135deg, #059669 0%, #047857 100%)', border: 'rgba(110, 231, 183, 0.5)', icon: EthernetPort },
   storage: { bg: 'linear-gradient(135deg, #d97706 0%, #b45309 100%)', border: 'rgba(252, 211, 77, 0.5)', icon: Database },
   other: { bg: 'linear-gradient(135deg, #7c3aed 0%, #6d28d9 100%)', border: 'rgba(196, 181, 253, 0.5)', icon: Cpu },
 };
@@ -76,13 +79,6 @@ function DeviceCell({ dev, onOpen }: { dev: Device; onOpen: (d: Device) => void 
           </span>
         )}
       </div>
-      {/* 设备面板散热孔纹理 */}
-      <div
-        className="absolute inset-0 pointer-events-none opacity-20"
-        style={{
-          backgroundImage: 'repeating-linear-gradient(90deg, transparent 0 3px, rgba(0,0,0,0.5) 3px 4px)',
-        }}
-      />
     </div>
   );
 }
@@ -90,11 +86,15 @@ function DeviceCell({ dev, onOpen }: { dev: Device; onOpen: (d: Device) => void 
 function RackElevationCard({
   rack,
   highlight,
+  canDelete,
   onOpen,
+  onDelete,
 }: {
   rack: Rack;
   highlight: boolean;
+  canDelete?: boolean;
   onOpen: (rack: Rack, deviceId?: number) => void;
+  onDelete?: (rack: Rack) => void;
 }) {
   const totalU = rack.total_u || 42;
   const devices = rack.devices || [];
@@ -143,6 +143,19 @@ function RackElevationCard({
                 background: rack.health_state === 'critical' ? '#f87171' : rack.health_state === 'warning' ? '#fbbf24' : '#34d399',
               }}
             />
+            {canDelete && onDelete && (
+              <button
+                type="button"
+                title="删除机柜"
+                className="p-1 rounded text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition-colors"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDelete(rack);
+                }}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         </div>
         <div className="flex items-center justify-between mt-0.5">
@@ -179,7 +192,7 @@ function RackElevationCard({
       <div className="px-3 py-2 border-t border-slate-800 flex items-center justify-between">
         <div className="flex items-center gap-2 text-[10px] text-slate-400">
           {servers > 0 && <span className="flex items-center gap-0.5"><Server className="w-3 h-3 text-sky-400" />{servers}</span>}
-          {switches > 0 && <span className="flex items-center gap-0.5"><Network className="w-3 h-3 text-emerald-400" />{switches}</span>}
+          {switches > 0 && <span className="flex items-center gap-0.5"><EthernetPort className="w-3 h-3 text-emerald-400" />{switches}</span>}
           {storage > 0 && <span className="flex items-center gap-0.5"><Database className="w-3 h-3 text-amber-400" />{storage}</span>}
           {devices.length === 0 && <span className="text-slate-600">无设备</span>}
         </div>
@@ -192,7 +205,11 @@ function RackElevationCard({
 }
 
 export function RowView({ row, userRole, highlightRackId, onBack, onOpenRack, onRefresh, onToast }: Props) {
-  const racks = row.racks || [];
+  const [deleteTarget, setDeleteTarget] = useState<Rack | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const racks = [...(row.racks || [])].sort(
+    (a, b) => a.rel_x - b.rel_x || a.rel_y - b.rel_y || a.col_index - b.col_index || a.id - b.id
+  );
   const allDevices = racks.flatMap((r) => r.devices || []);
   const alerts = allDevices.filter(
     (d) => d.telemetry?.health_status === 'critical' || d.telemetry?.health_status === 'warning'
@@ -205,6 +222,30 @@ export function RowView({ row, userRole, highlightRackId, onBack, onOpenRack, on
       await onRefresh();
     } catch (err: any) {
       onToast(`添加机柜失败: ${err.message}`);
+    }
+  };
+
+  const requestDeleteRack = (rk: Rack) => {
+    const devCount = (rk.devices || []).length;
+    if (devCount > 0) {
+      onToast(`机柜 ${rk.code} 内仍有 ${devCount} 台设备，请先移除设备后再删除`);
+      return;
+    }
+    setDeleteTarget(rk);
+  };
+
+  const confirmDeleteRack = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await api.deleteRack(deleteTarget.id);
+      onToast(`已删除机柜 ${deleteTarget.code}`);
+      setDeleteTarget(null);
+      await onRefresh();
+    } catch (err: any) {
+      onToast(`删除机柜失败: ${err.message}`);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -245,7 +286,9 @@ export function RowView({ row, userRole, highlightRackId, onBack, onOpenRack, on
               key={rack.id}
               rack={rack}
               highlight={rack.id === highlightRackId}
+              canDelete={userRole === 'admin'}
               onOpen={onOpenRack}
+              onDelete={requestDeleteRack}
             />
           ))}
           {racks.length === 0 && (
@@ -253,6 +296,14 @@ export function RowView({ row, userRole, highlightRackId, onBack, onOpenRack, on
           )}
         </div>
       </div>
+      <ConfirmDialog
+        isOpen={!!deleteTarget}
+        title="删除机柜"
+        message={deleteTarget ? `确认删除空机柜 ${deleteTarget.code}（${deleteTarget.name}）？该操作不可恢复。` : ''}
+        confirmLabel={deleting ? '删除中...' : '确认删除'}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={confirmDeleteRack}
+      />
     </div>
   );
 }

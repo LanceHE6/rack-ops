@@ -76,6 +76,7 @@ make build
 | `RACKOPS_SECRET_KEY` | 凭据加密主密钥（未设置则自动生成并落盘） | 自动生成 |
 | `RACKOPS_JWT_SECRET` | JWT 签名密钥 | 自动生成 |
 | `RACKOPS_POLL_INTERVAL` | 采集轮询间隔（秒，最小 30） | `300` |
+| `RACKOPS_COLLECT` | 设为 `0`/`false`/`off` 时暂停定时自动采集（手动「一键采集」不受影响） | 自动采集开启 |
 
 ## 目录结构
 

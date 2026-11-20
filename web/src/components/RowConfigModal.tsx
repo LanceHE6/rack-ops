@@ -118,6 +118,7 @@ export function RowConfigModal({ isOpen, onClose, onSuccess, nextSortOrder, onCr
             />
           </div>
           <Select
+                  disableAnimation
             label="通道朝向"
             size="sm"
             selectedKeys={[aisleDirection]}
@@ -128,6 +129,7 @@ export function RowConfigModal({ isOpen, onClose, onSuccess, nextSortOrder, onCr
             <SelectItem key="hot">热通道面对 (Hot Aisle)</SelectItem>
           </Select>
           <Select
+                  disableAnimation
             label="机柜正面朝向（平面图）"
             size="sm"
             selectedKeys={[frontDir]}

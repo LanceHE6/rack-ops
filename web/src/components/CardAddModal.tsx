@@ -113,6 +113,7 @@ export function CardAddModal({ isOpen, deviceId, defaultName, onClose, onSaved }
               isRequired
             />
             <Select
+                  disableAnimation
               size="sm"
               label="网卡类型"
               selectedKeys={[kind]}
@@ -124,6 +125,7 @@ export function CardAddModal({ isOpen, deviceId, defaultName, onClose, onSaved }
               ))}
             </Select>
             <Select
+                  disableAnimation
               size="sm"
               label="速率"
               selectedKeys={[speed]}
@@ -135,6 +137,7 @@ export function CardAddModal({ isOpen, deviceId, defaultName, onClose, onSaved }
               ))}
             </Select>
             <Select
+                  disableAnimation
               size="sm"
               label="端口数量"
               selectedKeys={[count]}
@@ -149,6 +152,7 @@ export function CardAddModal({ isOpen, deviceId, defaultName, onClose, onSaved }
 
           <div className="grid grid-cols-2 gap-2">
             <Select
+                  disableAnimation
               size="sm"
               label="端口命名"
               selectedKeys={[naming]}

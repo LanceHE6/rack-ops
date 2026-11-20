@@ -48,13 +48,14 @@ interface Props {
   deviceId: number;
   deviceName: string;
   role: Role;
+  initialPortId?: number | null;
   onChanged: () => void;
   /** 点击对端设备时跳转到 3D 视图并定位该设备 */
-  onJumpToPeer?: (deviceId: number, rackId?: number) => void;
+  onJumpToPeer?: (deviceId: number, rackId?: number, linkId?: number) => void;
 }
 
 /** 设备网口面板：端口占用、对端信息、接线/断线、端口增删改 */
-export function PortsPanel({ deviceId, deviceName, role, onChanged, onJumpToPeer }: Props) {
+export function PortsPanel({ deviceId, deviceName, role, initialPortId, onChanged, onJumpToPeer }: Props) {
   const [ports, setPorts] = useState<DevicePort[]>([]);
   const [loading, setLoading] = useState(false);
   const [active, setActive] = useState<DevicePort | null>(null);
@@ -73,7 +74,13 @@ export function PortsPanel({ deviceId, deviceName, role, onChanged, onJumpToPeer
     try {
       const list = await api.listPorts(deviceId);
       setPorts(list);
-      setActive((cur) => (cur ? list.find((p) => p.id === cur.id) || null : null));
+      setActive((cur) => {
+        if (initialPortId != null) {
+          const hit = list.find((p) => p.id === initialPortId);
+          if (hit) return hit;
+        }
+        return cur ? list.find((p) => p.id === cur.id) || null : null;
+      });
     } catch (err: any) {
       setError(err?.message || '端口加载失败');
     } finally {
@@ -390,7 +397,7 @@ export function PortsPanel({ deviceId, deviceName, role, onChanged, onJumpToPeer
               连接 →{' '}
               {active.link.peer_device_id ? (
                 <button
-                  onClick={() => onJumpToPeer?.(active.link!.peer_device_id!, active.link!.peer_rack_id)}
+                  onClick={() => onJumpToPeer?.(active.link!.peer_device_id!, active.link!.peer_rack_id, active.link!.id)}
                   className="underline decoration-dotted underline-offset-2 hover:text-sky-200 hover:decoration-solid inline-flex items-center gap-0.5"
                   title="在 3D 视图中定位该对端设备"
                 >

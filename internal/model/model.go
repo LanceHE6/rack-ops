@@ -101,7 +101,8 @@ type DeviceCredential struct {
 	BmcPasswordEnc  string `json:"-"`
 	BmcPasswordMask string `json:"bmc_password_mask,omitempty"`
 	BmcInsecureTLS  bool   `json:"bmc_insecure_tls"`
-	SSHPort         int    `json:"ssh_port"`
+	TerminalProtocol string `json:"terminal_protocol"` // ssh, telnet
+	SSHPort          int    `json:"ssh_port"`
 	SSHUser         string `json:"ssh_user"`
 	SSHAuthType     string `json:"ssh_auth_type"` // password, key
 	SSHSecretEnc    string `json:"-"`

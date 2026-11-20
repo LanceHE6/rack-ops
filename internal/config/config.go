@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 type Config struct {
@@ -14,7 +15,8 @@ type Config struct {
 	DBPath       string
 	SecretKey    []byte
 	JWTSecret    []byte
-	PollInterval int // 秒，默认 300（5分钟）
+	PollInterval int  // 秒，默认 300（5分钟）
+	Collect      bool // 是否启用定时自动采集（RACKOPS_COLLECT=0 可暂停，手动采集不受影响）
 }
 
 func LoadConfig() (*Config, error) {
@@ -60,6 +62,14 @@ func LoadConfig() (*Config, error) {
 		}
 	}
 
+	collect := true
+	if v := strings.ToLower(strings.TrimSpace(os.Getenv("RACKOPS_COLLECT"))); v != "" {
+		switch v {
+		case "0", "false", "off", "no", "disabled":
+			collect = false
+		}
+	}
+
 	return &Config{
 		Port:         port,
 		DataDir:      dataDir,
@@ -67,6 +77,7 @@ func LoadConfig() (*Config, error) {
 		SecretKey:    secretKey,
 		JWTSecret:    jwtSecret,
 		PollInterval: pollInterval,
+		Collect:      collect,
 	}, nil
 }
 

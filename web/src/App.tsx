@@ -17,6 +17,8 @@ import {
   History,
   Users,
   Cable,
+  LayoutList,
+  AlertTriangle,
   Tag as TagIcon,
   Sun,
   Moon,
@@ -31,11 +33,14 @@ import { AuditLogsPage } from './pages/AuditLogsPage';
 import { UsersPage } from './pages/UsersPage';
 import { TagsPage } from './pages/TagsPage';
 import { CablingPage } from './pages/CablingPage';
+import { DevicesPage } from './pages/DevicesPage';
+import { AlertsPage } from './pages/AlertsPage';
 import { getTheme, applyTheme } from './theme';
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [activeTab, setActiveTab] = useState<'topology' | 'cabling' | 'audit' | 'users' | 'tags'>('topology');
+  const [activeTab, setActiveTab] = useState<'topology' | 'cabling' | 'devices' | 'alerts' | 'audit' | 'users' | 'tags'>('topology');
+  const [locateRequest, setLocateRequest] = useState<{ deviceId: number; rackId: number; mode: 'drawer' | '3d'; nonce: number } | null>(null);
   const [initializing, setInitializing] = useState(true);
   const [theme, setThemeState] = useState<'dark' | 'light'>(getTheme());
 
@@ -128,6 +133,30 @@ export default function App() {
               网口接线
             </Button>
           </NavbarItem>
+          <NavbarItem isActive={activeTab === 'devices'}>
+            <Button
+              variant={activeTab === 'devices' ? 'flat' : 'light'}
+              color={activeTab === 'devices' ? 'primary' : 'default'}
+              size="sm"
+              startContent={<LayoutList className="w-4 h-4" />}
+              onPress={() => setActiveTab('devices')}
+              className="text-xs"
+            >
+              设备总览
+            </Button>
+          </NavbarItem>
+          <NavbarItem isActive={activeTab === 'alerts'}>
+            <Button
+              variant={activeTab === 'alerts' ? 'flat' : 'light'}
+              color={activeTab === 'alerts' ? 'primary' : 'default'}
+              size="sm"
+              startContent={<AlertTriangle className="w-4 h-4" />}
+              onPress={() => setActiveTab('alerts')}
+              className="text-xs"
+            >
+              告警监控
+            </Button>
+          </NavbarItem>
           <NavbarItem isActive={activeTab === 'audit'}>
             <Button
               variant={activeTab === 'audit' ? 'flat' : 'light'}
@@ -209,8 +238,31 @@ export default function App() {
 
       {/* 视图内容切换 */}
       <main className="flex-1">
-        {activeTab === 'topology' && <TopologyPage currentUser={currentUser} />}
+        {activeTab === 'topology' && (
+          <TopologyPage
+            currentUser={currentUser}
+            locateRequest={locateRequest}
+            onLocateHandled={() => setLocateRequest(null)}
+          />
+        )}
         {activeTab === 'cabling' && <CablingPage />}
+        {activeTab === 'devices' && (
+          <DevicesPage
+            onLocateDevice={(deviceId, rackId, mode) => {
+              setLocateRequest({ deviceId, rackId, mode, nonce: Date.now() });
+              setActiveTab('topology');
+            }}
+          />
+        )}
+        {activeTab === 'alerts' && (
+          <AlertsPage
+            onLocateDevice={(deviceId, rackId, mode) => {
+              setLocateRequest({ deviceId, rackId, mode, nonce: Date.now() });
+              setActiveTab('topology');
+            }}
+            onOpenCabling={() => setActiveTab('cabling')}
+          />
+        )}
         {activeTab === 'audit' && <AuditLogsPage />}
         {activeTab === 'users' && currentUser.role === 'admin' && <UsersPage />}
         {activeTab === 'tags' && <TagsPage userRole={currentUser.role} />}

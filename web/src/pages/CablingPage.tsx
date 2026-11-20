@@ -96,6 +96,7 @@ export function CablingPage() {
           classNames={{ inputWrapper: 'bg-slate-900 border-slate-700' }}
         />
         <Select
+                  disableAnimation
           size="sm"
           selectedKeys={[statusFilter]}
           onChange={(e) => setStatusFilter(e.target.value)}

@@ -103,6 +103,7 @@ export function DeviceModal({
   const [bmcPort, setBmcPort] = useState(443);
   const [bmcUser, setBmcUser] = useState('admin');
   const [bmcPassword, setBmcPassword] = useState('');
+  const [terminalProtocol, setTerminalProtocol] = useState('ssh');
   const [sshPort, setSshPort] = useState(22);
   const [sshUser, setSshUser] = useState('root');
   const [sshAuthType, setSshAuthType] = useState('password');
@@ -129,7 +130,9 @@ export function DeviceModal({
         setBmcProtocol(editingDevice.credential.bmc_protocol || 'redfish');
         setBmcPort(editingDevice.credential.bmc_port || 443);
         setBmcUser(editingDevice.credential.bmc_user || '');
-        setSshPort(editingDevice.credential.ssh_port || 22);
+        const tp = editingDevice.credential.terminal_protocol || 'ssh';
+        setTerminalProtocol(tp);
+        setSshPort(editingDevice.credential.ssh_port || (tp === 'telnet' ? 23 : 22));
         setSshUser(editingDevice.credential.ssh_user || 'root');
         setSshAuthType(editingDevice.credential.ssh_auth_type || 'password');
       }
@@ -236,6 +239,7 @@ export function DeviceModal({
           bmc_port: bmcPort,
           bmc_user: bmcUser.trim(),
           bmc_password: bmcPassword,
+          terminal_protocol: terminalProtocol,
           ssh_port: sshPort,
           ssh_user: sshUser.trim(),
           ssh_auth_type: sshAuthType,
@@ -292,6 +296,7 @@ export function DeviceModal({
             <Tab key="basic" title="基础与空间信息">
               <div className="grid grid-cols-2 gap-4 mt-3">
                 <Select
+                  disableAnimation
                   label="设备类型"
                   size="sm"
                   isRequired
@@ -477,23 +482,39 @@ export function DeviceModal({
                       onChange={(e) => setMgmtIP(e.target.value)}
                       classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
                     />
+                    <Select
+                  disableAnimation
+                      label="终端协议"
+                      size="sm"
+                      selectedKeys={[terminalProtocol]}
+                      onChange={(e) => {
+                        const v = e.target.value || 'ssh';
+                        setTerminalProtocol(v);
+                        if (v === 'telnet' && sshPort === 22) setSshPort(23);
+                        else if (v === 'ssh' && sshPort === 23) setSshPort(22);
+                      }}
+                      classNames={{ trigger: 'bg-slate-800 border-slate-700' }}
+                    >
+                      <SelectItem key="ssh">SSH</SelectItem>
+                      <SelectItem key="telnet">Telnet</SelectItem>
+                    </Select>
                     <Input
-                      label="SSH 端口"
+                      label={terminalProtocol === 'telnet' ? 'Telnet 端口' : 'SSH 端口'}
                       type="number"
                       size="sm"
                       value={sshPort.toString()}
-                      onChange={(e) => setSshPort(parseInt(e.target.value) || 22)}
+                      onChange={(e) => setSshPort(parseInt(e.target.value) || (terminalProtocol === 'telnet' ? 23 : 22))}
                       classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
                     />
                     <Input
-                      label="SSH 用户名"
+                      label={terminalProtocol === 'telnet' ? '用户名' : 'SSH 用户名'}
                       size="sm"
                       value={sshUser}
                       onChange={(e) => setSshUser(e.target.value)}
                       classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
                     />
                     <Input
-                      label="SSH 密码 / 私钥"
+                      label={terminalProtocol === 'telnet' ? '登录密码' : 'SSH 密码 / 私钥'}
                       type="password"
                       placeholder={editingDevice ? '留空则保持原密码' : '输入密码'}
                       size="sm"
@@ -518,6 +539,7 @@ export function DeviceModal({
                       classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
                     />
                     <Select
+                  disableAnimation
                       label="协议"
                       size="sm"
                       selectedKeys={[bmcProtocol]}

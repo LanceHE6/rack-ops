@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -69,11 +70,22 @@ func (cs *ConsoleService) HandleWebSSH(w http.ResponseWriter, r *http.Request) {
 	}
 	defer ws.Close()
 
+	proto := strings.ToLower(strings.TrimSpace(cred.TerminalProtocol))
+	if proto == "" {
+		proto = "ssh"
+	}
+
 	// 记录审计日志
 	cs.auditor.Log(r, "webssh_connect", "device", dev.ID, dev.Name, map[string]string{
 		"mgmt_ip":  dev.MgmtIP,
+		"protocol": proto,
 		"ssh_user": cred.SSHUser,
 	}, "success")
+
+	if proto == "telnet" {
+		cs.handleTelnet(ws, r, dev, cred, sshSecret)
+		return
+	}
 
 	port := cred.SSHPort
 	if port <= 0 {

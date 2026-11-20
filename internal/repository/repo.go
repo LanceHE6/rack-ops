@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/LanceHE6/rackops/internal/crypto"
@@ -100,12 +101,21 @@ func (r *Repository) UpdateUser(id int64, role model.Role, enabled bool, newPass
 }
 
 func (r *Repository) DeleteUser(id int64) error {
-	var count int
-	_ = r.db.QueryRow("SELECT COUNT(*) FROM users WHERE role = 'admin'").Scan(&count)
-	var targetRole string
-	_ = r.db.QueryRow("SELECT role FROM users WHERE id = ?", id).Scan(&targetRole)
-	if targetRole == "admin" && count <= 1 {
-		return errors.New("cannot delete the only administrator")
+	var targetUsername, targetRole string
+	if err := r.db.QueryRow("SELECT username, role FROM users WHERE id = ?", id).Scan(&targetUsername, &targetRole); err != nil {
+		return err
+	}
+	if targetUsername == "admin" {
+		return errors.New("默认系统管理员账号 admin 不能被删除")
+	}
+	if targetRole == string(model.RoleAdmin) {
+		var count int
+		if err := r.db.QueryRow("SELECT COUNT(*) FROM users WHERE role = 'admin'").Scan(&count); err != nil {
+			return err
+		}
+		if count <= 1 {
+			return errors.New("cannot delete the only administrator")
+		}
 	}
 	_, err := r.db.Exec("DELETE FROM users WHERE id = ?", id)
 	return err
@@ -500,10 +510,10 @@ func (r *Repository) CreateDevice(dev *model.Device, cred *model.DeviceCredentia
 			sshEnc, _ = crypto.Encrypt(cred.SSHSecretMask, r.secretKey)
 		}
 		_, err = tx.Exec(`
-			INSERT INTO device_credentials (device_id, bmc_protocol, bmc_port, bmc_user, bmc_password_enc, bmc_insecure_tls, ssh_port, ssh_user, ssh_auth_type, ssh_secret_enc)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			INSERT INTO device_credentials (device_id, bmc_protocol, bmc_port, bmc_user, bmc_password_enc, bmc_insecure_tls, terminal_protocol, ssh_port, ssh_user, ssh_auth_type, ssh_secret_enc)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			devID, cred.BmcProtocol, cred.BmcPort, cred.BmcUser, bmcEnc, cred.BmcInsecureTLS,
-			cred.SSHPort, cred.SSHUser, cred.SSHAuthType, sshEnc)
+			defaultStr(cred.TerminalProtocol, "ssh"), cred.SSHPort, cred.SSHUser, cred.SSHAuthType, sshEnc)
 		if err != nil {
 			return nil, err
 		}
@@ -557,20 +567,21 @@ func (r *Repository) UpdateDevice(dev *model.Device, cred *model.DeviceCredentia
 		}
 
 		_, err = tx.Exec(`
-			INSERT INTO device_credentials (device_id, bmc_protocol, bmc_port, bmc_user, bmc_password_enc, bmc_insecure_tls, ssh_port, ssh_user, ssh_auth_type, ssh_secret_enc)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			INSERT INTO device_credentials (device_id, bmc_protocol, bmc_port, bmc_user, bmc_password_enc, bmc_insecure_tls, terminal_protocol, ssh_port, ssh_user, ssh_auth_type, ssh_secret_enc)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(device_id) DO UPDATE SET
 				bmc_protocol = excluded.bmc_protocol,
 				bmc_port = excluded.bmc_port,
 				bmc_user = excluded.bmc_user,
 				bmc_password_enc = excluded.bmc_password_enc,
 				bmc_insecure_tls = excluded.bmc_insecure_tls,
+				terminal_protocol = excluded.terminal_protocol,
 				ssh_port = excluded.ssh_port,
 				ssh_user = excluded.ssh_user,
 				ssh_auth_type = excluded.ssh_auth_type,
 				ssh_secret_enc = excluded.ssh_secret_enc`,
 			dev.ID, cred.BmcProtocol, cred.BmcPort, cred.BmcUser, bmcEnc, cred.BmcInsecureTLS,
-			cred.SSHPort, cred.SSHUser, cred.SSHAuthType, sshEnc)
+			defaultStr(cred.TerminalProtocol, "ssh"), cred.SSHPort, cred.SSHUser, cred.SSHAuthType, sshEnc)
 		if err != nil {
 			return err
 		}
@@ -587,12 +598,12 @@ func (r *Repository) DeleteDevice(id int64) error {
 func (r *Repository) GetDeviceCredential(deviceID int64) (*model.DeviceCredential, error) {
 	row := r.db.QueryRow(`
 		SELECT device_id, bmc_protocol, bmc_port, bmc_user, bmc_password_enc, bmc_insecure_tls,
-		       ssh_port, ssh_user, ssh_auth_type, ssh_secret_enc
+		       terminal_protocol, ssh_port, ssh_user, ssh_auth_type, ssh_secret_enc
 		FROM device_credentials WHERE device_id = ?`, deviceID)
 	c := &model.DeviceCredential{}
 	var bmcEnc, sshEnc string
 	err := row.Scan(&c.DeviceID, &c.BmcProtocol, &c.BmcPort, &c.BmcUser, &bmcEnc, &c.BmcInsecureTLS,
-		&c.SSHPort, &c.SSHUser, &c.SSHAuthType, &sshEnc)
+		&c.TerminalProtocol, &c.SSHPort, &c.SSHUser, &c.SSHAuthType, &sshEnc)
 	if err != nil {
 		return nil, err
 	}
@@ -741,20 +752,82 @@ func (r *Repository) InsertAuditLog(log *model.AuditLog) error {
 	return err
 }
 
-func (r *Repository) ListAuditLogs(limit, offset int) ([]*model.AuditLog, int, error) {
+type AuditLogFilter struct {
+	Keyword    string
+	Action     string
+	TargetType string
+	Status     string
+	StartTime  string // "2006-01-02 15:04:05" in time.Local
+	EndTime    string // "2006-01-02 15:04:05" in time.Local
+}
+
+func escapeLikePattern(s string) string {
+	replacer := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return "%" + replacer.Replace(s) + "%"
+}
+
+func buildAuditLogWhere(filter AuditLogFilter) (string, []any) {
+	var clauses []string
+	var args []any
+
+	if kw := strings.TrimSpace(filter.Keyword); kw != "" {
+		pattern := escapeLikePattern(strings.ToLower(kw))
+		clauses = append(clauses, `(LOWER(username) LIKE ? ESCAPE '\' OR LOWER(action) LIKE ? ESCAPE '\' OR LOWER(target_type) LIKE ? ESCAPE '\' OR LOWER(target_name) LIKE ? ESCAPE '\' OR LOWER(client_ip) LIKE ? ESCAPE '\' OR LOWER(detail_json) LIKE ? ESCAPE '\')`)
+		for i := 0; i < 6; i++ {
+			args = append(args, pattern)
+		}
+	}
+	if action := strings.TrimSpace(filter.Action); action != "" {
+		clauses = append(clauses, "action = ?")
+		args = append(args, action)
+	}
+	if targetType := strings.TrimSpace(filter.TargetType); targetType != "" {
+		clauses = append(clauses, "target_type = ?")
+		args = append(args, targetType)
+	}
+	if status := strings.TrimSpace(filter.Status); status != "" {
+		clauses = append(clauses, "status = ?")
+		args = append(args, status)
+	}
+	if startTime := strings.TrimSpace(filter.StartTime); startTime != "" {
+		// created_at is stored by modernc.org/sqlite via time.Time.String() in local time;
+		// normalizing the first 19 chars allows safe lexical range comparison.
+		clauses = append(clauses, "replace(substr(created_at, 1, 19), 'T', ' ') >= ?")
+		args = append(args, startTime)
+	}
+	if endTime := strings.TrimSpace(filter.EndTime); endTime != "" {
+		clauses = append(clauses, "replace(substr(created_at, 1, 19), 'T', ' ') <= ?")
+		args = append(args, endTime)
+	}
+
+	if len(clauses) == 0 {
+		return "", args
+	}
+	return " WHERE " + strings.Join(clauses, " AND "), args
+}
+
+func (r *Repository) ListAuditLogs(limit, offset int, filter AuditLogFilter) ([]*model.AuditLog, int, error) {
 	if limit <= 0 {
 		limit = 50
 	}
-	var total int
-	_ = r.db.QueryRow("SELECT COUNT(*) FROM audit_logs").Scan(&total)
+	whereSQL, args := buildAuditLogWhere(filter)
 
-	rows, err := r.db.Query("SELECT id, user_id, username, role, action, target_type, target_id, target_name, detail_json, client_ip, status, created_at FROM audit_logs ORDER BY id DESC LIMIT ? OFFSET ?", limit, offset)
+	var total int
+	if err := r.db.QueryRow("SELECT COUNT(*) FROM audit_logs"+whereSQL, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+
+	queryArgs := append(append([]any{}, args...), limit, offset)
+	rows, err := r.db.Query(
+		"SELECT id, user_id, username, role, action, target_type, target_id, target_name, detail_json, client_ip, status, created_at FROM audit_logs"+whereSQL+" ORDER BY id DESC LIMIT ? OFFSET ?",
+		queryArgs...,
+	)
 	if err != nil {
 		return nil, 0, err
 	}
 	defer rows.Close()
 
-	var logs []*model.AuditLog
+	logs := make([]*model.AuditLog, 0)
 	for rows.Next() {
 		l := &model.AuditLog{}
 		if err := rows.Scan(&l.ID, &l.UserID, &l.Username, &l.Role, &l.Action, &l.TargetType, &l.TargetID, &l.TargetName, &l.DetailJSON, &l.ClientIP, &l.Status, &l.CreatedAt); err != nil {
@@ -762,7 +835,39 @@ func (r *Repository) ListAuditLogs(limit, offset int) ([]*model.AuditLog, int, e
 		}
 		logs = append(logs, l)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
 	return logs, total, nil
+}
+
+func (r *Repository) ListAuditLogFacets() ([]string, []string, error) {
+	queryDistinct := func(col string) ([]string, error) {
+		rows, err := r.db.Query(fmt.Sprintf("SELECT DISTINCT %s FROM audit_logs WHERE %s != '' ORDER BY %s ASC", col, col, col))
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		out := make([]string, 0)
+		for rows.Next() {
+			var v string
+			if err := rows.Scan(&v); err != nil {
+				return nil, err
+			}
+			out = append(out, v)
+		}
+		return out, rows.Err()
+	}
+
+	actions, err := queryDistinct("action")
+	if err != nil {
+		return nil, nil, err
+	}
+	targetTypes, err := queryDistinct("target_type")
+	if err != nil {
+		return nil, nil, err
+	}
+	return actions, targetTypes, nil
 }
 
 // ---- 拓扑布局：位置、机柜增删、快照与撤销恢复 ----
@@ -959,7 +1064,7 @@ func (r *Repository) restoreRackTx(tx *sql.Tx, snap *model.RackSnapshot, rowID i
 		return nil, fmt.Errorf("机柜编号 %s 已存在，无法恢复", rk.Code)
 	}
 	now := time.Now()
-	res, err := tx.Exec("INSERT INTO racks (row_id, col_index, code, name, total_u, description, rel_x, rel_y, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+	res, err := tx.Exec("INSERT INTO racks (row_id, col_index, code, name, total_u, description, rel_x, rel_y, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		rowID, rk.ColIndex, rk.Code, rk.Name, rk.TotalU, rk.Description, rk.RelX, rk.RelY, now, now)
 	if err != nil {
 		return nil, err
@@ -982,10 +1087,10 @@ func (r *Repository) restoreRackTx(tx *sql.Tx, snap *model.RackSnapshot, rowID i
 
 		if ds.Credential != nil {
 			c := ds.Credential
-			_, err = tx.Exec(`INSERT INTO device_credentials (device_id, bmc_protocol, bmc_port, bmc_user, bmc_password_enc, bmc_insecure_tls, ssh_port, ssh_user, ssh_auth_type, ssh_secret_enc)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			_, err = tx.Exec(`INSERT INTO device_credentials (device_id, bmc_protocol, bmc_port, bmc_user, bmc_password_enc, bmc_insecure_tls, terminal_protocol, ssh_port, ssh_user, ssh_auth_type, ssh_secret_enc)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				devID, c.BmcProtocol, c.BmcPort, c.BmcUser, ds.BmcPasswordEnc, c.BmcInsecureTLS,
-				c.SSHPort, c.SSHUser, c.SSHAuthType, ds.SSHSecretEnc)
+				defaultStr(c.TerminalProtocol, "ssh"), c.SSHPort, c.SSHUser, c.SSHAuthType, ds.SSHSecretEnc)
 			if err != nil {
 				return nil, err
 			}
@@ -1060,7 +1165,7 @@ func (r *Repository) RestoreRow(snap *model.RowSnapshot) (*model.RoomRow, error)
 	defer tx.Rollback()
 	rr := snap.Row
 	now := time.Now()
-	res, err := tx.Exec("INSERT INTO room_rows (name, sort_order, rack_count, default_u_height, aisle_direction, prefix, pos_x, pos_y, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+	res, err := tx.Exec("INSERT INTO room_rows (name, sort_order, rack_count, default_u_height, aisle_direction, prefix, pos_x, pos_y, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		rr.Name, rr.SortOrder, len(snap.Racks), rr.DefaultUHeight, rr.AisleDirection, rr.Prefix, rr.PosX, rr.PosY, now, now)
 	if err != nil {
 		return nil, err
@@ -1086,9 +1191,10 @@ type LayoutRowPos struct {
 }
 
 type LayoutRackPos struct {
-	ID   int64   `json:"id"`
-	RelX float64 `json:"rel_x"`
-	RelY float64 `json:"rel_y"`
+	ID    int64   `json:"id"`
+	RowID int64   `json:"row_id,omitempty"`
+	RelX  float64 `json:"rel_x"`
+	RelY  float64 `json:"rel_y"`
 }
 
 type LayoutRackCreate struct {
@@ -1249,7 +1355,19 @@ func (r *Repository) ApplyLayout(a LayoutApply) error {
 		_, _ = tx.Exec("UPDATE room_rows SET pos_x = ?, pos_y = ?, updated_at = ? WHERE id = ?", p.PosX, p.PosY, now, p.ID)
 	}
 	for _, p := range a.RackPositions {
-		_, _ = tx.Exec("UPDATE racks SET rel_x = ?, rel_y = ?, updated_at = ? WHERE id = ?", p.RelX, p.RelY, now, p.ID)
+		if p.RowID > 0 {
+			var exists int
+			if err := tx.QueryRow("SELECT COUNT(*) FROM room_rows WHERE id = ?", p.RowID).Scan(&exists); err != nil || exists == 0 {
+				return fmt.Errorf("目标机排 %d 不存在", p.RowID)
+			}
+			if _, err := tx.Exec("UPDATE racks SET row_id = ?, rel_x = ?, rel_y = ?, updated_at = ? WHERE id = ?", p.RowID, p.RelX, p.RelY, now, p.ID); err != nil {
+				return err
+			}
+		} else {
+			if _, err := tx.Exec("UPDATE racks SET rel_x = ?, rel_y = ?, updated_at = ? WHERE id = ?", p.RelX, p.RelY, now, p.ID); err != nil {
+				return err
+			}
+		}
 	}
 
 	// 6) 同步机柜数量
@@ -1258,4 +1376,11 @@ func (r *Repository) ApplyLayout(a LayoutApply) error {
 	}
 
 	return tx.Commit()
+}
+
+func defaultStr(v, fallback string) string {
+	if v == "" {
+		return fallback
+	}
+	return v
 }

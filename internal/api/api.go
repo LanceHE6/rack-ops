@@ -637,7 +637,8 @@ func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 				BmcPort     int    `json:"bmc_port"`
 				BmcUser     string `json:"bmc_user"`
 				BmcPassword string `json:"bmc_password"`
-				SSHPort     int    `json:"ssh_port"`
+				TerminalProtocol string `json:"terminal_protocol"`
+				SSHPort          int    `json:"ssh_port"`
 				SSHUser     string `json:"ssh_user"`
 				SSHAuthType string `json:"ssh_auth_type"`
 				SSHSecret   string `json:"ssh_secret"`
@@ -674,7 +675,8 @@ func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 				BmcPort:         req.Credential.BmcPort,
 				BmcUser:         req.Credential.BmcUser,
 				BmcPasswordMask: req.Credential.BmcPassword,
-				SSHPort:         req.Credential.SSHPort,
+				TerminalProtocol: req.Credential.TerminalProtocol,
+				SSHPort:          req.Credential.SSHPort,
 				SSHUser:         req.Credential.SSHUser,
 				SSHAuthType:     req.Credential.SSHAuthType,
 				SSHSecretMask:   req.Credential.SSHSecret,
@@ -825,7 +827,8 @@ func (s *Server) handleDeviceDetail(w http.ResponseWriter, r *http.Request) {
 				BmcPort     int    `json:"bmc_port"`
 				BmcUser     string `json:"bmc_user"`
 				BmcPassword string `json:"bmc_password"`
-				SSHPort     int    `json:"ssh_port"`
+				TerminalProtocol string `json:"terminal_protocol"`
+				SSHPort          int    `json:"ssh_port"`
 				SSHUser     string `json:"ssh_user"`
 				SSHAuthType string `json:"ssh_auth_type"`
 				SSHSecret   string `json:"ssh_secret"`
@@ -860,7 +863,8 @@ func (s *Server) handleDeviceDetail(w http.ResponseWriter, r *http.Request) {
 				BmcPort:         req.Credential.BmcPort,
 				BmcUser:         req.Credential.BmcUser,
 				BmcPasswordMask: req.Credential.BmcPassword,
-				SSHPort:         req.Credential.SSHPort,
+				TerminalProtocol: req.Credential.TerminalProtocol,
+				SSHPort:          req.Credential.SSHPort,
 				SSHUser:         req.Credential.SSHUser,
 				SSHAuthType:     req.Credential.SSHAuthType,
 				SSHSecretMask:   req.Credential.SSHSecret,
@@ -947,29 +951,89 @@ func (s *Server) handleTriggerCollect(w http.ResponseWriter, r *http.Request) {
 }
 
 // Audit Log Handlers
+func parseAuditTimeParam(raw string, isEnd bool) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", nil
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t.In(time.Local).Format("2006-01-02 15:04:05"), nil
+		}
+	}
+	for _, layout := range []string{"2006-01-02T15:04:05", "2006-01-02 15:04:05"} {
+		if t, err := time.ParseInLocation(layout, s, time.Local); err == nil {
+			return t.Format("2006-01-02 15:04:05"), nil
+		}
+	}
+	for _, layout := range []string{"2006-01-02T15:04", "2006-01-02 15:04"} {
+		if t, err := time.ParseInLocation(layout, s, time.Local); err == nil {
+			if isEnd {
+				t = t.Add(59 * time.Second)
+			}
+			return t.Format("2006-01-02 15:04:05"), nil
+		}
+	}
+	if t, err := time.ParseInLocation("2006-01-02", s, time.Local); err == nil {
+		if isEnd {
+			t = t.Add(23*time.Hour + 59*time.Minute + 59*time.Second)
+		}
+		return t.Format("2006-01-02 15:04:05"), nil
+	}
+	return "", http.ErrNotSupported
+}
+
 func (s *Server) handleListAuditLogs(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
 	limit := 50
 	offset := 0
-	if lStr := r.URL.Query().Get("limit"); lStr != "" {
+	if lStr := q.Get("limit"); lStr != "" {
 		if l, err := strconv.Atoi(lStr); err == nil && l > 0 {
 			limit = l
 		}
 	}
-	if oStr := r.URL.Query().Get("offset"); oStr != "" {
+	if oStr := q.Get("offset"); oStr != "" {
 		if o, err := strconv.Atoi(oStr); err == nil && o >= 0 {
 			offset = o
 		}
 	}
-	logs, total, err := s.repo.ListAuditLogs(limit, offset)
+
+	startTime, err := parseAuditTimeParam(q.Get("start_time"), false)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid start_time format")
+		return
+	}
+	endTime, err := parseAuditTimeParam(q.Get("end_time"), true)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid end_time format")
+		return
+	}
+
+	filter := repository.AuditLogFilter{
+		Keyword:    q.Get("q"),
+		Action:     q.Get("action"),
+		TargetType: q.Get("target_type"),
+		Status:     q.Get("status"),
+		StartTime:  startTime,
+		EndTime:    endTime,
+	}
+	logs, total, err := s.repo.ListAuditLogs(limit, offset, filter)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	actions, targetTypes, err := s.repo.ListAuditLogFacets()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"items":  logs,
-		"total":  total,
-		"limit":  limit,
-		"offset": offset,
+		"items":        logs,
+		"total":        total,
+		"limit":        limit,
+		"offset":       offset,
+		"actions":      actions,
+		"target_types": targetTypes,
 	})
 }
 

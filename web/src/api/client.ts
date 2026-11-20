@@ -194,8 +194,37 @@ export const api = {
     }),
 
   // Audit Logs
-  getAuditLogs: (limit = 50, offset = 0) =>
-    request<{ items: AuditLog[]; total: number; limit: number; offset: number }>(`/api/v1/audit-logs?limit=${limit}&offset=${offset}`),
+  getAuditLogs: (
+    limit = 50,
+    offset = 0,
+    query?: {
+      q?: string;
+      action?: string;
+      target_type?: string;
+      status?: string;
+      start_time?: string;
+      end_time?: string;
+    }
+  ) => {
+    const params = new URLSearchParams({
+      limit: String(limit),
+      offset: String(offset),
+    });
+    if (query?.q) params.set('q', query.q);
+    if (query?.action) params.set('action', query.action);
+    if (query?.target_type) params.set('target_type', query.target_type);
+    if (query?.status) params.set('status', query.status);
+    if (query?.start_time) params.set('start_time', query.start_time);
+    if (query?.end_time) params.set('end_time', query.end_time);
+    return request<{
+      items: AuditLog[];
+      total: number;
+      limit: number;
+      offset: number;
+      actions?: string[];
+      target_types?: string[];
+    }>(`/api/v1/audit-logs?${params.toString()}`);
+  },
 
   // Users
   getUsers: () => request<User[]>('/api/v1/users'),

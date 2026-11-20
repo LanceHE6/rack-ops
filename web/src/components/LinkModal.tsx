@@ -183,25 +183,38 @@ export function LinkModal({ isOpen, port, deviceName, onClose, onSaved }: Props)
                     </button>
                   </div>
                   <div className="text-[11px] text-slate-500">
-                    空闲 {free.length} 个 / 共 {peerPorts.length} 个（已占用 {busy} 个已隐藏）
+                    空闲 {free.length} 个 / 已占用 {busy} 个 / 共 {peerPorts.length} 个
                   </div>
                   <div className="grid grid-cols-4 gap-1.5 max-h-52 overflow-y-auto">
-                    {free.map((p) => (
-                      <button
-                        key={p.id}
-                        onClick={() => setPeerPortId(p.id)}
-                        className={`px-2 py-1 rounded border text-[11px] font-mono transition ${
-                          peerPortId === p.id
-                            ? 'border-sky-400 bg-sky-600/20 text-sky-200'
-                            : 'border-slate-700 bg-slate-800/70 text-slate-300 hover:bg-slate-700'
-                        }`}
-                        title={`${p.name} · ${p.kind} ${SPEED_TEXT(p.speed_mbps)}`}
-                      >
-                        <span className="block truncate">{p.name}</span>
-                        <span className="block text-[10px] text-slate-500">{SPEED_TEXT(p.speed_mbps)}</span>
-                      </button>
-                    ))}
-                    {free.length === 0 && <span className="text-[11px] text-slate-500 col-span-4">该设备没有空闲端口</span>}
+                    {[...free, ...peerPorts.filter((p) => Boolean(p.link))].map((p) => {
+                      const occupied = Boolean(p.link);
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          disabled={occupied}
+                          onClick={() => !occupied && setPeerPortId(p.id)}
+                          className={`px-2 py-1 rounded border text-[11px] font-mono transition ${
+                            occupied
+                              ? 'border-slate-800 bg-slate-900/50 text-slate-600 opacity-50 cursor-not-allowed'
+                              : peerPortId === p.id
+                              ? 'border-sky-400 bg-sky-600/20 text-sky-200'
+                              : 'border-slate-700 bg-slate-800/70 text-slate-300 hover:bg-slate-700'
+                          }`}
+                          title={
+                            occupied
+                              ? `${p.name} · 已占用${p.link?.peer_device_name ? ` → ${p.link.peer_device_name}` : p.link?.peer_external ? ` → ${p.link.peer_external}` : ''}`
+                              : `${p.name} · ${p.kind} ${SPEED_TEXT(p.speed_mbps)}`
+                          }
+                        >
+                          <span className="block truncate">{p.name}</span>
+                          <span className="block text-[10px] text-slate-500">
+                            {occupied ? '已占用' : SPEED_TEXT(p.speed_mbps)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                    {peerPorts.length === 0 && <span className="text-[11px] text-slate-500 col-span-4">该设备暂无端口</span>}
                   </div>
                   {skipped && <span className="text-[11px] text-amber-400">提示：只列出空闲端口</span>}
                 </div>
@@ -220,6 +233,7 @@ export function LinkModal({ isOpen, port, deviceName, onClose, onSaved }: Props)
 
           <div className="grid grid-cols-3 gap-2">
             <Select
+                  disableAnimation
               size="sm"
               label="线缆类型"
               selectedKeys={[cableKind]}
@@ -248,6 +262,7 @@ export function LinkModal({ isOpen, port, deviceName, onClose, onSaved }: Props)
             />
           </div>
           <Select
+                  disableAnimation
             size="sm"
             label="链路状态"
             selectedKeys={[status]}

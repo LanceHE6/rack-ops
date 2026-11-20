@@ -108,6 +108,7 @@ func createTables(db *sql.DB) error {
 		bmc_user TEXT NOT NULL DEFAULT '',
 		bmc_password_enc TEXT NOT NULL DEFAULT '',
 		bmc_insecure_tls INTEGER NOT NULL DEFAULT 1,
+		terminal_protocol TEXT NOT NULL DEFAULT 'ssh',
 		ssh_port INTEGER NOT NULL DEFAULT 22,
 		ssh_user TEXT NOT NULL DEFAULT 'root',
 		ssh_auth_type TEXT NOT NULL DEFAULT 'password',
@@ -267,6 +268,9 @@ func migrateSchema(db *sql.DB) error {
 		return err
 	}
 
+	if err := addColumn("device_credentials", "terminal_protocol", "TEXT NOT NULL DEFAULT 'ssh'"); err != nil {
+		return err
+	}
 	if err := addColumn("room_rows", "pos_x", "REAL NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}

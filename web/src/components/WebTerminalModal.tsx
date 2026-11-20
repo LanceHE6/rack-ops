@@ -11,9 +11,10 @@ interface Props {
   deviceId: number;
   deviceName: string;
   ip: string;
+  protocol?: string;
 }
 
-export function WebTerminalModal({ isOpen, onClose, deviceId, deviceName, ip }: Props) {
+export function WebTerminalModal({ isOpen, onClose, deviceId, deviceName, ip, protocol: termProtocol }: Props) {
   const terminalRef = useRef<HTMLDivElement>(null);
   const xtermInstance = useRef<Terminal | null>(null);
   const fitAddon = useRef<FitAddon | null>(null);
@@ -48,7 +49,8 @@ export function WebTerminalModal({ isOpen, onClose, deviceId, deviceName, ip }: 
     const endpoint = '/api/v1/console/webssh';
     const wsUrl = `${protocol}//${host}${endpoint}?device_id=${deviceId}&token=${token}&cols=${term.cols}&rows=${term.rows}`;
 
-    term.writeln(`\x1b[36m[RackOps] 正在建立与 ${deviceName} (${ip}) 的 SSH 会话...\x1b[0m\r\n`);
+    const protoLabel = (termProtocol || 'ssh').toUpperCase();
+    term.writeln(`\x1b[36m[RackOps] 正在建立与 ${deviceName} (${ip}) 的 ${protoLabel} 会话...\x1b[0m\r\n`);
 
     const ws = new WebSocket(wsUrl);
     wsRef.current = ws;

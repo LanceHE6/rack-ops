@@ -111,6 +111,7 @@ export function PortEditModal({ isOpen, deviceId, port, nextSeq, onClose, onSave
           />
           <div className="grid grid-cols-2 gap-2">
             <Select
+                  disableAnimation
               size="sm"
               label="接口类型"
               selectedKeys={[kind]}
@@ -122,6 +123,7 @@ export function PortEditModal({ isOpen, deviceId, port, nextSeq, onClose, onSave
               ))}
             </Select>
             <Select
+                  disableAnimation
               size="sm"
               label="速率"
               selectedKeys={[speed]}
@@ -133,6 +135,7 @@ export function PortEditModal({ isOpen, deviceId, port, nextSeq, onClose, onSave
               ))}
             </Select>
             <Select
+                  disableAnimation
               size="sm"
               label="介质"
               selectedKeys={[media]}
