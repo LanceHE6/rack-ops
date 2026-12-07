@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Button, Input, Select, SelectItem,
 } from '@heroui/react';
 import { api } from '../api/client';
-import { DevicePort } from '../types';
+import { Device, DevicePort } from '../types';
+import { resolveServerRearLayout } from '../three/serverLayouts';
 
 const KIND_OPTIONS = [
   { key: 'rj45', label: 'RJ45 电口' },
@@ -26,6 +27,7 @@ const MEDIA_OPTIONS = [
 interface Props {
   isOpen: boolean;
   deviceId: number;
+  device?: Device | null;
   port: DevicePort | null;   // null = 新增
   nextSeq: number;
   onClose: () => void;
@@ -33,15 +35,35 @@ interface Props {
 }
 
 /** 端口新增/编辑弹窗 */
-export function PortEditModal({ isOpen, deviceId, port, nextSeq, onClose, onSaved }: Props) {
+export function PortEditModal({ isOpen, deviceId, device, port, nextSeq, onClose, onSaved }: Props) {
   const [name, setName] = useState('');
   const [kind, setKind] = useState('rj45');
   const [speed, setSpeed] = useState('1000');
   const [media, setMedia] = useState('copper');
   const [seq, setSeq] = useState('1');
+  const [slot, setSlot] = useState('');
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  const isStorage = device?.type === 'storage';
+  const layout = useMemo(
+    () => (device?.type === 'server' || isStorage ? resolveServerRearLayout(device) : null),
+    [device, isStorage]
+  );
+
+  const isEditingBmc = Boolean(
+    port && device?.type === 'server' && (port.slot === 'BMC' || port.name.trim().toUpperCase() === 'BMC')
+  );
+  const isEditingSwitchMgmt = Boolean(
+    port && device?.type === 'switch' && (port.slot === 'MGMT' || port.name.trim().toUpperCase() === 'MGMT')
+  );
+  const isLockedMgmt = isEditingBmc || isEditingSwitchMgmt;
+
+  const selectableSlots = useMemo(
+    () => (layout ? layout.slots.filter((sl) => isStorage || isEditingBmc || sl.kind !== 'bmc') : []),
+    [layout, isStorage, isEditingBmc]
+  );
 
   useEffect(() => {
     if (!isOpen) return;
@@ -51,6 +73,7 @@ export function PortEditModal({ isOpen, deviceId, port, nextSeq, onClose, onSave
       setSpeed(String(port.speed_mbps || 0));
       setMedia(port.media || 'copper');
       setSeq(String(port.seq || 1));
+      setSlot(port.slot || '');
       setNote(port.note || '');
     } else {
       setName('');
@@ -58,6 +81,7 @@ export function PortEditModal({ isOpen, deviceId, port, nextSeq, onClose, onSave
       setSpeed('1000');
       setMedia('copper');
       setSeq(String(nextSeq));
+      setSlot('');
       setNote('');
     }
     setError('');
@@ -77,6 +101,7 @@ export function PortEditModal({ isOpen, deviceId, port, nextSeq, onClose, onSave
         speed_mbps: Number(speed) || 0,
         media,
         seq: Number(seq) || 0,
+        slot: isEditingBmc ? 'BMC' : isEditingSwitchMgmt ? 'MGMT' : slot || '',
         note: note.trim(),
       };
       if (port) {
@@ -105,13 +130,14 @@ export function PortEditModal({ isOpen, deviceId, port, nextSeq, onClose, onSave
             label="端口名"
             placeholder="如 GE1 / eth0 / SFP+1"
             value={name}
+            isDisabled={isLockedMgmt}
             onValueChange={setName}
             classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
             isRequired
           />
           <div className="grid grid-cols-2 gap-2">
             <Select
-                  disableAnimation
+              disableAnimation
               size="sm"
               label="接口类型"
               selectedKeys={[kind]}
@@ -123,7 +149,7 @@ export function PortEditModal({ isOpen, deviceId, port, nextSeq, onClose, onSave
               ))}
             </Select>
             <Select
-                  disableAnimation
+              disableAnimation
               size="sm"
               label="速率"
               selectedKeys={[speed]}
@@ -135,7 +161,7 @@ export function PortEditModal({ isOpen, deviceId, port, nextSeq, onClose, onSave
               ))}
             </Select>
             <Select
-                  disableAnimation
+              disableAnimation
               size="sm"
               label="介质"
               selectedKeys={[media]}
@@ -156,6 +182,24 @@ export function PortEditModal({ isOpen, deviceId, port, nextSeq, onClose, onSave
               classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
             />
           </div>
+          {layout && (
+            <Select
+              disableAnimation
+              size="sm"
+              label="物理卡槽位置"
+              isDisabled={isEditingBmc}
+              selectedKeys={[selectableSlots.some((s) => s.id === slot) ? slot : '__auto__']}
+              onChange={(e) => setSlot(e.target.value === '__auto__' ? '' : e.target.value)}
+              classNames={{ trigger: 'bg-slate-800 border-slate-700' }}
+            >
+              {[
+                <SelectItem key="__auto__">自动排布（不指定物理槽位）</SelectItem>,
+                ...selectableSlots.map((sl) => (
+                  <SelectItem key={sl.id}>{sl.label}</SelectItem>
+                )),
+              ]}
+            </Select>
+          )}
           <Input
             size="sm"
             label="备注"
@@ -166,12 +210,8 @@ export function PortEditModal({ isOpen, deviceId, port, nextSeq, onClose, onSave
           {error && <p className="text-xs text-rose-400">{error}</p>}
         </ModalBody>
         <ModalFooter className="gap-2">
-          <Button size="sm" variant="light" onPress={onClose}>
-            取消
-          </Button>
-          <Button size="sm" color="primary" isLoading={saving} onPress={submit}>
-            保存
-          </Button>
+          <Button size="sm" variant="light" onPress={onClose}>取消</Button>
+          <Button size="sm" color="primary" isLoading={saving} onPress={submit}>保存</Button>
         </ModalFooter>
       </ModalContent>
     </Modal>

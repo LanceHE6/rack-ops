@@ -12,9 +12,10 @@ interface Props {
   deviceName: string;
   ip: string;
   protocol?: string;
+  target?: 'sp1' | 'sp2';
 }
 
-export function WebTerminalModal({ isOpen, onClose, deviceId, deviceName, ip, protocol: termProtocol }: Props) {
+export function WebTerminalModal({ isOpen, onClose, deviceId, deviceName, ip, protocol: termProtocol, target }: Props) {
   const terminalRef = useRef<HTMLDivElement>(null);
   const xtermInstance = useRef<Terminal | null>(null);
   const fitAddon = useRef<FitAddon | null>(null);
@@ -47,7 +48,8 @@ export function WebTerminalModal({ isOpen, onClose, deviceId, deviceName, ip, pr
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const host = window.location.host;
     const endpoint = '/api/v1/console/webssh';
-    const wsUrl = `${protocol}//${host}${endpoint}?device_id=${deviceId}&token=${token}&cols=${term.cols}&rows=${term.rows}`;
+    const targetParam = target ? `&target=${encodeURIComponent(target)}` : '';
+    const wsUrl = `${protocol}//${host}${endpoint}?device_id=${deviceId}&token=${token}&cols=${term.cols}&rows=${term.rows}${targetParam}`;
 
     const protoLabel = (termProtocol || 'ssh').toUpperCase();
     term.writeln(`\x1b[36m[RackOps] 正在建立与 ${deviceName} (${ip}) 的 ${protoLabel} 会话...\x1b[0m\r\n`);

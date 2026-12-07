@@ -1,4 +1,16 @@
-import { User, RoomRow, Rack, Device, AuditLog, LayoutApplyPayload, Tag, DevicePort, CablingLinkRow, PortSummaryEntry, PortGeom } from '../types';
+import { User, RoomRow, Rack, Device, AuditLog, LayoutApplyPayload, Tag, DevicePort, CablingLinkRow,
+  DiscoverLinksResponse,
+  ApplyDiscoveredResult,
+  IgnoredAlert,
+  ResolvedAlert, PortSummaryEntry, PortGeom, DeviceLinkAction, MoveDeviceResult, PortReadinessSummary, SyncDevicePortsResult } from '../types';
+import type {
+  LayoutMode,
+  NetworkTopologyQueryParams,
+  NetworkTopologyResponse,
+  ResetNetworkTopologyLayoutResponse,
+  SaveNetworkTopologyLayoutRequest,
+  SaveNetworkTopologyLayoutResponse,
+} from '../types/networkTopology';
 
 const TOKEN_KEY = 'rackops_jwt_token';
 
@@ -115,18 +127,37 @@ export const api = {
   listPorts: (deviceId: number) => request<DevicePort[]>(`/api/v1/devices/${deviceId}/ports`),
   addCard: (deviceId: number, body: {
     name: string; kind: string; speed_mbps: number; media: string;
-    count: number; seq_start: number; naming: string; note: string;
+    count: number; seq_start: number; naming: string; slot?: string; note: string;
   }) => request<{ created: number; ports: string[] }>(`/api/v1/devices/${deviceId}/ports`, { method: 'POST', body: JSON.stringify({ card: body }) }),
+  assignPortsSlot: (deviceId: number, portIds: number[], slot: string) =>
+    request<{ updated: number }>(`/api/v1/devices/${deviceId}/ports`, { method: 'PUT', body: JSON.stringify({ port_ids: portIds, slot }) }),
+  updatePortCard: (
+    deviceId: number,
+    body: {
+      port_ids: number[];
+      adapter?: string;
+      kind?: string;
+      speed_mbps?: number;
+      media?: string;
+      slot?: string;
+    }
+  ) => request<{ updated: number }>(`/api/v1/devices/${deviceId}/ports`, { method: 'PUT', body: JSON.stringify(body) }),
   generatePorts: (deviceId: number) =>
     request<{ created: number }>(`/api/v1/devices/${deviceId}/ports`, { method: 'POST', body: JSON.stringify({ generate: true }) }),
-  createPort: (deviceId: number, body: { name: string; kind: string; speed_mbps: number; media: string; seq: number; note: string }) =>
+  createPort: (deviceId: number, body: { name: string; kind: string; speed_mbps: number; media: string; seq: number; slot?: string; note: string }) =>
     request<DevicePort>(`/api/v1/devices/${deviceId}/ports`, { method: 'POST', body: JSON.stringify(body) }),
-  updatePort: (portId: number, body: { name: string; kind: string; speed_mbps: number; media: string; seq: number; note: string }) =>
+  updatePort: (portId: number, body: { name: string; kind: string; speed_mbps: number; media: string; seq: number; slot?: string; note: string }) =>
     request<{ message: string }>(`/api/v1/ports/${portId}`, { method: 'PUT', body: JSON.stringify(body) }),
   deletePortsBatch: (deviceId: number, portIds: number[]) =>
     request<{ deleted: number }>(`/api/v1/devices/${deviceId}/ports`, { method: 'DELETE', body: JSON.stringify({ port_ids: portIds }) }),
   deletePort: (portId: number) => request<{ message: string }>(`/api/v1/ports/${portId}`, { method: 'DELETE' }),
   portSummary: () => request<Record<string, PortSummaryEntry>>('/api/v1/ports/summary'),
+  getPortReadiness: () => request<PortReadinessSummary>('/api/v1/ports/sync'),
+  syncDevicePorts: (body: { device_ids?: number[]; missing_only?: boolean }) =>
+    request<{ results: SyncDevicePortsResult[] }>('/api/v1/ports/sync', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   listPortTemplates: () => request<any[]>('/api/v1/port-templates'),
 
   listAllPorts: () => request<PortGeom[]>('/api/v1/ports/all'),
@@ -148,14 +179,89 @@ export const api = {
     cable_label: string;
     length_m?: number | null;
     status: string;
+    network_plane?: string;
+    vlan?: string;
     note: string;
   }) => request<any>('/api/v1/links', { method: 'POST', body: JSON.stringify(body) }),
-  updateLink: (id: number, body: any) =>
-    request<{ message: string }>(`/api/v1/links/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+  updateLink: (
+    id: number,
+    body: {
+      a_port_id?: number;
+      b_port_id?: number | null;
+      b_external?: string;
+      cable_kind: string;
+      cable_label: string;
+      length_m?: number | null;
+      status: string;
+      network_plane?: string;
+      vlan?: string;
+      note: string;
+    } | any
+  ) => request<{ message: string }>(`/api/v1/links/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   deleteLink: (id: number) => request<{ message: string }>(`/api/v1/links/${id}`, { method: 'DELETE' }),
+
+  // Network Topology
+  getNetworkTopology: (params: NetworkTopologyQueryParams = {}) => {
+    const qs = new URLSearchParams();
+    if (params.row_id) qs.set('row_id', String(params.row_id));
+    if (params.rack_id) qs.set('rack_id', String(params.rack_id));
+    if (params.device_type) qs.set('device_type', params.device_type);
+    if (params.subnet) qs.set('subnet', params.subnet);
+    if (params.network_plane) qs.set('network_plane', params.network_plane);
+    if (params.status) qs.set('status', params.status);
+    if (params.q) qs.set('q', params.q);
+    const q = qs.toString();
+    return request<NetworkTopologyResponse>(`/api/v1/network-topology${q ? `?${q}` : ''}`);
+  },
+  saveNetworkTopologyLayout: (body: SaveNetworkTopologyLayoutRequest) =>
+    request<SaveNetworkTopologyLayoutResponse>('/api/v1/network-topology/layout', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  resetNetworkTopologyLayout: (layoutMode?: LayoutMode) => {
+    const q = layoutMode ? `?layout_mode=${encodeURIComponent(layoutMode)}` : '';
+    return request<ResetNetworkTopologyLayoutResponse>(`/api/v1/network-topology/layout${q}`, {
+      method: 'DELETE',
+    });
+  },
+  discoverLinks: (deviceIds?: number[]) =>
+    request<DiscoverLinksResponse>('/api/v1/links/discover', {
+      method: 'POST',
+      body: JSON.stringify(deviceIds && deviceIds.length ? { device_ids: deviceIds } : {}),
+    }),
+  applyDiscoveredLinks: (
+    items: Array<{
+      a_port_id: number;
+      b_port_id: number;
+      cable_kind: string;
+      cable_label?: string;
+      note?: string;
+      replace_existing: boolean;
+    }>,
+    status = 'up'
+  ) =>
+    request<ApplyDiscoveredResult>('/api/v1/links/apply-discovered', {
+      method: 'POST',
+      body: JSON.stringify({ items, status }),
+    }),
+
+  listIgnoredAlerts: () => request<IgnoredAlert[]>('/api/v1/alerts/ignored'),
+  ignoreAlert: (body: { alert_key: string; severity: string; title: string; reason: string }) =>
+    request<{ message: string }>('/api/v1/alerts/ignore', { method: 'POST', body: JSON.stringify(body) }),
+  restoreAlert: (alertKey: string) =>
+    request<{ message: string }>(`/api/v1/alerts/ignore/${encodeURIComponent(alertKey)}`, { method: 'DELETE' }),
+  listResolvedAlerts: () => request<ResolvedAlert[]>('/api/v1/alerts/resolved'),
+  resolveAlert: (body: { alert_key: string; fingerprint: string; severity: string; title: string; reason: string }) =>
+    request<{ message: string }>('/api/v1/alerts/resolve', { method: 'POST', body: JSON.stringify(body) }),
+  unresolveAlert: (alertKey: string) =>
+    request<{ message: string }>(`/api/v1/alerts/resolve/${encodeURIComponent(alertKey)}`, { method: 'DELETE' }),
 
   getAllDevices: () => request<Device[]>('/api/v1/devices'),
   getDevice: (id: number) => request<Device>(`/api/v1/devices/${id}`),
+  getDeviceCredential: (id: number) =>
+    request<{ bmc_password: string; ssh_secret: string; sp_b_ssh_secret?: string }>(
+      `/api/v1/devices/${id}/credential`
+    ),
   createDevice: (body: unknown) =>
     request<Device>('/api/v1/devices', {
       method: 'POST',
@@ -180,6 +286,14 @@ export const api = {
   updateDevice: (id: number, body: unknown) =>
     request<{ message: string }>(`/api/v1/devices/${id}`, {
       method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  moveDevice: (
+    id: number,
+    body: { target_rack_id: number; target_start_u: number; link_action?: DeviceLinkAction }
+  ) =>
+    request<{ message: string; result: MoveDeviceResult }>(`/api/v1/devices/${id}/move`, {
+      method: 'POST',
       body: JSON.stringify(body),
     }),
   deleteDevice: (id: number) =>

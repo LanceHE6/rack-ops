@@ -5,6 +5,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Rack, Device } from '../types';
 import { Chip } from '@heroui/react';
 import { buildRackShell, buildDeviceModel, buildDeviceRails } from '../three/hardware';
+import { resolveServerRearLayout } from '../three/serverLayouts';
 import { typeColor, statusLedColor, hexColor } from '../three/colors';
 
 interface Props {
@@ -164,6 +165,7 @@ export function Rack3DView({ rack, selectedDeviceId, onSelectDevice }: Props) {
       const accent = typeColor(dev.type, light);
       const model = buildDeviceModel({
         type: dev.type,
+        rearLayout: dev.type === 'server' || dev.type === 'storage' ? resolveServerRearLayout(dev) : undefined,
         w: 0.4826,
         h: dh,
         d: devD,

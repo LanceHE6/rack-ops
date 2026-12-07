@@ -2,8 +2,10 @@ package api
 
 import (
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -103,11 +105,18 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("/api/v1/topology/racks/", authWrapper(http.HandlerFunc(s.handleRackDetail)))
 	mux.Handle("/api/v1/topology/layout/apply", authWrapper(http.HandlerFunc(s.handleLayoutApply)))
 
+	// 网络拓扑图
+	mux.Handle("/api/v1/network-topology", authWrapper(http.HandlerFunc(s.handleNetworkTopology)))
+	mux.Handle("/api/v1/network-topology/layout", authWrapper(http.HandlerFunc(s.handleNetworkTopologyLayout)))
+
 	// 网口与接线
 	mux.Handle("/api/v1/ports/summary", authWrapper(http.HandlerFunc(s.handlePortSummaries)))
 	mux.Handle("/api/v1/ports/all", authWrapper(http.HandlerFunc(s.handleAllPorts)))
+	mux.Handle("/api/v1/ports/sync", authWrapper(http.HandlerFunc(s.handleSyncPorts)))
 	mux.Handle("/api/v1/ports/", authWrapper(http.HandlerFunc(s.handlePortDetail)))
 	mux.Handle("/api/v1/port-templates", authWrapper(http.HandlerFunc(s.handlePortTemplates)))
+	mux.Handle("/api/v1/links/discover", authWrapper(http.HandlerFunc(s.handleDiscoverLinks)))
+	mux.Handle("/api/v1/links/apply-discovered", authWrapper(http.HandlerFunc(s.handleApplyDiscoveredLinks)))
 	mux.Handle("/api/v1/links", authWrapper(http.HandlerFunc(s.handleLinks)))
 	mux.Handle("/api/v1/links/", authWrapper(http.HandlerFunc(s.handleLinkDetail)))
 
@@ -123,6 +132,9 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	// 标签列表（所有登录用户可读）
 	mux.Handle("/api/v1/tags", authWrapper(http.HandlerFunc(s.handleTags)))
 
+	mux.Handle("/api/v1/alerts/ignored", authWrapper(http.HandlerFunc(s.handleListIgnoredAlerts)))
+	mux.Handle("/api/v1/alerts/resolved", authWrapper(http.HandlerFunc(s.handleListResolvedAlerts)))
+
 	// 审计日志
 	mux.Handle("/api/v1/audit-logs", authWrapper(http.HandlerFunc(s.handleListAuditLogs)))
 
@@ -131,6 +143,10 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("/api/v1/users", authWrapper(adminWrapper(http.HandlerFunc(s.handleUsers))))
 	mux.Handle("/api/v1/users/", authWrapper(adminWrapper(http.HandlerFunc(s.handleUserDetail))))
 	mux.Handle("/api/v1/tags/", authWrapper(adminWrapper(http.HandlerFunc(s.handleTagDetail))))
+	mux.Handle("/api/v1/alerts/ignore", authWrapper(adminWrapper(http.HandlerFunc(s.handleIgnoreAlert))))
+	mux.Handle("/api/v1/alerts/ignore/", authWrapper(adminWrapper(http.HandlerFunc(s.handleRestoreAlert))))
+	mux.Handle("/api/v1/alerts/resolve", authWrapper(adminWrapper(http.HandlerFunc(s.handleResolveAlert))))
+	mux.Handle("/api/v1/alerts/resolve/", authWrapper(adminWrapper(http.HandlerFunc(s.handleUnresolveAlert))))
 }
 
 // 统一 JSON 返回工具
@@ -621,6 +637,7 @@ func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 			UHeight      int              `json:"u_height"`
 			Type         model.DeviceType `json:"type"`
 			SubBrand     string           `json:"sub_brand"`
+			RearLayout   string           `json:"rear_layout"`
 			Name         string           `json:"name"`
 			Hostname     string           `json:"hostname"`
 			AssetTag     string           `json:"asset_tag"`
@@ -628,20 +645,27 @@ func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 			Model        string           `json:"model"`
 			SerialNumber string           `json:"serial_number"`
 			MgmtIP       string           `json:"mgmt_ip"`
+			SpBIP        string           `json:"sp_b_ip"`
 			BmcIP        string           `json:"bmc_ip"`
 			Notes        string           `json:"notes"`
 			Owner        string           `json:"owner"`
 			TagIDs       *[]int64         `json:"tag_ids"`
 			Credential   *struct {
-				BmcProtocol string `json:"bmc_protocol"`
-				BmcPort     int    `json:"bmc_port"`
-				BmcUser     string `json:"bmc_user"`
-				BmcPassword string `json:"bmc_password"`
-				TerminalProtocol string `json:"terminal_protocol"`
-				SSHPort          int    `json:"ssh_port"`
-				SSHUser     string `json:"ssh_user"`
-				SSHAuthType string `json:"ssh_auth_type"`
-				SSHSecret   string `json:"ssh_secret"`
+				BmcProtocol       string `json:"bmc_protocol"`
+				BmcPort           int    `json:"bmc_port"`
+				BmcUser           string `json:"bmc_user"`
+				BmcPassword       string `json:"bmc_password"`
+				ClearBmcPassword  bool   `json:"clear_bmc_password"`
+				TerminalProtocol  string `json:"terminal_protocol"`
+				SSHPort           int    `json:"ssh_port"`
+				SSHUser           string `json:"ssh_user"`
+				SSHAuthType       string `json:"ssh_auth_type"`
+				SSHSecret         string `json:"ssh_secret"`
+				ClearSSHSecret    bool   `json:"clear_ssh_secret"`
+				SpBSSHPort        int    `json:"sp_b_ssh_port"`
+				SpBSSHUser        string `json:"sp_b_ssh_user"`
+				SpBSSHSecret      string `json:"sp_b_ssh_secret"`
+				ClearSpBSSHSecret bool   `json:"clear_sp_b_ssh_secret"`
 			} `json:"credential"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -657,6 +681,7 @@ func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 			UHeight:      req.UHeight,
 			Type:         req.Type,
 			SubBrand:     req.SubBrand,
+			RearLayout:   req.RearLayout,
 			Name:         req.Name,
 			Hostname:     req.Hostname,
 			AssetTag:     req.AssetTag,
@@ -664,6 +689,7 @@ func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 			Model:        req.Model,
 			SerialNumber: req.SerialNumber,
 			MgmtIP:       req.MgmtIP,
+			SpBIP:        req.SpBIP,
 			BmcIP:        req.BmcIP,
 			Notes:        req.Notes,
 			Owner:        req.Owner,
@@ -671,15 +697,19 @@ func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 		var cred *model.DeviceCredential
 		if req.Credential != nil {
 			cred = &model.DeviceCredential{
-				BmcProtocol:     req.Credential.BmcProtocol,
-				BmcPort:         req.Credential.BmcPort,
-				BmcUser:         req.Credential.BmcUser,
-				BmcPasswordMask: req.Credential.BmcPassword,
-				TerminalProtocol: req.Credential.TerminalProtocol,
-				SSHPort:          req.Credential.SSHPort,
-				SSHUser:         req.Credential.SSHUser,
-				SSHAuthType:     req.Credential.SSHAuthType,
-				SSHSecretMask:   req.Credential.SSHSecret,
+				BmcProtocol:       req.Credential.BmcProtocol,
+				BmcPort:           req.Credential.BmcPort,
+				BmcUser:           req.Credential.BmcUser,
+				BmcPasswordMask:   req.Credential.BmcPassword,
+				TerminalProtocol:  req.Credential.TerminalProtocol,
+				SSHPort:           req.Credential.SSHPort,
+				SSHUser:           req.Credential.SSHUser,
+				SSHAuthType:       req.Credential.SSHAuthType,
+				SSHSecretMask:     req.Credential.SSHSecret,
+				SpBSSHPort:        req.Credential.SpBSSHPort,
+				SpBSSHUser:        req.Credential.SpBSSHUser,
+				SpBSSHSecretMask:  req.Credential.SpBSSHSecret,
+				ClearSpBSSHSecret: req.Credential.ClearSpBSSHSecret,
 			}
 		}
 
@@ -695,6 +725,17 @@ func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
+		if req.Credential != nil {
+			if req.Credential.BmcPassword != "" {
+				req.Credential.BmcPassword = "******"
+			}
+			if req.Credential.SSHSecret != "" {
+				req.Credential.SSHSecret = "******"
+			}
+			if req.Credential.SpBSSHSecret != "" {
+				req.Credential.SpBSSHSecret = "******"
+			}
+		}
 		s.auditor.Log(r, "device_create", "device", created.ID, created.Name, req, "success")
 		// 异步触发一次即时探测
 		go func(id int64) {
@@ -790,6 +831,44 @@ func (s *Server) handleDeviceDetail(w http.ResponseWriter, r *http.Request) {
 		s.handleDevicePorts(w, r, deviceID)
 		return
 	}
+	// /devices/{id}/move
+	if len(parts) > 1 && parts[1] == "move" {
+		s.handleDeviceMove(w, r, deviceID)
+		return
+	}
+	// /devices/{id}/credential (限 admin 读取明文凭据，用于编辑弹窗回显与原密码修改)
+	if len(parts) > 1 && parts[1] == "credential" {
+		if r.Method != http.MethodGet {
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		if !s.requireAdmin(w, r) {
+			return
+		}
+		if _, err := s.repo.GetDeviceByID(deviceID); err != nil {
+			writeError(w, http.StatusNotFound, "device not found")
+			return
+		}
+		_, bmcPass, sshSecret, spBSSHSecret, err := s.repo.GetDecryptedDeviceCredentialFull(deviceID)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				writeJSON(w, http.StatusOK, map[string]string{
+					"bmc_password":    "",
+					"ssh_secret":      "",
+					"sp_b_ssh_secret": "",
+				})
+				return
+			}
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{
+			"bmc_password":    bmcPass,
+			"ssh_secret":      sshSecret,
+			"sp_b_ssh_secret": spBSSHSecret,
+		})
+		return
+	}
 
 	switch r.Method {
 	case http.MethodGet:
@@ -811,6 +890,7 @@ func (s *Server) handleDeviceDetail(w http.ResponseWriter, r *http.Request) {
 			UHeight      int              `json:"u_height"`
 			Type         model.DeviceType `json:"type"`
 			SubBrand     string           `json:"sub_brand"`
+			RearLayout   string           `json:"rear_layout"`
 			Name         string           `json:"name"`
 			Hostname     string           `json:"hostname"`
 			AssetTag     string           `json:"asset_tag"`
@@ -818,20 +898,27 @@ func (s *Server) handleDeviceDetail(w http.ResponseWriter, r *http.Request) {
 			Model        string           `json:"model"`
 			SerialNumber string           `json:"serial_number"`
 			MgmtIP       string           `json:"mgmt_ip"`
+			SpBIP        string           `json:"sp_b_ip"`
 			BmcIP        string           `json:"bmc_ip"`
 			Notes        string           `json:"notes"`
 			Owner        string           `json:"owner"`
 			TagIDs       *[]int64         `json:"tag_ids"`
 			Credential   *struct {
-				BmcProtocol string `json:"bmc_protocol"`
-				BmcPort     int    `json:"bmc_port"`
-				BmcUser     string `json:"bmc_user"`
-				BmcPassword string `json:"bmc_password"`
-				TerminalProtocol string `json:"terminal_protocol"`
-				SSHPort          int    `json:"ssh_port"`
-				SSHUser     string `json:"ssh_user"`
-				SSHAuthType string `json:"ssh_auth_type"`
-				SSHSecret   string `json:"ssh_secret"`
+				BmcProtocol       string `json:"bmc_protocol"`
+				BmcPort           int    `json:"bmc_port"`
+				BmcUser           string `json:"bmc_user"`
+				BmcPassword       string `json:"bmc_password"`
+				ClearBmcPassword  bool   `json:"clear_bmc_password"`
+				TerminalProtocol  string `json:"terminal_protocol"`
+				SSHPort           int    `json:"ssh_port"`
+				SSHUser           string `json:"ssh_user"`
+				SSHAuthType       string `json:"ssh_auth_type"`
+				SSHSecret         string `json:"ssh_secret"`
+				ClearSSHSecret    bool   `json:"clear_ssh_secret"`
+				SpBSSHPort        int    `json:"sp_b_ssh_port"`
+				SpBSSHUser        string `json:"sp_b_ssh_user"`
+				SpBSSHSecret      string `json:"sp_b_ssh_secret"`
+				ClearSpBSSHSecret bool   `json:"clear_sp_b_ssh_secret"`
 			} `json:"credential"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -845,6 +932,7 @@ func (s *Server) handleDeviceDetail(w http.ResponseWriter, r *http.Request) {
 			UHeight:      req.UHeight,
 			Type:         req.Type,
 			SubBrand:     req.SubBrand,
+			RearLayout:   req.RearLayout,
 			Name:         req.Name,
 			Hostname:     req.Hostname,
 			AssetTag:     req.AssetTag,
@@ -852,6 +940,7 @@ func (s *Server) handleDeviceDetail(w http.ResponseWriter, r *http.Request) {
 			Model:        req.Model,
 			SerialNumber: req.SerialNumber,
 			MgmtIP:       req.MgmtIP,
+			SpBIP:        req.SpBIP,
 			BmcIP:        req.BmcIP,
 			Notes:        req.Notes,
 			Owner:        req.Owner,
@@ -859,15 +948,21 @@ func (s *Server) handleDeviceDetail(w http.ResponseWriter, r *http.Request) {
 		var cred *model.DeviceCredential
 		if req.Credential != nil {
 			cred = &model.DeviceCredential{
-				BmcProtocol:     req.Credential.BmcProtocol,
-				BmcPort:         req.Credential.BmcPort,
-				BmcUser:         req.Credential.BmcUser,
-				BmcPasswordMask: req.Credential.BmcPassword,
-				TerminalProtocol: req.Credential.TerminalProtocol,
-				SSHPort:          req.Credential.SSHPort,
-				SSHUser:         req.Credential.SSHUser,
-				SSHAuthType:     req.Credential.SSHAuthType,
-				SSHSecretMask:   req.Credential.SSHSecret,
+				BmcProtocol:       req.Credential.BmcProtocol,
+				BmcPort:           req.Credential.BmcPort,
+				BmcUser:           req.Credential.BmcUser,
+				BmcPasswordMask:   req.Credential.BmcPassword,
+				ClearBmcPassword:  req.Credential.ClearBmcPassword,
+				TerminalProtocol:  req.Credential.TerminalProtocol,
+				SSHPort:           req.Credential.SSHPort,
+				SSHUser:           req.Credential.SSHUser,
+				SSHAuthType:       req.Credential.SSHAuthType,
+				SSHSecretMask:     req.Credential.SSHSecret,
+				ClearSSHSecret:    req.Credential.ClearSSHSecret,
+				SpBSSHPort:        req.Credential.SpBSSHPort,
+				SpBSSHUser:        req.Credential.SpBSSHUser,
+				SpBSSHSecretMask:  req.Credential.SpBSSHSecret,
+				ClearSpBSSHSecret: req.Credential.ClearSpBSSHSecret,
 			}
 		}
 		if err := s.repo.UpdateDevice(dev, cred); err != nil {
@@ -878,6 +973,17 @@ func (s *Server) handleDeviceDetail(w http.ResponseWriter, r *http.Request) {
 			if err := s.repo.SetDeviceTags(deviceID, *req.TagIDs); err != nil {
 				writeError(w, http.StatusBadRequest, err.Error())
 				return
+			}
+		}
+		if req.Credential != nil {
+			if req.Credential.BmcPassword != "" {
+				req.Credential.BmcPassword = "******"
+			}
+			if req.Credential.SSHSecret != "" {
+				req.Credential.SSHSecret = "******"
+			}
+			if req.Credential.SpBSSHSecret != "" {
+				req.Credential.SpBSSHSecret = "******"
 			}
 		}
 		s.auditor.Log(r, "device_update", "device", deviceID, dev.Name, req, "success")
@@ -905,6 +1011,43 @@ func (s *Server) handleDeviceDetail(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 	}
+}
+
+func (s *Server) handleDeviceMove(w http.ResponseWriter, r *http.Request, deviceID int64) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if !s.requireAdmin(w, r) {
+		return
+	}
+	var req struct {
+		TargetRackID int64  `json:"target_rack_id"`
+		TargetStartU int    `json:"target_start_u"`
+		LinkAction   string `json:"link_action"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid body: "+err.Error())
+		return
+	}
+	if req.TargetRackID <= 0 {
+		writeError(w, http.StatusBadRequest, "target_rack_id required")
+		return
+	}
+	if req.TargetStartU < 1 {
+		writeError(w, http.StatusBadRequest, "target_start_u must be at least 1")
+		return
+	}
+	res, err := s.repo.MoveDevice(deviceID, req.TargetRackID, req.TargetStartU, req.LinkAction)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.auditor.Log(r, "device_move", "device", deviceID, res.DeviceName, res, "success")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"message": "moved",
+		"result":  res,
+	})
 }
 
 func (s *Server) handleSearchDevices(w http.ResponseWriter, r *http.Request) {
@@ -1104,4 +1247,130 @@ func (s *Server) handleUserDetail(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 	}
+}
+
+func (s *Server) handleListIgnoredAlerts(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	items, err := s.repo.ListIgnoredAlerts()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) handleIgnoreAlert(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	var req struct {
+		AlertKey string `json:"alert_key"`
+		Severity string `json:"severity"`
+		Title    string `json:"title"`
+		Reason   string `json:"reason"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid body: "+err.Error())
+		return
+	}
+	claims := auth.GetUserClaims(r)
+	item := model.IgnoredAlert{
+		AlertKey:  req.AlertKey,
+		Severity:  req.Severity,
+		Title:     req.Title,
+		Reason:    req.Reason,
+		IgnoredBy: claims.Username,
+	}
+	if err := s.repo.IgnoreAlert(item); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.auditor.Log(r, "alert_ignore", "system", 0, req.AlertKey, item, "success")
+	writeJSON(w, http.StatusOK, map[string]string{"message": "已忽略一般告警"})
+}
+
+func (s *Server) handleRestoreAlert(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodDelete {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	key := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/alerts/ignore/"), "/")
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "missing alert_key")
+		return
+	}
+	if err := s.repo.RestoreIgnoredAlert(key); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.auditor.Log(r, "alert_restore", "system", 0, key, nil, "success")
+	writeJSON(w, http.StatusOK, map[string]string{"message": "已恢复告警"})
+}
+
+func (s *Server) handleListResolvedAlerts(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	items, err := s.repo.ListResolvedAlerts()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) handleResolveAlert(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	var req struct {
+		AlertKey    string `json:"alert_key"`
+		Fingerprint string `json:"fingerprint"`
+		Severity    string `json:"severity"`
+		Title       string `json:"title"`
+		Reason      string `json:"reason"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid body: "+err.Error())
+		return
+	}
+	claims := auth.GetUserClaims(r)
+	item := model.ResolvedAlert{
+		AlertKey:    req.AlertKey,
+		Fingerprint: req.Fingerprint,
+		Severity:    req.Severity,
+		Title:       req.Title,
+		Reason:      req.Reason,
+		ResolvedBy:  claims.Username,
+	}
+	if err := s.repo.ResolveAlert(item); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.auditor.Log(r, "alert_resolve", "system", 0, req.AlertKey, item, "success")
+	writeJSON(w, http.StatusOK, map[string]string{"message": "已标记恢复，相同告警将不再报警"})
+}
+
+func (s *Server) handleUnresolveAlert(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodDelete {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	key := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/alerts/resolve/"), "/")
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "missing alert_key")
+		return
+	}
+	if err := s.repo.UnresolveAlert(key); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.auditor.Log(r, "alert_unresolve", "system", 0, key, nil, "success")
+	writeJSON(w, http.StatusOK, map[string]string{"message": "已重新激活告警"})
 }

@@ -1,13 +1,16 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Button, Tooltip } from '@heroui/react';
-import { Plug, Unplug, Plus, Wand2, Edit, Trash2, Box } from 'lucide-react';
+import { Plug, Unplug, Plus, Wand2, Edit, Trash2, Box, Lock, RefreshCw } from 'lucide-react';
 import { api } from '../api/client';
-import { DevicePort, Role } from '../types';
+import { Device, DevicePort, Role } from '../types';
 import { LinkModal } from './LinkModal';
 import { PortEditModal } from './PortEditModal';
 import { CardAddModal } from './CardAddModal';
+import { CardEditModal, CardEditTarget } from './CardEditModal';
 import { ConfirmDialog } from './ConfirmDialog';
 import { PortIcon } from './PortIcon';
+import { resolveServerRearLayout } from '../three/serverLayouts';
+import { ServerRear3DPreview } from './ServerRear3DPreview';
 
 const SPEED_TEXT = (v: number) => (v >= 1000 ? `${v / 1000}G` : v > 0 ? `${v}M` : '—');
 
@@ -47,6 +50,7 @@ function shortName(p: DevicePort): string {
 interface Props {
   deviceId: number;
   deviceName: string;
+  device?: Device | null;
   role: Role;
   initialPortId?: number | null;
   onChanged: () => void;
@@ -54,11 +58,21 @@ interface Props {
   onJumpToPeer?: (deviceId: number, rackId?: number, linkId?: number) => void;
 }
 
-/** 设备网口面板：端口占用、对端信息、接线/断线、端口增删改 */
-export function PortsPanel({ deviceId, deviceName, role, initialPortId, onChanged, onJumpToPeer }: Props) {
+/** 设备网口面板：端口占用、对端信息、接线/断线、端口增删改、物理槽位绑定与 3D 背面实时渲染 */
+export function PortsPanel({
+  deviceId,
+  deviceName,
+  device,
+  role,
+  initialPortId,
+  onChanged,
+  onJumpToPeer,
+}: Props) {
   const [ports, setPorts] = useState<DevicePort[]>([]);
   const [loading, setLoading] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const [active, setActive] = useState<DevicePort | null>(null);
+  const [selectedCardKey, setSelectedCardKey] = useState<string | null>(null);
   const [linkTarget, setLinkTarget] = useState<DevicePort | null>(null);
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
@@ -66,8 +80,24 @@ export function PortsPanel({ deviceId, deviceName, role, initialPortId, onChange
   // 端口编辑弹窗：editTarget 为 null 表示新增
   const [editOpen, setEditOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<DevicePort | null>(null);
+  // 网卡属性编辑弹窗
+  const [cardEditTarget, setCardEditTarget] = useState<CardEditTarget | null>(null);
   // 删除/断开确认
   const [confirm, setConfirm] = useState<{ title: string; message: string; action: () => Promise<void> } | null>(null);
+
+  const isServer = device?.type === 'server';
+  const isStorage = device?.type === 'storage';
+  const isSwitch = device?.type === 'switch';
+  const layout = useMemo(
+    () => (isServer || isStorage ? resolveServerRearLayout(device) : null),
+    [isServer, isStorage, device]
+  );
+
+  const isLockedMgmtPort = (p: DevicePort) =>
+    Boolean(
+      (isServer && (p.slot === 'BMC' || p.name.trim().toUpperCase() === 'BMC')) ||
+      (isSwitch && (p.slot === 'MGMT' || p.name.trim().toUpperCase() === 'MGMT'))
+    );
 
   const load = async () => {
     setLoading(true);
@@ -90,6 +120,7 @@ export function PortsPanel({ deviceId, deviceName, role, initialPortId, onChange
 
   useEffect(() => {
     setActive(null);
+    setSelectedCardKey(null);
     setMsg('');
     setError('');
     load();
@@ -99,7 +130,7 @@ export function PortsPanel({ deviceId, deviceName, role, initialPortId, onChange
   const total = ports.length;
   const used = ports.filter((p) => p.link).length;
 
-  // 按网卡分组：同一张卡的多个口（同速率/同驱动/同前缀）排在一起
+  // 按网卡分组：同一张卡的多个口（同槽位或同驱动/同前缀）排在一起
   const groups = (() => {
     const map = new Map<string, DevicePort[]>();
     for (const p of ports) {
@@ -114,17 +145,34 @@ export function PortsPanel({ deviceId, deviceName, role, initialPortId, onChange
         const maxSpeed = speeds.length ? Math.max(...speeds) : 0;
         const fiber = list.some((p) => p.media === 'fiber');
         const adapter = list.find((p) => p.adapter)?.adapter || '';
+        const slots = Array.from(new Set(list.map((p) => p.slot).filter((s): s is string => Boolean(s))));
+        const isBmc = Boolean(isServer && (slots.includes('BMC') || list.some((p) => p.name.trim().toUpperCase() === 'BMC')));
+        const isMgmt = Boolean(isSwitch && (slots.includes('MGMT') || list.some((p) => p.name.trim().toUpperCase() === 'MGMT')));
+        const isLockedCard = isBmc || isMgmt;
         return {
           key,
           ports: list,
           speed: maxSpeed,
           fiber,
           adapter,
+          slots,
+          isBmc,
+          isMgmt,
+          isLockedCard,
           usedCount: list.filter((p) => p.link).length,
         };
       })
-      .sort((a, b) => b.speed - a.speed || a.key.localeCompare(b.key));
+      .sort((a, b) => {
+        if (a.isLockedCard !== b.isLockedCard) return a.isLockedCard ? 1 : -1;
+        return b.speed - a.speed || a.key.localeCompare(b.key);
+      });
   })();
+
+  const selectedCardPortIds = useMemo(() => {
+    if (!selectedCardKey) return [];
+    const hit = groups.find((g) => g.key === selectedCardKey);
+    return hit ? hit.ports.map((p) => p.id) : [];
+  }, [selectedCardKey, groups]);
 
   const generate = async () => {
     try {
@@ -138,6 +186,37 @@ export function PortsPanel({ deviceId, deviceName, role, initialPortId, onChange
     }
   };
 
+  const syncPorts = async () => {
+    setSyncing(true);
+    setMsg('');
+    setError('');
+    try {
+      const resp = await api.syncDevicePorts({ device_ids: [deviceId] });
+      const res = resp.results?.[0];
+      if (!res) {
+        setError('未返回同步结果');
+        return;
+      }
+      if (res.error) {
+        setError(res.error);
+      } else {
+        const parts: string[] = [];
+        if (res.synced > 0) {
+          parts.push(isSwitch ? `已探测并同步 ${res.synced} 个交换机物理网口` : `已同步 ${res.synced} 个业务网口`);
+        }
+        if (res.bmc_synced) parts.push(`已回填 BMC MAC (${res.bmc_mac})`);
+        setMsg(parts.join('，') || '同步完成');
+        if (res.warning) setError(res.warning);
+      }
+      await load();
+      onChanged();
+    } catch (err: any) {
+      setError(err?.message || '网口同步失败');
+    } finally {
+      setSyncing(false);
+    }
+  };
+
   const [cardOpen, setCardOpen] = useState(false);
 
   const openCard = () => setCardOpen(true);
@@ -148,6 +227,10 @@ export function PortsPanel({ deviceId, deviceName, role, initialPortId, onChange
   };
 
   const askDelete = (p: DevicePort) => {
+    if (isLockedMgmtPort(p)) {
+      setError(isSwitch ? '交换机默认 MGMT 带外管理网口不能被删除' : '服务器默认 BMC 管理网口不能被删除');
+      return;
+    }
     setConfirm({
       title: '删除端口',
       message: p.link
@@ -165,7 +248,11 @@ export function PortsPanel({ deviceId, deviceName, role, initialPortId, onChange
     });
   };
 
-  const askDeleteCard = (g: { key: string; ports: DevicePort[] }) => {
+  const askDeleteCard = (g: { key: string; ports: DevicePort[]; isLockedCard: boolean; isMgmt: boolean }) => {
+    if (g.isLockedCard) {
+      setError(g.isMgmt ? '交换机默认 MGMT 带外管理网口不能被删除' : '服务器默认 BMC 管理网口不能被删除');
+      return;
+    }
     const linked = g.ports.filter((p) => p.link);
     setConfirm({
       title: `删除网卡 ${g.key}`,
@@ -233,8 +320,28 @@ export function PortsPanel({ deviceId, deviceName, role, initialPortId, onChange
           </span>
         </div>
         {role === 'admin' && (
-          <div className="flex items-center gap-1.5">
-            {total === 0 && (
+          <div className="flex items-center gap-1.5 flex-wrap justify-end">
+            <Tooltip
+              content={
+                isSwitch
+                  ? '通过 SSH / Telnet 自动探测交换机物理端口、速率与状态（支持盛科 / 华三 / 博科）'
+                  : isStorage
+                    ? '同时连接 SP-1 与 SP-2 同步双控网卡与 MAC（保留现有槽位）'
+                    : '通过 SSH / Redfish 同步网卡与 BMC MAC（保留现有槽位）'
+              }
+            >
+              <Button
+                size="sm"
+                variant="flat"
+                className="h-6 text-[11px] bg-slate-800 text-sky-300"
+                isLoading={syncing}
+                startContent={!syncing ? <RefreshCw className="w-3 h-3" /> : undefined}
+                onPress={syncPorts}
+              >
+                {isSwitch ? '自动探测网口' : '同步网卡/MAC'}
+              </Button>
+            </Tooltip>
+            {ports.filter((p) => !isLockedMgmtPort(p)).length === 0 && (
               <Button
                 size="sm"
                 variant="flat"
@@ -248,12 +355,23 @@ export function PortsPanel({ deviceId, deviceName, role, initialPortId, onChange
             )}
             <Button
               size="sm"
-              variant="light"
-              className="h-6 text-[11px] text-slate-400"
+              variant="flat"
+              className="h-6 text-[11px] bg-slate-800 text-slate-200"
               startContent={<Plus className="w-3 h-3" />}
               onPress={openCard}
             >
               添加网卡
+            </Button>
+            <Button
+              size="sm"
+              variant="light"
+              className="h-6 text-[11px] text-slate-400"
+              onPress={() => {
+                setEditTarget(null);
+                setEditOpen(true);
+              }}
+            >
+              单口
             </Button>
           </div>
         )}
@@ -264,12 +382,32 @@ export function PortsPanel({ deviceId, deviceName, role, initialPortId, onChange
         <span className="text-[11px] text-slate-500">该设备还没有端口信息（可在设备上采集或按模板生成）</span>
       )}
 
-      {total > 0 && (
-        <div className="space-y-2">
-          {groups.map((g) => (
-            <div key={g.key} className="rounded border border-slate-800 bg-slate-950/40 p-1.5">
-              <div className="flex items-center justify-between mb-1.5 px-0.5">
-                <div className="flex items-center gap-1.5 min-w-0">
+      {total > 0 && (() => {
+        const isGroupSpB = (g: (typeof groups)[number]) => {
+          if (g.slots.some((s) => s.startsWith('B-'))) return true;
+          if (g.slots.some((s) => s.startsWith('A-'))) return false;
+          const k = g.key.toLowerCase();
+          return k.startsWith('eth_2_') || k.startsWith('sp2_') || g.ports.some((p) => /^(eth_2_|sp2_)/i.test(p.name));
+        };
+
+        const renderCardGroup = (g: (typeof groups)[number]) => {
+          const cardSelected = selectedCardKey === g.key;
+          return (
+            <div
+              key={g.key}
+              onClick={() => {
+                setSelectedCardKey((prev) => (prev === g.key ? null : g.key));
+                setActive(null);
+              }}
+              title={isServer || isStorage || isSwitch ? '点击在下方 3D 视图中高亮整组网口' : undefined}
+              className={`rounded border p-1.5 transition cursor-pointer ${
+                cardSelected
+                  ? 'border-sky-400 bg-sky-500/10 ring-1 ring-sky-400/60'
+                  : 'border-slate-800 bg-slate-950/40 hover:border-slate-700'
+              }`}
+            >
+              <div className="flex items-center justify-between mb-1.5 px-0.5 gap-1">
+                <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                   <span className="text-[11px] font-mono text-slate-200 truncate max-w-[9rem]" title={g.adapter}>
                     {g.key}
                   </span>
@@ -280,21 +418,56 @@ export function PortsPanel({ deviceId, deviceName, role, initialPortId, onChange
                     {g.speed >= 1000 ? `${g.speed / 1000}GE` : g.speed > 0 ? `${g.speed}M` : '—'}
                     {g.fiber ? ' 光' : ' 电'}
                   </span>
+                  {(layout || g.isLockedCard) && (
+                    <span
+                      className={`text-[10px] px-1 rounded font-mono shrink-0 ${
+                        g.isLockedCard
+                          ? 'bg-teal-500/20 text-teal-300 border border-teal-500/30'
+                          : g.slots.length > 0
+                          ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
+                          : 'bg-slate-800/60 text-slate-500'
+                      }`}
+                    >
+                      {g.slots.length > 0 ? g.slots.join(' / ') : '未绑槽位'}
+                    </span>
+                  )}
                 </div>
-                <div className="flex items-center gap-1 shrink-0">
+                <div
+                  className="flex items-center gap-1 shrink-0"
+                  onClick={(e) => e.stopPropagation()}
+                >
                   <span className="text-[10px] text-slate-500">
                     {g.usedCount}/{g.ports.length} 口
                   </span>
                   {role === 'admin' && (
-                    <Tooltip content={`删除网卡 ${g.key}（${g.ports.length} 个端口）`} placement="top" className="text-[11px]">
+                    <Tooltip content={`修改网卡 ${g.key} 信息（型号 / 类型 / 速率 / 介质${layout && !g.isLockedCard ? ' / 槽位' : ''}）`} placement="top" className="text-[11px]">
                       <button
-                        onClick={() => askDeleteCard(g)}
-                        className="p-0.5 rounded text-rose-500 hover:text-rose-300 hover:bg-rose-500/10 transition"
-                        aria-label={`删除网卡 ${g.key}`}
+                        onClick={() => setCardEditTarget(g)}
+                        className="p-0.5 rounded text-slate-400 hover:text-sky-300 hover:bg-sky-500/10 transition"
+                        aria-label={`编辑网卡 ${g.key}`}
                       >
-                        <Trash2 className="w-3 h-3" />
+                        <Edit className="w-3 h-3" />
                       </button>
                     </Tooltip>
+                  )}
+                  {role === 'admin' && (
+                    g.isLockedCard ? (
+                      <Tooltip content={g.isMgmt ? '默认 MGMT 带外管理网口不可删除' : '默认 BMC 管理网口不可删除'} placement="top" className="text-[11px]">
+                        <span className="p-0.5 text-teal-500/70 cursor-not-allowed inline-flex items-center">
+                          <Lock className="w-3 h-3" />
+                        </span>
+                      </Tooltip>
+                    ) : (
+                      <Tooltip content={`删除网卡 ${g.key}（${g.ports.length} 个端口）`} placement="top" className="text-[11px]">
+                        <button
+                          onClick={() => askDeleteCard(g)}
+                          className="p-0.5 rounded text-rose-500 hover:text-rose-300 hover:bg-rose-500/10 transition"
+                          aria-label={`删除网卡 ${g.key}`}
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </Tooltip>
+                    )
                   )}
                 </div>
               </div>
@@ -311,9 +484,13 @@ export function PortsPanel({ deviceId, deviceName, role, initialPortId, onChange
                       : `已接 → ${peer}`
                     : '空闲';
                   return (
-                    <Tooltip key={p.id} content={`${p.name} · ${stateText}`} placement="top" className="text-[11px]">
+                    <Tooltip key={p.id} content={`${p.name} · ${stateText}${p.slot ? ` · 槽位 ${p.slot}` : ''}`} placement="top" className="text-[11px]">
                       <button
-                        onClick={() => setActive(p)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setActive(p);
+                          setSelectedCardKey(g.key);
+                        }}
                         className={`w-[3.4rem] px-1 pt-1 pb-0.5 rounded border flex flex-col items-center gap-0.5 transition ${portChipClass(p)} ${
                           active?.id === p.id
                             ? 'ring-2 ring-violet-400 ring-offset-2 ring-offset-slate-950 scale-105 z-10'
@@ -331,9 +508,50 @@ export function PortsPanel({ deviceId, deviceName, role, initialPortId, onChange
                 })}
               </div>
             </div>
-          ))}
-        </div>
-      )}
+          );
+        };
+
+        if (isStorage) {
+          const spAGroups = groups.filter((g) => !isGroupSpB(g));
+          const spBGroups = groups.filter((g) => isGroupSpB(g));
+          return (
+            <div className="space-y-3">
+              <div>
+                <div className="flex items-center justify-between text-[11px] mb-1 px-0.5">
+                  <span className="font-semibold text-sky-400">
+                    控 1 (SP-1){device?.mgmt_ip ? ` · ${device.mgmt_ip}` : ''}
+                  </span>
+                  <span className="text-slate-500">
+                    {spAGroups.reduce((s, g) => s + g.ports.length, 0)} 口
+                  </span>
+                </div>
+                <div className="space-y-2">{spAGroups.map(renderCardGroup)}</div>
+              </div>
+              <div>
+                <div className="flex items-center justify-between text-[11px] mb-1 px-0.5">
+                  <span className="font-semibold text-amber-400">
+                    控 2 (SP-2){device?.sp_b_ip ? ` · ${device.sp_b_ip}` : ''}
+                  </span>
+                  <span className="text-slate-500">
+                    {spBGroups.reduce((s, g) => s + g.ports.length, 0)} 口
+                  </span>
+                </div>
+                {spBGroups.length > 0 ? (
+                  <div className="space-y-2">{spBGroups.map(renderCardGroup)}</div>
+                ) : (
+                  <div className="text-[11px] text-slate-500 px-2 py-1.5 rounded border border-dashed border-slate-800">
+                    {device?.sp_b_ip
+                      ? '暂未采集到 SP-2 网口，点击上方「同步网卡/MAC」可自动抓取第二组控制器网口'
+                      : '可在设备编辑「双控 SP 网络配置」中填写 SP-2 管理 IP'}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        }
+
+        return <div className="space-y-2">{groups.map(renderCardGroup)}</div>;
+      })()}
 
       {active && (
         <div className="mt-2 rounded border border-slate-700 bg-slate-800/60 p-2 text-[11px] space-y-1">
@@ -373,22 +591,25 @@ export function PortsPanel({ deviceId, deviceName, role, initialPortId, onChange
                 >
                   <Edit className="w-3.5 h-3.5" />
                 </Button>
-                <Button
-                  size="sm"
-                  variant="light"
-                  isIconOnly
-                  className="h-6 w-6 min-w-6 text-rose-400"
-                  onPress={() => askDelete(active)}
-                  aria-label="删除端口"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </Button>
+                {!isLockedMgmtPort(active) && (
+                  <Button
+                    size="sm"
+                    variant="light"
+                    isIconOnly
+                    className="h-6 w-6 min-w-6 text-rose-400"
+                    onPress={() => askDelete(active)}
+                    aria-label="删除端口"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </Button>
+                )}
               </div>
             )}
           </div>
           <div className="text-slate-400">
             {KIND_TEXT[active.kind] || active.kind} · {SPEED_TEXT(active.speed_mbps)} ·{' '}
             {active.media === 'fiber' ? '光纤' : '铜缆'}
+            {active.slot ? ` · 槽位 ${active.slot}` : ''}
             {active.adapter ? ` · ${active.adapter}` : ''}
             {active.mac ? ` · ${active.mac}` : ''}
           </div>
@@ -422,6 +643,19 @@ export function PortsPanel({ deviceId, deviceName, role, initialPortId, onChange
         </div>
       )}
 
+      {(isServer || isStorage || isSwitch) && device && (
+        <ServerRear3DPreview
+          device={device}
+          ports={ports}
+          activePortId={active?.id}
+          activeCardPortIds={selectedCardPortIds}
+          onSelectPort={(pt) => {
+            setActive(pt);
+            setSelectedCardKey(cardBase(pt));
+          }}
+        />
+      )}
+
       {msg && <div className="mt-2 text-[11px] text-emerald-400">{msg}</div>}
       {error && <div className="mt-1 text-[11px] text-rose-400">{error}</div>}
 
@@ -439,9 +673,25 @@ export function PortsPanel({ deviceId, deviceName, role, initialPortId, onChange
       <CardAddModal
         isOpen={cardOpen}
         deviceId={deviceId}
-        defaultName={`NIC${groups.length + 1}`}
+        device={device}
+        existingPorts={ports}
+        defaultName={`NIC${groups.filter((g) => !g.isLockedCard).length + 1}`}
         onClose={() => setCardOpen(false)}
         onSaved={() => {
+          load();
+          onChanged();
+        }}
+      />
+
+      <CardEditModal
+        isOpen={!!cardEditTarget}
+        deviceId={deviceId}
+        device={device}
+        existingPorts={ports}
+        card={cardEditTarget}
+        onClose={() => setCardEditTarget(null)}
+        onSaved={() => {
+          setMsg(`已更新网卡 ${cardEditTarget?.key || ''} 信息`);
           load();
           onChanged();
         }}
@@ -450,6 +700,7 @@ export function PortsPanel({ deviceId, deviceName, role, initialPortId, onChange
       <PortEditModal
         isOpen={editOpen}
         deviceId={deviceId}
+        device={device}
         port={editTarget}
         nextSeq={total + 1}
         onClose={() => setEditOpen(false)}
@@ -463,7 +714,6 @@ export function PortsPanel({ deviceId, deviceName, role, initialPortId, onChange
         isOpen={!!confirm}
         title={confirm?.title || ''}
         message={confirm?.message || ''}
-        confirmLabel={confirm?.title?.startsWith('删除') ? '删除' : '断开'}
         onConfirm={runConfirm}
         onClose={() => setConfirm(null)}
       />

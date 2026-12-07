@@ -54,6 +54,7 @@ export interface Device {
   u_height: number;
   type: DeviceType;
   sub_brand: string;
+  rear_layout?: string;
   name: string;
   hostname: string;
   asset_tag: string;
@@ -61,6 +62,7 @@ export interface Device {
   model: string;
   serial_number: string;
   mgmt_ip: string;
+  sp_b_ip: string;
   bmc_ip: string;
   notes: string;
   owner: string;
@@ -85,6 +87,9 @@ export interface DeviceCredential {
   ssh_user: string;
   ssh_auth_type: string;
   ssh_secret_mask?: string;
+  sp_b_ssh_port?: number;
+  sp_b_ssh_user?: string;
+  sp_b_ssh_secret_mask?: string;
 }
 
 export interface DeviceTelemetry {
@@ -174,6 +179,8 @@ export interface PortLinkView {
   cable_kind: string;
   cable_label: string;
   length_m?: number;
+  network_plane?: string;
+  vlan?: string;
   note: string;
   peer_port_id?: number;
   peer_port_name: string;
@@ -197,6 +204,7 @@ export interface DevicePort {
   source: string;              // redfish | ssh | template | manual
   mac: string;
   adapter: string;
+  slot?: string;
   link_status: string;         // up | down | unknown
   note: string;
   link?: PortLinkView | null;
@@ -209,6 +217,9 @@ export interface PortGeom {
   device_id: number;
   device_name: string;
   device_type: string;
+  device_sub_brand?: string;
+  device_vendor?: string;
+  device_rear_layout?: string;
   rack_id: number;
   start_u: number;
   u_height: number;
@@ -217,6 +228,8 @@ export interface PortGeom {
   kind: string;
   media: string;
   seq: number;
+  adapter?: string;
+  slot?: string;
   link_status: string;
   speed_mbps: number;
 }
@@ -227,6 +240,8 @@ export interface CablingLinkRow {
   cable_kind: string;
   cable_label: string;
   length_m?: number;
+  network_plane?: string;
+  vlan?: string;
   note: string;
   a_port_id: number;
   a_port_name: string;
@@ -257,10 +272,137 @@ export interface CablingLinkRow {
   b_u_height: number;
   b_port_seq: number;
   b_port_count: number;
+  created_at?: string;
 }
 
 export interface PortSummaryEntry {
   device_id: number;
   total: number;
   used: number;
+}
+export interface SwitchProbeStatus {
+  device_id: number;
+  device_name: string;
+  mgmt_ip: string;
+  sub_brand: string;
+  protocol: string;
+  ok: boolean;
+  error?: string;
+  lldp_count: number;
+  mac_count: number;
+}
+
+export interface ExistingLinkBrief {
+  link_id: number;
+  side: 'a' | 'b';
+  port_name: string;
+  peer_text: string;
+  cable_kind: string;
+  status: string;
+}
+
+export interface DiscoveredCandidate {
+  key: string;
+  a_port_id: number;
+  a_device_id: number;
+  a_device_name: string;
+  a_device_type: string;
+  a_rack_code: string;
+  a_port_name: string;
+  a_port_kind: string;
+  a_port_speed_mbps: number;
+  b_port_id: number;
+  b_device_id: number;
+  b_device_name: string;
+  b_device_type: string;
+  b_rack_code: string;
+  b_port_name: string;
+  b_port_kind: string;
+  b_port_speed_mbps: number;
+  b_port_mac?: string;
+  source: string;
+  confidence: 'high' | 'medium' | 'low';
+  status: 'new' | 'exact_match' | 'conflict';
+  cable_kind: string;
+  reason: string;
+  existing_links?: ExistingLinkBrief[];
+}
+
+export interface PortReadinessSummary {
+  total_hosts: number;
+  missing_bmc_mac_hosts: number;
+  missing_nic_mac_hosts: number;
+  missing_any_mac_device_ids: number[];
+}
+
+export interface SyncDevicePortsResult {
+  device_id: number;
+  device_name: string;
+  mgmt_ip: string;
+  sp_b_ip?: string;
+  bmc_ip: string;
+  source?: string;
+  synced: number;
+  bmc_synced?: boolean;
+  bmc_mac?: string;
+  warning?: string;
+  error?: string;
+}
+
+export interface DiscoverLinksResponse {
+  switches: SwitchProbeStatus[];
+  candidates: DiscoveredCandidate[];
+  stats: {
+    total_switches: number;
+    ok_switches: number;
+    new_count: number;
+    conflict_count: number;
+    exact_count: number;
+    unmatched_switch_ports?: number;
+    unmatched_macs?: number;
+  };
+  readiness?: PortReadinessSummary;
+}
+
+export interface ApplyDiscoveredResult {
+  created: number;
+  replaced: number;
+  skipped_existing: number;
+  skipped_conflict: number;
+  errors?: string[];
+}
+
+export interface IgnoredAlert {
+  alert_key: string;
+  severity: string;
+  title: string;
+  reason: string;
+  ignored_by: string;
+  created_at: string;
+}
+
+export interface ResolvedAlert {
+  alert_key: string;
+  fingerprint: string;
+  severity: string;
+  title: string;
+  reason: string;
+  resolved_by: string;
+  created_at: string;
+}
+
+export type DeviceLinkAction = 'keep' | 'unlink_same_rack' | 'unlink_all';
+
+export interface MoveDeviceResult {
+  device_id: number;
+  device_name: string;
+  from_rack_id: number;
+  from_rack_code: string;
+  from_start_u: number;
+  to_rack_id: number;
+  to_rack_code: string;
+  to_start_u: number;
+  u_height: number;
+  link_action: DeviceLinkAction;
+  unlinked_count: number;
 }

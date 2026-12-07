@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
   Chip,
@@ -10,7 +10,13 @@ import {
   ModalHeader,
   Select,
   SelectItem,
+  TableBody,
+  TableCell,
+  TableColumn,
+  TableHeader,
+  TableRow,
 } from '@heroui/react';
+import { ResizableTable } from '../components/ResizableTable';
 import {
   AlertTriangle,
   Box,
@@ -18,22 +24,40 @@ import {
   ExternalLink,
   HardDrive,
   Info,
+  KeyRound,
+  BellOff,
+  CheckCircle2,
+  RotateCcw,
   RefreshCw,
   Search,
-  ServerCrash,
   Thermometer,
   WifiOff,
 } from 'lucide-react';
 import { api } from '../api/client';
-import { CablingLinkRow, Device, DiskDetail, TempReading } from '../types';
+import { CablingLinkRow, Device, DiskDetail, IgnoredAlert, ResolvedAlert, Role, TempReading } from '../types';
+import { ConfirmDialog } from '../components/ConfirmDialog';
+import { useFullScreenLoading } from '../components/FullScreenLoading';
+import {
+  MANAGEMENT_TABLE_CLASSNAMES,
+  PAGE_CONTENT_CLASS,
+  PAGE_SHELL_CLASS,
+  PAGE_TOOLBAR_CLASS,
+  TOOLBAR_CHIP_CLASS,
+  TOOLBAR_INPUT_CLASSNAMES,
+  TOOLBAR_REFRESH_BTN_CLASS,
+  TOOLBAR_SELECT_CLASSNAMES,
+} from '../components/tableStyles';
 
 interface Props {
+  role?: Role;
   onLocateDevice: (deviceId: number, rackId: number, mode: 'drawer' | '3d') => void;
   onOpenCabling: () => void;
+  isActive?: boolean;
+  mutationVersion?: number;
 }
 
 type AlertSeverity = 'critical' | 'warning';
-type AlertCategory = 'offline' | 'temp' | 'hardware' | 'link_fault';
+type AlertCategory = 'offline' | 'temp' | 'hardware' | 'auth_connect' | 'link_fault';
 
 interface AlertItem {
   id: string;
@@ -54,12 +78,16 @@ interface AlertItem {
   kind: 'device' | 'link';
   device?: Device;
   link?: CablingLinkRow;
+  fingerprint: string;
+  ignoredMeta?: IgnoredAlert;
+  resolvedMeta?: ResolvedAlert;
 }
 
 const CATEGORY_LABEL: Record<AlertCategory, string> = {
   offline: '设备离线',
   temp: '高温告警',
   hardware: '硬件/系统异常',
+  auth_connect: '凭据/连接异常',
   link_fault: '链路故障',
 };
 
@@ -84,14 +112,43 @@ function isAbnormalStatus(status?: string): boolean {
   return s !== '' && s !== 'ok' && s !== 'normal';
 }
 
+function isCredentialOrConnectError(msg?: string): boolean {
+  if (!msg) return false;
+  const s = msg.trim().toLowerCase();
+  if (!s) return false;
+  return (
+    s.includes('401') ||
+    s.includes('unauthorized') ||
+    s.includes('unable to authenticate') ||
+    s.includes('auth failed') ||
+    s.includes('redfish connect') ||
+    s.includes('ipmi') ||
+    s.includes('ssh dial') ||
+    s.includes('no route') ||
+    s.includes('connection refused') ||
+    s.includes('handshake') ||
+    s.includes('timeout')
+  );
+}
+
+function formatAuthConnectReason(err: string): string {
+  const low = err.toLowerCase();
+  if (low.includes('401') || low.includes('unauthorized') || low.includes('authenticate') || low.includes('auth failed')) {
+    return `凭据认证失败（用户名或密码/密钥不正确）：${err}`;
+  }
+  return `BMC / 管理口连接失败：${err}`;
+}
+
 function deriveDeviceAlert(d: Device): AlertItem | null {
   const t = d.telemetry;
   if (!t) return null;
 
+  const lastErr = (t.last_error || '').trim();
+  const hasAuthConnErr = isCredentialOrConnectError(lastErr);
   const isOffline = t.online_status === 'offline';
   const isCritical = t.health_status === 'critical';
   const isWarning = t.health_status === 'warning';
-  if (!isCritical && !isWarning && !isOffline) {
+  if (!isCritical && !isWarning && !isOffline && !hasAuthConnErr) {
     return null;
   }
 
@@ -101,7 +158,13 @@ function deriveDeviceAlert(d: Device): AlertItem | null {
 
   if (isOffline) {
     categories.push('offline');
-    reasons.push(t.last_error ? `离线 / 连接失败：${t.last_error}` : '设备离线（探测无响应）');
+    reasons.push(lastErr ? `离线 / 连接失败：${lastErr}` : '设备离线（探测无响应）');
+  }
+  if (hasAuthConnErr) {
+    categories.push('auth_connect');
+    if (!isOffline) {
+      reasons.push(formatAuthConnectReason(lastErr));
+    }
   }
 
   if (t.max_temp_c != null && t.max_temp_c >= 60) {
@@ -139,7 +202,7 @@ function deriveDeviceAlert(d: Device): AlertItem | null {
         ? `硬件/带外健康状态为 ${t.health_status}：${t.last_error}`
         : `带外 Redfish 健康状态上报为 ${t.health_status}（请检查电源/风扇/RAID/BMC 事件日志）`
     );
-  } else if (!isOffline && t.last_error) {
+  } else if (!isOffline && !hasAuthConnErr && t.last_error) {
     reasons.push(`附加信息：${t.last_error}`);
   }
 
@@ -147,9 +210,11 @@ function deriveDeviceAlert(d: Device): AlertItem | null {
     ? 'offline'
     : categories.includes('temp')
     ? 'temp'
-    : 'hardware';
+    : categories.includes('hardware')
+    ? 'hardware'
+    : 'auth_connect';
 
-  const ips = [d.mgmt_ip, d.bmc_ip].filter(Boolean).join(' / ');
+  const ips = [d.mgmt_ip, d.sp_b_ip, d.bmc_ip].filter(Boolean).join(' / ');
   const tempParts: string[] = [];
   if (t.max_temp_c != null && t.max_temp_c > 0) {
     tempParts.push(`最高 ${Math.round(t.max_temp_c * 10) / 10}°C`);
@@ -158,8 +223,10 @@ function deriveDeviceAlert(d: Device): AlertItem | null {
     tempParts.push(`进风 ${Math.round(t.inlet_temp_c * 10) / 10}°C`);
   }
 
+  const fingerprint = `${severity}|${categories.join(',')}|${reasons.join('||')}`;
   return {
     id: `dev-${d.id}`,
+    fingerprint,
     severity,
     categories,
     primaryCategory,
@@ -190,8 +257,10 @@ function deriveLinkAlert(l: CablingLinkRow): AlertItem {
     l.note ? `备注：${l.note}` : '',
   ].filter(Boolean);
 
+  const linkReasons = details.length > 0 ? details : ['网口接线状态标记为故障 (fault)'];
   return {
     id: `link-${l.id}`,
+    fingerprint: `critical|link_fault|${linkReasons.join('||')}`,
     severity: 'critical',
     categories: ['link_fault'],
     primaryCategory: 'link_fault',
@@ -210,9 +279,27 @@ function deriveLinkAlert(l: CablingLinkRow): AlertItem {
   };
 }
 
-export function AlertsPage({ onLocateDevice, onOpenCabling }: Props) {
+export function AlertsPage({
+  role,
+  onLocateDevice,
+  onOpenCabling,
+  isActive = true,
+  mutationVersion = 0,
+}: Props) {
+  const { runWithLoading } = useFullScreenLoading();
   const [devices, setDevices] = useState<Device[]>([]);
   const [links, setLinks] = useState<CablingLinkRow[]>([]);
+  const [ignoredList, setIgnoredList] = useState<IgnoredAlert[]>([]);
+  const [resolvedList, setResolvedList] = useState<ResolvedAlert[]>([]);
+  const [viewScope, setViewScope] = useState<'active' | 'resolved' | 'ignored'>('active');
+  const [actingId, setActingId] = useState<string | null>(null);
+  const [confirmState, setConfirmState] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    confirmColor: 'danger' | 'primary' | 'success' | 'warning';
+    action: () => Promise<void>;
+  } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -226,9 +313,16 @@ export function AlertsPage({ onLocateDevice, onOpenCabling }: Props) {
     setLoading(true);
     setError('');
     try {
-      const [devList, linkList] = await Promise.all([api.getAllDevices(), api.listLinks()]);
+      const [devList, linkList, ignList, resList] = await Promise.all([
+        api.getAllDevices(),
+        api.listLinks(),
+        api.listIgnoredAlerts(),
+        api.listResolvedAlerts(),
+      ]);
       setDevices(devList || []);
       setLinks(linkList || []);
+      setIgnoredList(ignList || []);
+      setResolvedList(resList || []);
     } catch (err: any) {
       setError(err?.message || '告警信息加载失败');
     } finally {
@@ -240,18 +334,38 @@ export function AlertsPage({ onLocateDevice, onOpenCabling }: Props) {
     load();
   }, [load]);
 
-  const allAlerts = useMemo<AlertItem[]>(() => {
-    const items: AlertItem[] = [];
+  const lastMutationRef = useRef(mutationVersion);
+  useEffect(() => {
+    if (isActive && mutationVersion !== lastMutationRef.current) {
+      lastMutationRef.current = mutationVersion;
+      load();
+    }
+  }, [isActive, mutationVersion, load]);
+
+  const ignoredMap = useMemo(() => {
+    const m = new Map<string, IgnoredAlert>();
+    for (const ig of ignoredList) m.set(ig.alert_key, ig);
+    return m;
+  }, [ignoredList]);
+
+  const resolvedMap = useMemo(() => {
+    const m = new Map<string, ResolvedAlert>();
+    for (const rs of resolvedList) m.set(rs.alert_key, rs);
+    return m;
+  }, [resolvedList]);
+
+  const { activeAlerts, resolvedAlerts, ignoredAlerts } = useMemo(() => {
+    const raw: AlertItem[] = [];
     for (const d of devices) {
       const item = deriveDeviceAlert(d);
-      if (item) items.push(item);
+      if (item) raw.push(item);
     }
     for (const l of links) {
       if (l.status === 'fault') {
-        items.push(deriveLinkAlert(l));
+        raw.push(deriveLinkAlert(l));
       }
     }
-    items.sort((a, b) => {
+    raw.sort((a, b) => {
       if (a.severity !== b.severity) {
         return a.severity === 'critical' ? -1 : 1;
       }
@@ -259,8 +373,171 @@ export function AlertsPage({ onLocateDevice, onOpenCabling }: Props) {
       if (a.rackCode !== b.rackCode) return a.rackCode.localeCompare(b.rackCode, 'zh-CN');
       return a.title.localeCompare(b.title, 'zh-CN');
     });
-    return items;
-  }, [devices, links]);
+    const active: AlertItem[] = [];
+    const resolved: AlertItem[] = [];
+    const ignored: AlertItem[] = [];
+    for (const item of raw) {
+      const resMeta = resolvedMap.get(item.id);
+      // 手动标记已恢复的告警：若当前告警指纹与标记时完全一致，则相同告警不再报警；若出现新异常原因则自动重新告警
+      if (resMeta && resMeta.fingerprint === item.fingerprint) {
+        resolved.push({ ...item, resolvedMeta: resMeta });
+        continue;
+      }
+      const ignMeta = ignoredMap.get(item.id);
+      // 仅一般告警（warning）可被忽略；若已升级成严重告警则强制保留在活跃告警列表
+      if (item.severity === 'warning' && ignMeta) {
+        ignored.push({ ...item, ignoredMeta: ignMeta });
+      } else {
+        active.push(item);
+      }
+    }
+    const seenIgnoredKeys = new Set(ignored.map((x) => x.id));
+    for (const ig of ignoredList) {
+      if (seenIgnoredKeys.has(ig.alert_key)) continue;
+      ignored.push({
+        id: ig.alert_key,
+        fingerprint: '',
+        severity: 'warning',
+        categories: ['auth_connect'],
+        primaryCategory: 'auth_connect',
+        title: ig.title || ig.alert_key,
+        subtitle: '原一般告警已消退（可点击取消忽略清理记录）',
+        rowName: '',
+        rackCode: '',
+        uRange: '--',
+        ipText: '--',
+        tempText: '--',
+        reasons: [ig.reason || '已恢复正常'],
+        updatedAt: ig.created_at,
+        kind: 'device',
+        ignoredMeta: ig,
+      });
+    }
+    return { activeAlerts: active, resolvedAlerts: resolved, ignoredAlerts: ignored };
+  }, [devices, links, ignoredMap, ignoredList, resolvedMap]);
+
+  const allAlerts =
+    viewScope === 'active'
+      ? activeAlerts
+      : viewScope === 'resolved'
+      ? resolvedAlerts
+      : ignoredAlerts;
+
+  const askResolve = (item: AlertItem) => {
+    setConfirmState({
+      title: '确认标记恢复',
+      message: `确定将「${item.title}」的当前告警标记为已恢复吗？相同告警原因将不再重复报警；若后续出现新的故障原因会自动重新告警。`,
+      confirmLabel: '确认恢复',
+      confirmColor: 'success',
+      action: () => handleResolve(item),
+    });
+  };
+
+  const askUnresolve = (item: AlertItem) => {
+    setConfirmState({
+      title: '确认重新激活',
+      message: `确定将「${item.title}」从「已恢复」重新激活回活跃告警列表吗？`,
+      confirmLabel: '确认重新激活',
+      confirmColor: 'primary',
+      action: () => handleUnresolve(item),
+    });
+  };
+
+  const askIgnore = (item: AlertItem) => {
+    if (item.severity !== 'warning') return;
+    setConfirmState({
+      title: '确认忽略一般告警',
+      message: `确定忽略「${item.title}」的当前一般告警吗？忽略后将移入「已忽略」页签；若后续升级为严重告警仍会自动弹出提醒。`,
+      confirmLabel: '确认忽略',
+      confirmColor: 'warning',
+      action: () => handleIgnore(item),
+    });
+  };
+
+  const askUnignore = (item: AlertItem) => {
+    setConfirmState({
+      title: '确认取消忽略',
+      message: `确定取消忽略「${item.title}」吗？若当前仍存在该异常，将重新显示在活跃告警列表中。`,
+      confirmLabel: '确认取消忽略',
+      confirmColor: 'primary',
+      action: () => handleUnignore(item),
+    });
+  };
+
+  const runConfirm = async () => {
+    if (!confirmState) return;
+    const act = confirmState.action;
+    setConfirmState(null);
+    await act();
+  };
+
+  const handleResolve = async (item: AlertItem) => {
+    setActingId(item.id);
+    setError('');
+    try {
+      await api.resolveAlert({
+        alert_key: item.id,
+        fingerprint: item.fingerprint,
+        severity: item.severity,
+        title: item.title,
+        reason: item.reasons.join('；'),
+      });
+      if (detailAlert?.id === item.id) setDetailAlert(null);
+      await load();
+    } catch (err: any) {
+      setError(err?.message || '标记恢复失败');
+    } finally {
+      setActingId(null);
+    }
+  };
+
+  const handleUnresolve = async (item: AlertItem) => {
+    setActingId(item.id);
+    setError('');
+    try {
+      await api.unresolveAlert(item.id);
+      if (detailAlert?.id === item.id) setDetailAlert(null);
+      await load();
+    } catch (err: any) {
+      setError(err?.message || '重新激活失败');
+    } finally {
+      setActingId(null);
+    }
+  };
+
+  const handleIgnore = async (item: AlertItem) => {
+    if (item.severity !== 'warning') return;
+    setActingId(item.id);
+    setError('');
+    try {
+      await api.ignoreAlert({
+        alert_key: item.id,
+        severity: item.severity,
+        title: item.title,
+        reason: item.reasons.join('；'),
+      });
+      if (detailAlert?.id === item.id) setDetailAlert(null);
+      await load();
+    } catch (err: any) {
+      setError(err?.message || '忽略告警失败');
+    } finally {
+      setActingId(null);
+    }
+  };
+
+  const handleUnignore = async (item: AlertItem) => {
+    setActingId(item.id);
+    setError('');
+    try {
+      await api.restoreAlert(item.id);
+      if (detailAlert?.id === item.id) setDetailAlert(null);
+      await load();
+    } catch (err: any) {
+      setError(err?.message || '取消忽略失败');
+    } finally {
+      setActingId(null);
+    }
+  };
 
   const rowOptions = useMemo(() => {
     const names = Array.from(
@@ -300,6 +577,7 @@ export function AlertsPage({ onLocateDevice, onOpenCabling }: Props) {
     let offline = 0;
     let temp = 0;
     let hardware = 0;
+    let authConnect = 0;
     let linkFault = 0;
     for (const item of filtered) {
       if (item.severity === 'critical') critical += 1;
@@ -307,9 +585,10 @@ export function AlertsPage({ onLocateDevice, onOpenCabling }: Props) {
       if (item.categories.includes('offline')) offline += 1;
       if (item.categories.includes('temp')) temp += 1;
       if (item.categories.includes('hardware')) hardware += 1;
+      if (item.categories.includes('auth_connect')) authConnect += 1;
       if (item.categories.includes('link_fault')) linkFault += 1;
     }
-    return { critical, warning, offline, temp, hardware, linkFault };
+    return { critical, warning, offline, temp, hardware, authConnect, linkFault };
   }, [filtered]);
 
   const renderCategoryBadge = (cat: AlertCategory) => {
@@ -336,6 +615,19 @@ export function AlertsPage({ onLocateDevice, onOpenCabling }: Props) {
             color="warning"
             className="h-5 text-[10px]"
             startContent={<Thermometer className="w-3 h-3 ml-0.5" />}
+          >
+            {CATEGORY_LABEL[cat]}
+          </Chip>
+        );
+      case 'auth_connect':
+        return (
+          <Chip
+            key={cat}
+            size="sm"
+            variant="flat"
+            color="warning"
+            className="h-5 text-[10px]"
+            startContent={<KeyRound className="w-3 h-3 ml-0.5" />}
           >
             {CATEGORY_LABEL[cat]}
           </Chip>
@@ -390,25 +682,57 @@ export function AlertsPage({ onLocateDevice, onOpenCabling }: Props) {
   }, [detailAlert]);
 
   return (
-    <div className="h-[calc(100vh-65px)] flex flex-col">
+    <div className={PAGE_SHELL_CLASS}>
       {/* 顶部统计与筛选栏 */}
-      <div className="flex flex-wrap items-center gap-2 px-5 py-2.5 border-b border-slate-800/60 bg-slate-950/60">
+      <div className={PAGE_TOOLBAR_CLASS}>
+        <div className="inline-flex rounded-lg border border-slate-700/80 bg-slate-900 p-0.5">
+          <button
+            onClick={() => setViewScope('active')}
+            className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition ${
+              viewScope === 'active'
+                ? 'bg-sky-500/20 text-sky-200 border border-sky-500/40'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            活跃告警 ({activeAlerts.length})
+          </button>
+          <button
+            onClick={() => setViewScope('resolved')}
+            className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition ${
+              viewScope === 'resolved'
+                ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-500/40'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            已恢复 ({resolvedAlerts.length})
+          </button>
+          <button
+            onClick={() => setViewScope('ignored')}
+            className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition ${
+              viewScope === 'ignored'
+                ? 'bg-amber-500/20 text-amber-200 border border-amber-500/40'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            已忽略 ({ignoredAlerts.length})
+          </button>
+        </div>
         <Chip
           size="sm"
           variant="flat"
-          className="bg-slate-800/80 text-slate-200 h-6 text-[11px]"
+          className={TOOLBAR_CHIP_CLASS}
           startContent={<AlertTriangle className="w-3 h-3 ml-1 text-amber-400" />}
         >
-          共 {filtered.length} 条告警
+          当前显示 {filtered.length} 条
         </Chip>
-        <Chip size="sm" variant="flat" color="danger" className="h-6 text-[11px]">
+        <Chip size="sm" variant="flat" color="danger" className="h-7 text-[11px]">
           严重 {summary.critical}
         </Chip>
-        <Chip size="sm" variant="flat" color="warning" className="h-6 text-[11px]">
+        <Chip size="sm" variant="flat" color="warning" className="h-7 text-[11px]">
           一般 {summary.warning}
         </Chip>
-        <Chip size="sm" variant="flat" className="bg-slate-800/70 text-slate-300 h-6 text-[11px]">
-          离线 {summary.offline} · 硬件 {summary.hardware} · 高温 {summary.temp} · 链路 {summary.linkFault}
+        <Chip size="sm" variant="flat" className={TOOLBAR_CHIP_CLASS}>
+          离线 {summary.offline} · 凭据/连接 {summary.authConnect} · 硬件 {summary.hardware} · 高温 {summary.temp} · 链路 {summary.linkFault}
         </Chip>
 
         <Input
@@ -419,7 +743,7 @@ export function AlertsPage({ onLocateDevice, onOpenCabling }: Props) {
           onValueChange={setKeyword}
           startContent={<Search className="w-3.5 h-3.5 text-slate-400" />}
           className="w-72 max-w-full ml-auto"
-          classNames={{ inputWrapper: 'bg-slate-900 border-slate-700 h-8 min-h-8' }}
+          classNames={TOOLBAR_INPUT_CLASSNAMES}
         />
 
         <Select
@@ -428,7 +752,7 @@ export function AlertsPage({ onLocateDevice, onOpenCabling }: Props) {
           selectedKeys={[severityFilter]}
           onChange={(e) => setSeverityFilter(e.target.value || 'all')}
           className="w-32"
-          classNames={{ trigger: 'bg-slate-900 border-slate-700 h-8 min-h-8' }}
+          classNames={TOOLBAR_SELECT_CLASSNAMES}
           aria-label="告警等级筛选"
         >
           <SelectItem key="all">全部等级</SelectItem>
@@ -442,11 +766,12 @@ export function AlertsPage({ onLocateDevice, onOpenCabling }: Props) {
           selectedKeys={[categoryFilter]}
           onChange={(e) => setCategoryFilter(e.target.value || 'all')}
           className="w-36"
-          classNames={{ trigger: 'bg-slate-900 border-slate-700 h-8 min-h-8' }}
+          classNames={TOOLBAR_SELECT_CLASSNAMES}
           aria-label="告警类型筛选"
         >
           <SelectItem key="all">全部类型</SelectItem>
           <SelectItem key="offline">设备离线</SelectItem>
+          <SelectItem key="auth_connect">凭据/连接异常</SelectItem>
           <SelectItem key="hardware">硬件/系统异常</SelectItem>
           <SelectItem key="temp">高温告警</SelectItem>
           <SelectItem key="link_fault">链路故障</SelectItem>
@@ -458,7 +783,7 @@ export function AlertsPage({ onLocateDevice, onOpenCabling }: Props) {
           selectedKeys={[rowOptions.some((o) => o.key === rowFilter) ? rowFilter : 'all']}
           onChange={(e) => setRowFilter(e.target.value || 'all')}
           className="w-32"
-          classNames={{ trigger: 'bg-slate-900 border-slate-700 h-8 min-h-8' }}
+          classNames={TOOLBAR_SELECT_CLASSNAMES}
           aria-label="机排筛选"
         >
           {rowOptions.map((opt) => (
@@ -469,56 +794,49 @@ export function AlertsPage({ onLocateDevice, onOpenCabling }: Props) {
         <Button
           size="sm"
           variant="flat"
-          className="h-8 text-xs bg-slate-800 text-slate-200"
+          className={TOOLBAR_REFRESH_BTN_CLASS}
           startContent={<RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />}
-          onPress={load}
+          onPress={() => runWithLoading(load, '正在刷新告警监控...')}
         >
           刷新
         </Button>
       </div>
 
-      {error && (
-        <div className="mx-5 mt-3 px-3 py-2 rounded-lg bg-rose-950/60 border border-rose-800 text-xs text-rose-200">
-          {error}
-        </div>
-      )}
+      {error && <div className="px-5 py-2 text-xs text-rose-400">{error}</div>}
 
       {/* 告警列表 */}
-      <div className="flex-1 overflow-auto p-5">
-        {filtered.length === 0 ? (
-          <div className="h-64 flex flex-col items-center justify-center text-slate-400 border border-dashed border-slate-800 rounded-xl bg-slate-900/30">
-            <ServerCrash className="w-8 h-8 mb-2 text-slate-600" />
-            <p className="text-sm font-medium text-slate-300">
-              {loading ? '正在加载告警信息...' : '当前没有匹配的告警'}
-            </p>
-            <p className="text-xs text-slate-500 mt-1">
-              所有已监测设备运行正常，且无人工标记的故障链路
-            </p>
-          </div>
-        ) : (
-          <div className="border border-slate-800/80 rounded-xl overflow-hidden bg-slate-900/40">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="bg-slate-900/90 text-slate-400 border-b border-slate-800">
-                  <th className="py-2.5 px-3 font-semibold w-24">等级</th>
-                  <th className="py-2.5 px-3 font-semibold w-44">告警类型</th>
-                  <th className="py-2.5 px-3 font-semibold w-60">告警对象</th>
-                  <th className="py-2.5 px-3 font-semibold w-40">位置</th>
-                  <th className="py-2.5 px-3 font-semibold w-40">IP / 标识</th>
-                  <th className="py-2.5 px-3 font-semibold w-32">温度</th>
-                  <th className="py-2.5 px-3 font-semibold">告警详情 / 原因</th>
-                  <th className="py-2.5 px-3 font-semibold w-36">采集时间</th>
-                  <th className="py-2.5 px-3 font-semibold w-36 text-right">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.map((item) => (
-                  <tr
+      <div className={PAGE_CONTENT_CLASS}>
+        <ResizableTable
+          aria-label="告警列表"
+          radius="lg"
+          classNames={MANAGEMENT_TABLE_CLASSNAMES}
+        >
+              <TableHeader>
+                <TableColumn className="w-12 text-center">序号</TableColumn>
+                <TableColumn className="w-24">等级</TableColumn>
+                <TableColumn className="w-44">告警类型</TableColumn>
+                <TableColumn className="w-60">告警对象</TableColumn>
+                <TableColumn className="w-40">位置</TableColumn>
+                <TableColumn className="w-40">IP / 标识</TableColumn>
+                <TableColumn className="w-32">温度</TableColumn>
+                <TableColumn>告警详情 / 原因</TableColumn>
+                <TableColumn className="w-36">采集时间</TableColumn>
+                <TableColumn className="w-56 text-center">操作</TableColumn>
+              </TableHeader>
+              <TableBody
+                emptyContent={loading ? '正在加载告警信息...' : '当前没有匹配的告警'}
+                items={filtered.map((item, idx) => ({ ...item, _idx: idx + 1 }))}
+              >
+                {(item) => (
+                  <TableRow
                     key={item.id}
                     onClick={() => setDetailAlert(item)}
-                    className="border-b border-slate-800/60 hover:bg-slate-800/40 transition-colors align-top cursor-pointer"
+                    className="transition-colors cursor-pointer"
                   >
-                    <td className="py-2.5 px-3">
+                    <TableCell className="text-center font-mono text-slate-400 whitespace-nowrap">
+                      {item._idx}
+                    </TableCell>
+                    <TableCell className="py-2.5 px-3">
                       <Chip
                         size="sm"
                         variant="dot"
@@ -527,29 +845,29 @@ export function AlertsPage({ onLocateDevice, onOpenCabling }: Props) {
                       >
                         {item.severity === 'critical' ? '严重' : '告警'}
                       </Chip>
-                    </td>
-                    <td className="py-2.5 px-3">
+                    </TableCell>
+                    <TableCell className="py-2.5 px-3">
                       <div className="flex flex-wrap gap-1">
                         {item.categories.map((cat) => renderCategoryBadge(cat))}
                       </div>
-                    </td>
-                    <td className="py-2.5 px-3">
+                    </TableCell>
+                    <TableCell className="py-2.5 px-3">
                       <div className="font-semibold text-slate-100">{item.title}</div>
                       <div className="text-[11px] text-slate-400 mt-0.5">{item.subtitle}</div>
-                    </td>
-                    <td className="py-2.5 px-3 font-mono text-slate-300">
+                    </TableCell>
+                    <TableCell className="py-2.5 px-3 font-mono text-slate-300">
                       <div>{[item.rowName, item.rackCode].filter(Boolean).join(' · ') || '--'}</div>
                       {item.uRange !== '--' && (
                         <div className="text-[11px] text-slate-400">{item.uRange}</div>
                       )}
-                    </td>
-                    <td className="py-2.5 px-3 font-mono text-slate-300 break-all">
+                    </TableCell>
+                    <TableCell className="py-2.5 px-3 font-mono text-slate-300 break-all">
                       {item.ipText}
-                    </td>
-                    <td className="py-2.5 px-3 font-mono text-slate-300">
+                    </TableCell>
+                    <TableCell className="py-2.5 px-3 font-mono text-slate-300">
                       {item.tempText}
-                    </td>
-                    <td className="py-2.5 px-3">
+                    </TableCell>
+                    <TableCell className="py-2.5 px-3">
                       <ul className="space-y-0.5 text-slate-200">
                         {item.reasons.map((r, idx) => (
                           <li key={idx} className="leading-relaxed break-words">
@@ -557,15 +875,79 @@ export function AlertsPage({ onLocateDevice, onOpenCabling }: Props) {
                           </li>
                         ))}
                       </ul>
-                    </td>
-                    <td className="py-2.5 px-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">
+                      {item.ignoredMeta && (
+                        <div className="mt-1 text-[10px] text-amber-300/80">
+                          由 {item.ignoredMeta.ignored_by || 'admin'} 忽略于{' '}
+                          {new Date(item.ignoredMeta.created_at).toLocaleString()}
+                        </div>
+                      )}
+                      {item.resolvedMeta && (
+                        <div className="mt-1 text-[10px] text-emerald-300/80">
+                          由 {item.resolvedMeta.resolved_by || 'admin'} 标记恢复于{' '}
+                          {new Date(item.resolvedMeta.created_at).toLocaleString()}（同原因不再报警）
+                        </div>
+                      )}
+                    </TableCell>
+                    <TableCell className="py-2.5 px-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">
                       {item.updatedAt ? new Date(item.updatedAt).toLocaleString() : '--'}
-                    </td>
-                    <td
+                    </TableCell>
+                    <TableCell
                       className="py-2.5 px-3 text-right whitespace-nowrap"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <div className="inline-flex items-center gap-1">
+                        {role === 'admin' && viewScope === 'active' && (
+                          <Button
+                            size="sm"
+                            variant="flat"
+                            color="success"
+                            isLoading={actingId === item.id}
+                            className="h-6 min-w-0 px-2 text-[11px]"
+                            startContent={<CheckCircle2 className="w-3 h-3" />}
+                            onPress={() => askResolve(item)}
+                          >
+                            标记恢复
+                          </Button>
+                        )}
+                        {role === 'admin' && viewScope === 'active' && item.severity === 'warning' && (
+                          <Button
+                            size="sm"
+                            variant="flat"
+                            color="warning"
+                            isLoading={actingId === item.id}
+                            className="h-6 min-w-0 px-2 text-[11px]"
+                            startContent={<BellOff className="w-3 h-3" />}
+                            onPress={() => askIgnore(item)}
+                          >
+                            忽略
+                          </Button>
+                        )}
+                        {role === 'admin' && viewScope === 'resolved' && (
+                          <Button
+                            size="sm"
+                            variant="flat"
+                            color="default"
+                            isLoading={actingId === item.id}
+                            className="h-6 min-w-0 px-2 text-[11px] bg-slate-800 text-slate-200"
+                            startContent={<RotateCcw className="w-3 h-3" />}
+                            onPress={() => askUnresolve(item)}
+                          >
+                            重新激活
+                          </Button>
+                        )}
+                        {role === 'admin' && viewScope === 'ignored' && (
+                          <Button
+                            size="sm"
+                            variant="flat"
+                            color="warning"
+                            isLoading={actingId === item.id}
+                            className="h-6 min-w-0 px-2 text-[11px]"
+                            startContent={<RotateCcw className="w-3 h-3" />}
+                            onPress={() => askUnignore(item)}
+                          >
+                            取消忽略
+                          </Button>
+                        )}
                         <Button
                           size="sm"
                           variant="flat"
@@ -599,13 +981,11 @@ export function AlertsPage({ onLocateDevice, onOpenCabling }: Props) {
                           </Button>
                         )}
                       </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+                    </TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+        </ResizableTable>
       </div>
 
       {/* 告警详情弹窗 */}
@@ -678,15 +1058,21 @@ export function AlertsPage({ onLocateDevice, onOpenCabling }: Props) {
                           </span>
                         </div>
                         <div>
-                          <span className="text-slate-400">管理 IP：</span>
+                          <span className="text-slate-400">
+                            {detailAlert.device.type === 'storage' ? 'SP-1 管理 IP：' : '管理 IP：'}
+                          </span>
                           <span className="font-mono text-slate-200">
                             {detailAlert.device.mgmt_ip || '--'}
                           </span>
                         </div>
                         <div>
-                          <span className="text-slate-400">BMC IP：</span>
+                          <span className="text-slate-400">
+                            {detailAlert.device.type === 'storage' ? 'SP-2 管理 IP：' : 'BMC IP：'}
+                          </span>
                           <span className="font-mono text-slate-200">
-                            {detailAlert.device.bmc_ip || '--'}
+                            {(detailAlert.device.type === 'storage'
+                              ? detailAlert.device.sp_b_ip
+                              : detailAlert.device.bmc_ip) || '--'}
                           </span>
                         </div>
                         <div>
@@ -741,42 +1127,55 @@ export function AlertsPage({ onLocateDevice, onOpenCabling }: Props) {
                           <span className="font-mono text-slate-400">{detailAlert.tempText}</span>
                         </div>
                         {sortedTemps.length > 0 && (
-                          <div className="max-h-44 overflow-auto border border-slate-800/80 rounded">
-                            <table className="w-full text-left border-collapse text-[11px]">
-                              <thead>
-                                <tr className="bg-slate-900 text-slate-400 border-b border-slate-800">
-                                  <th className="py-1.5 px-2.5">传感器</th>
-                                  <th className="py-1.5 px-2.5">分组</th>
-                                  <th className="py-1.5 px-2.5">温度</th>
-                                  <th className="py-1.5 px-2.5">状态</th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {sortedTemps.map((temp, idx) => {
+                          <ResizableTable
+                            aria-label="温度传感器明细"
+                            radius="lg"
+                            classNames={{
+                              wrapper: 'max-h-44 bg-slate-900/70 border border-slate-800/80 shadow-none rounded-2xl p-2 overflow-auto',
+                              table: 'min-w-full text-[11px]',
+                              th: 'bg-slate-800/80 text-slate-400 text-[11px] font-medium h-8 px-2.5 whitespace-nowrap first:rounded-l-lg last:rounded-r-lg',
+                              td: 'text-[11px] py-2 px-2.5',
+                            }}
+                          >
+                              <TableHeader>
+                                <TableColumn className="w-10 text-center">序号</TableColumn>
+                                <TableColumn>传感器</TableColumn>
+                                <TableColumn>分组</TableColumn>
+                                <TableColumn>温度</TableColumn>
+                                <TableColumn>状态</TableColumn>
+                              </TableHeader>
+                              <TableBody
+                                items={sortedTemps.map((temp, idx) => ({
+                                  ...temp,
+                                  _key: `${temp.name}-${idx}`,
+                                  _idx: idx + 1,
+                                }))}
+                              >
+                                {(temp) => {
                                   const bad = isAbnormalStatus(temp.status) || temp.value >= 60;
                                   return (
-                                    <tr
-                                      key={`${temp.name}-${idx}`}
-                                      className={`border-b border-slate-800/50 ${
-                                        bad ? 'bg-rose-950/30 text-rose-200' : 'text-slate-300'
-                                      }`}
+                                    <TableRow
+                                      key={temp._key}
+                                      className={bad ? 'bg-rose-950/30 text-rose-200' : 'text-slate-300'}
                                     >
-                                      <td className="py-1.5 px-2.5 font-mono">{temp.name}</td>
-                                      <td className="py-1.5 px-2.5">
+                                      <TableCell className="text-center font-mono text-slate-400">
+                                        {temp._idx}
+                                      </TableCell>
+                                      <TableCell className="font-mono">{temp.name}</TableCell>
+                                      <TableCell>
                                         {TEMP_GROUP_LABEL[temp.group || 'other'] || temp.group || '--'}
-                                      </td>
-                                      <td className="py-1.5 px-2.5 font-mono font-semibold">
+                                      </TableCell>
+                                      <TableCell className="font-mono font-semibold">
                                         {Math.round(temp.value * 10) / 10}°C
-                                      </td>
-                                      <td className="py-1.5 px-2.5 font-mono">
+                                      </TableCell>
+                                      <TableCell className="font-mono">
                                         {temp.status || '--'}
-                                      </td>
-                                    </tr>
+                                      </TableCell>
+                                    </TableRow>
                                   );
-                                })}
-                              </tbody>
-                            </table>
-                          </div>
+                                }}
+                              </TableBody>
+                          </ResizableTable>
                         )}
                       </div>
                     )}
@@ -794,43 +1193,58 @@ export function AlertsPage({ onLocateDevice, onOpenCabling }: Props) {
                           </span>
                         </div>
                         {sortedDisks.length > 0 && (
-                          <div className="max-h-48 overflow-auto border border-slate-800/80 rounded">
-                            <table className="w-full text-left border-collapse text-[11px]">
-                              <thead>
-                                <tr className="bg-slate-900 text-slate-400 border-b border-slate-800">
-                                  <th className="py-1.5 px-2.5">盘位 / 名称</th>
-                                  <th className="py-1.5 px-2.5">型号</th>
-                                  <th className="py-1.5 px-2.5">序列号</th>
-                                  <th className="py-1.5 px-2.5">容量 / 介质</th>
-                                  <th className="py-1.5 px-2.5">健康状态</th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {sortedDisks.map((disk, idx) => {
+                          <ResizableTable
+                            aria-label="物理磁盘明细"
+                            radius="lg"
+                            classNames={{
+                              wrapper: 'max-h-48 bg-slate-900/70 border border-slate-800/80 shadow-none rounded-2xl p-2 overflow-auto',
+                              table: 'min-w-full text-[11px]',
+                              th: 'bg-slate-800/80 text-slate-400 text-[11px] font-medium h-8 px-2.5 whitespace-nowrap first:rounded-l-lg last:rounded-r-lg',
+                              td: 'text-[11px] py-2 px-2.5',
+                            }}
+                          >
+                              <TableHeader>
+                                <TableColumn className="w-10 text-center">序号</TableColumn>
+                                <TableColumn>盘位 / 名称</TableColumn>
+                                <TableColumn>型号</TableColumn>
+                                <TableColumn>序列号</TableColumn>
+                                <TableColumn>容量 / 介质</TableColumn>
+                                <TableColumn>健康状态</TableColumn>
+                              </TableHeader>
+                              <TableBody
+                                items={sortedDisks.map((disk, idx) => ({
+                                  ...disk,
+                                  _key: `${disk.name || 'disk'}-${idx}`,
+                                  _idx: idx + 1,
+                                }))}
+                              >
+                                {(disk) => {
                                   const bad = isAbnormalStatus(disk.health);
                                   return (
-                                    <tr
-                                      key={`${disk.name || 'disk'}-${idx}`}
-                                      className={`border-b border-slate-800/50 ${
+                                    <TableRow
+                                      key={disk._key}
+                                      className={
                                         bad ? 'bg-rose-950/40 text-rose-200 font-semibold' : 'text-slate-300'
-                                      }`}
+                                      }
                                     >
-                                      <td className="py-1.5 px-2.5 font-mono">{disk.name || '--'}</td>
-                                      <td className="py-1.5 px-2.5 font-mono">{disk.model || '--'}</td>
-                                      <td className="py-1.5 px-2.5 font-mono">{disk.serial || '--'}</td>
-                                      <td className="py-1.5 px-2.5 font-mono">
+                                      <TableCell className="text-center font-mono text-slate-400">
+                                        {disk._idx}
+                                      </TableCell>
+                                      <TableCell className="font-mono">{disk.name || '--'}</TableCell>
+                                      <TableCell className="font-mono">{disk.model || '--'}</TableCell>
+                                      <TableCell className="font-mono">{disk.serial || '--'}</TableCell>
+                                      <TableCell className="font-mono">
                                         {disk.size_gb ? `${disk.size_gb}GB` : '--'}
                                         {disk.media ? ` · ${disk.media}` : ''}
-                                      </td>
-                                      <td className="py-1.5 px-2.5 font-mono">
+                                      </TableCell>
+                                      <TableCell className="font-mono">
                                         {disk.health || '--'}
-                                      </td>
-                                    </tr>
+                                      </TableCell>
+                                    </TableRow>
                                   );
-                                })}
-                              </tbody>
-                            </table>
-                          </div>
+                                }}
+                              </TableBody>
+                          </ResizableTable>
                         )}
                       </div>
                     )}
@@ -885,6 +1299,52 @@ export function AlertsPage({ onLocateDevice, onOpenCabling }: Props) {
               </ModalBody>
 
               <ModalFooter>
+                {role === 'admin' && !(resolvedMap.get(detailAlert.id)?.fingerprint === detailAlert.fingerprint) && (
+                  <Button
+                    variant="flat"
+                    color="success"
+                    isLoading={actingId === detailAlert.id}
+                    startContent={<CheckCircle2 className="w-3.5 h-3.5" />}
+                    onPress={() => askResolve(detailAlert)}
+                  >
+                    标记恢复
+                  </Button>
+                )}
+                {role === 'admin' && resolvedMap.get(detailAlert.id)?.fingerprint === detailAlert.fingerprint && (
+                  <Button
+                    variant="flat"
+                    isLoading={actingId === detailAlert.id}
+                    startContent={<RotateCcw className="w-3.5 h-3.5" />}
+                    onPress={() => askUnresolve(detailAlert)}
+                  >
+                    重新激活
+                  </Button>
+                )}
+                {role === 'admin' && detailAlert.severity === 'warning' && !ignoredMap.has(detailAlert.id) && (
+                  <Button
+                    variant="flat"
+                    color="warning"
+                    isLoading={actingId === detailAlert.id}
+                    startContent={<BellOff className="w-3.5 h-3.5" />}
+                    onPress={() => askIgnore(detailAlert)}
+                  >
+                    忽略一般告警
+                  </Button>
+                )}
+                {role === 'admin' && detailAlert.severity === 'warning' && ignoredMap.has(detailAlert.id) && (
+                  <Button
+                    variant="flat"
+                    color="warning"
+                    isLoading={actingId === detailAlert.id}
+                    startContent={<RotateCcw className="w-3.5 h-3.5" />}
+                    onPress={() => askUnignore(detailAlert)}
+                  >
+                    取消忽略
+                  </Button>
+                )}
+                {role === 'admin' && detailAlert.severity === 'critical' && (
+                  <span className="text-[11px] text-rose-400/80 mr-auto">严重告警不可忽略（已修复可点击标记恢复）</span>
+                )}
                 <Button variant="flat" onPress={() => setDetailAlert(null)}>
                   关闭
                 </Button>
@@ -947,6 +1407,16 @@ export function AlertsPage({ onLocateDevice, onOpenCabling }: Props) {
           )}
         </ModalContent>
       </Modal>
+
+      <ConfirmDialog
+        isOpen={Boolean(confirmState)}
+        title={confirmState?.title || ''}
+        message={confirmState?.message || ''}
+        confirmLabel={confirmState?.confirmLabel || '确认'}
+        confirmColor={confirmState?.confirmColor || 'primary'}
+        onConfirm={runConfirm}
+        onClose={() => setConfirmState(null)}
+      />
     </div>
   );
 }

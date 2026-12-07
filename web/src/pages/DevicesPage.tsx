@@ -1,6 +1,19 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Chip, Input, Select, SelectItem } from '@heroui/react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Button,
+  Chip,
+  Input,
+  Select,
+  SelectItem,
+  TableBody,
+  TableCell,
+  TableColumn,
+  TableHeader,
+  TableRow,
+} from '@heroui/react';
+import { ResizableTable } from '../components/ResizableTable';
+import {
+  ArrowRightLeft,
   Box,
   Download,
   ExternalLink,
@@ -9,11 +22,30 @@ import {
   Server,
 } from 'lucide-react';
 import { api } from '../api/client';
-import { Device, DeviceType } from '../types';
+import { Device, DeviceType, Role } from '../types';
+import { DeviceMoveModal } from '../components/DeviceMoveModal';
+import { UndoToast, ToastState } from '../components/UndoToast';
+import { useFullScreenLoading } from '../components/FullScreenLoading';
 import { downloadXlsx, XlsxCellValue } from '../utils/xlsx';
+import {
+  formatDateTime,
+  MANAGEMENT_TABLE_CLASSNAMES,
+  PAGE_CONTENT_CLASS,
+  PAGE_SHELL_CLASS,
+  PAGE_TOOLBAR_CLASS,
+  TOOLBAR_ACTION_BTN_CLASS,
+  TOOLBAR_CHIP_CLASS,
+  TOOLBAR_INPUT_CLASSNAMES,
+  TOOLBAR_REFRESH_BTN_CLASS,
+  TOOLBAR_SELECT_CLASSNAMES,
+} from '../components/tableStyles';
 
 interface Props {
+  role?: Role;
   onLocateDevice: (deviceId: number, rackId: number, mode: 'drawer' | '3d') => void;
+  isActive?: boolean;
+  mutationVersion?: number;
+  onDataMutated?: () => void;
 }
 
 const TYPE_LABEL: Record<DeviceType, string> = {
@@ -48,10 +80,19 @@ function formatURange(startU: number, uHeight: number): string {
   return h > 1 ? `U${startU}~U${startU + h - 1}` : `U${startU}`;
 }
 
-export function DevicesPage({ onLocateDevice }: Props) {
+export function DevicesPage({
+  role = 'viewer',
+  onLocateDevice,
+  isActive = true,
+  mutationVersion = 0,
+  onDataMutated,
+}: Props) {
   const [devices, setDevices] = useState<Device[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [moveTarget, setMoveTarget] = useState<Device | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const { runWithLoading } = useFullScreenLoading();
 
   const [keyword, setKeyword] = useState('');
   const [rowFilter, setRowFilter] = useState('all');
@@ -75,6 +116,14 @@ export function DevicesPage({ onLocateDevice }: Props) {
   useEffect(() => {
     load();
   }, []);
+
+  const lastMutationRef = useRef(mutationVersion);
+  useEffect(() => {
+    if (isActive && mutationVersion !== lastMutationRef.current) {
+      lastMutationRef.current = mutationVersion;
+      load();
+    }
+  }, [isActive, mutationVersion]);
 
   const rowOptions = useMemo(() => {
     const names = Array.from(
@@ -111,6 +160,7 @@ export function DevicesPage({ onLocateDevice }: Props) {
         d.name,
         d.hostname,
         d.mgmt_ip,
+        d.sp_b_ip,
         d.bmc_ip,
         d.rack_code,
         d.row_name,
@@ -152,7 +202,8 @@ export function DevicesPage({ onLocateDevice }: Props) {
       '设备类型',
       '在线状态',
       '健康状态',
-      '管理IP',
+      '管理IP / SP-1 IP',
+      'SP-2 管理IP',
       'BMC IP',
       '厂商',
       '型号',
@@ -168,6 +219,7 @@ export function DevicesPage({ onLocateDevice }: Props) {
       '使用人',
       '标签',
       '备注',
+      '创建时间',
     ];
     const rows: XlsxCellValue[][] = filtered.map((d) => {
       const t = d.telemetry;
@@ -185,6 +237,7 @@ export function DevicesPage({ onLocateDevice }: Props) {
         ONLINE_LABEL[online] || online,
         HEALTH_LABEL[health] || health,
         d.mgmt_ip || '',
+        d.sp_b_ip || '',
         d.bmc_ip || '',
         d.vendor || '',
         d.model || '',
@@ -200,6 +253,7 @@ export function DevicesPage({ onLocateDevice }: Props) {
         d.owner || '',
         (d.tags || []).map((tag) => tag.name).join(', '),
         d.notes || '',
+        formatDateTime(d.created_at),
       ];
     });
     const dateStr = new Date().toISOString().slice(0, 10);
@@ -207,22 +261,22 @@ export function DevicesPage({ onLocateDevice }: Props) {
   };
 
   return (
-    <div className="h-[calc(100vh-65px)] flex flex-col">
+    <div className={PAGE_SHELL_CLASS}>
       {/* 顶部工具栏与筛选 */}
-      <div className="flex flex-wrap items-center gap-2 px-5 py-2.5 border-b border-slate-800/60 bg-slate-950/60">
+      <div className={PAGE_TOOLBAR_CLASS}>
         <Chip
           size="sm"
           variant="flat"
-          className="bg-slate-800/80 text-slate-300 h-6 text-[11px]"
+          className={TOOLBAR_CHIP_CLASS}
           startContent={<Server className="w-3 h-3 ml-1 text-sky-400" />}
         >
           共 {filtered.length} 台设备
         </Chip>
-        <Chip size="sm" variant="flat" color="success" className="h-6 text-[11px]">
+        <Chip size="sm" variant="flat" color="success" className="h-7 text-[11px]">
           在线 {onlineCount}
         </Chip>
         {alertCount > 0 && (
-          <Chip size="sm" variant="flat" color="warning" className="h-6 text-[11px]">
+          <Chip size="sm" variant="flat" color="warning" className="h-7 text-[11px]">
             告警 {alertCount}
           </Chip>
         )}
@@ -235,7 +289,7 @@ export function DevicesPage({ onLocateDevice }: Props) {
           onValueChange={setKeyword}
           startContent={<Search className="w-3.5 h-3.5 text-slate-400" />}
           className="w-80 max-w-full"
-          classNames={{ inputWrapper: 'bg-slate-900 border-slate-700 h-8 min-h-8' }}
+          classNames={TOOLBAR_INPUT_CLASSNAMES}
         />
 
         <Select
@@ -244,7 +298,7 @@ export function DevicesPage({ onLocateDevice }: Props) {
           selectedKeys={[rowOptions.some((o) => o.key === rowFilter) ? rowFilter : 'all']}
           onChange={(e) => setRowFilter(e.target.value || 'all')}
           className="w-36"
-          classNames={{ trigger: 'bg-slate-900 border-slate-700 h-8 min-h-8' }}
+          classNames={TOOLBAR_SELECT_CLASSNAMES}
           aria-label="机排筛选"
         >
           {rowOptions.map((opt) => (
@@ -258,7 +312,7 @@ export function DevicesPage({ onLocateDevice }: Props) {
           selectedKeys={[typeFilter]}
           onChange={(e) => setTypeFilter(e.target.value || 'all')}
           className="w-28"
-          classNames={{ trigger: 'bg-slate-900 border-slate-700 h-8 min-h-8' }}
+          classNames={TOOLBAR_SELECT_CLASSNAMES}
           aria-label="类型筛选"
         >
           <SelectItem key="all">全部类型</SelectItem>
@@ -274,7 +328,7 @@ export function DevicesPage({ onLocateDevice }: Props) {
           selectedKeys={[onlineFilter]}
           onChange={(e) => setOnlineFilter(e.target.value || 'all')}
           className="w-28"
-          classNames={{ trigger: 'bg-slate-900 border-slate-700 h-8 min-h-8' }}
+          classNames={TOOLBAR_SELECT_CLASSNAMES}
           aria-label="在线状态筛选"
         >
           <SelectItem key="all">全部状态</SelectItem>
@@ -289,7 +343,7 @@ export function DevicesPage({ onLocateDevice }: Props) {
           selectedKeys={[tagOptions.some((o) => o.key === tagFilter) ? tagFilter : 'all']}
           onChange={(e) => setTagFilter(e.target.value || 'all')}
           className="w-32"
-          classNames={{ trigger: 'bg-slate-900 border-slate-700 h-8 min-h-8' }}
+          classNames={TOOLBAR_SELECT_CLASSNAMES}
           aria-label="标签筛选"
         >
           {tagOptions.map((opt) => (
@@ -300,9 +354,10 @@ export function DevicesPage({ onLocateDevice }: Props) {
         <div className="ml-auto flex items-center gap-2">
           <Button
             size="sm"
-            variant="light"
+            variant="flat"
+            className={TOOLBAR_REFRESH_BTN_CLASS}
             startContent={<RefreshCw className="w-3.5 h-3.5" />}
-            onPress={load}
+            onPress={() => runWithLoading(load, '正在刷新设备总览...')}
             isLoading={loading}
           >
             刷新
@@ -311,6 +366,7 @@ export function DevicesPage({ onLocateDevice }: Props) {
             size="sm"
             color="primary"
             variant="flat"
+            className={TOOLBAR_ACTION_BTN_CLASS}
             startContent={<Download className="w-3.5 h-3.5" />}
             onPress={exportXlsx}
             isDisabled={filtered.length === 0}
@@ -323,28 +379,35 @@ export function DevicesPage({ onLocateDevice }: Props) {
       {error && <div className="px-5 py-2 text-xs text-rose-400">{error}</div>}
 
       {/* 设备总览表格 */}
-      <div className="flex-1 overflow-auto">
-        <table className="w-full text-xs border-collapse">
-          <thead className="sticky top-0 z-10 bg-slate-950 border-b border-slate-800 text-slate-400">
-            <tr>
-              <th className="text-left px-3 py-2.5 font-medium whitespace-nowrap">设备名称</th>
-              <th className="text-left px-3 py-2.5 font-medium whitespace-nowrap">位置</th>
-              <th className="text-left px-3 py-2.5 font-medium whitespace-nowrap">类型</th>
-              <th className="text-left px-3 py-2.5 font-medium whitespace-nowrap">状态</th>
-              <th className="text-left px-3 py-2.5 font-medium whitespace-nowrap">IP 地址</th>
-              <th className="text-left px-3 py-2.5 font-medium whitespace-nowrap">厂商 / 型号</th>
-              <th className="text-left px-3 py-2.5 font-medium whitespace-nowrap">硬件配置</th>
-              <th className="text-left px-3 py-2.5 font-medium whitespace-nowrap">温度</th>
-              <th className="text-left px-3 py-2.5 font-medium whitespace-nowrap">系统</th>
-              <th className="text-left px-3 py-2.5 font-medium whitespace-nowrap">使用人</th>
-              <th className="text-left px-3 py-2.5 font-medium whitespace-nowrap">标签</th>
-              <th className="text-left px-3 py-2.5 font-medium whitespace-nowrap">SN / 资产号</th>
-              <th className="text-left px-3 py-2.5 font-medium whitespace-nowrap">备注</th>
-              <th className="text-right px-3 py-2.5 font-medium whitespace-nowrap">操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            {filtered.map((d) => {
+      <div className={PAGE_CONTENT_CLASS}>
+        <ResizableTable
+          aria-label="设备总览表"
+          radius="lg"
+          classNames={MANAGEMENT_TABLE_CLASSNAMES}
+        >
+          <TableHeader>
+            <TableColumn className="w-12 text-center">序号</TableColumn>
+            <TableColumn>设备名称</TableColumn>
+            <TableColumn>位置</TableColumn>
+            <TableColumn>类型</TableColumn>
+            <TableColumn>状态</TableColumn>
+            <TableColumn>IP 地址</TableColumn>
+            <TableColumn>厂商 / 型号</TableColumn>
+            <TableColumn>硬件配置</TableColumn>
+            <TableColumn>温度</TableColumn>
+            <TableColumn>系统</TableColumn>
+            <TableColumn>使用人</TableColumn>
+            <TableColumn>标签</TableColumn>
+            <TableColumn>SN / 资产号</TableColumn>
+            <TableColumn>备注</TableColumn>
+            <TableColumn>创建时间</TableColumn>
+            <TableColumn className="text-center">操作</TableColumn>
+          </TableHeader>
+          <TableBody
+            emptyContent={loading ? '加载中...' : '暂无符合条件的设备记录'}
+            items={filtered.map((d, idx) => ({ ...d, _idx: idx + 1 }))}
+          >
+            {(d) => {
               const t = d.telemetry;
               const online = t?.online_status || 'unknown';
               const health = t?.health_status || 'unknown';
@@ -360,29 +423,30 @@ export function DevicesPage({ onLocateDevice }: Props) {
               if (t?.disk_count && t.disk_count > 0) hwParts.push(`${t.disk_count}盘`);
 
               return (
-                <tr
+                <TableRow
                   key={d.id}
                   onClick={() => onLocateDevice(d.id, d.rack_id, 'drawer')}
-                  className="border-b border-slate-800/60 hover:bg-slate-900/60 cursor-pointer transition-colors"
+                  className="cursor-pointer transition-colors"
                 >
-                  <td className="px-3 py-2 whitespace-nowrap">
+                  <TableCell className="text-center font-mono text-slate-400 whitespace-nowrap">{d._idx}</TableCell>
+                  <TableCell className="px-3 py-2 whitespace-nowrap">
                     <div className="font-medium text-slate-100">{d.name}</div>
                     {d.hostname && (
                       <div className="text-[10px] font-mono text-slate-500">{d.hostname}</div>
                     )}
-                  </td>
-                  <td className="px-3 py-2 whitespace-nowrap text-slate-300">
+                  </TableCell>
+                  <TableCell className="px-3 py-2 whitespace-nowrap text-slate-300">
                     <div>{d.row_name || '—'}</div>
                     <div className="text-[10px] font-mono text-sky-400">
                       {d.rack_code ? `${d.rack_code} 柜` : `机柜#${d.rack_id}`} · {formatURange(d.start_u, d.u_height)}
                     </div>
-                  </td>
-                  <td className="px-3 py-2 whitespace-nowrap">
+                  </TableCell>
+                  <TableCell className="px-3 py-2 whitespace-nowrap">
                     <Chip size="sm" variant="flat" color={TYPE_COLOR[d.type] || 'default'} className="h-5 text-[10px]">
                       {TYPE_LABEL[d.type] || d.type}
                     </Chip>
-                  </td>
-                  <td className="px-3 py-2 whitespace-nowrap">
+                  </TableCell>
+                  <TableCell className="px-3 py-2 whitespace-nowrap">
                     <div className="flex items-center gap-1.5">
                       <span className={`w-1.5 h-1.5 rounded-full ${dotClass}`} />
                       <span
@@ -406,12 +470,26 @@ export function DevicesPage({ onLocateDevice }: Props) {
                         {HEALTH_LABEL[health]}
                       </div>
                     )}
-                  </td>
-                  <td className="px-3 py-2 whitespace-nowrap font-mono text-[11px]">
-                    <div className="text-slate-200">{d.mgmt_ip || '—'}</div>
-                    {d.bmc_ip && <div className="text-[10px] text-slate-500">BMC {d.bmc_ip}</div>}
-                  </td>
-                  <td className="px-3 py-2 max-w-[180px]">
+                  </TableCell>
+                  <TableCell className="px-3 py-2 whitespace-nowrap font-mono text-[11px]">
+                    {d.type === 'storage' ? (
+                      <>
+                        <div className="text-slate-200">
+                          {d.mgmt_ip ? <span className="text-slate-500 mr-1">SP-1</span> : null}
+                          {d.mgmt_ip || '—'}
+                        </div>
+                        {d.sp_b_ip && (
+                          <div className="text-[10px] text-amber-300/80">SP-2 {d.sp_b_ip}</div>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <div className="text-slate-200">{d.mgmt_ip || '—'}</div>
+                        {d.bmc_ip && <div className="text-[10px] text-slate-500">BMC {d.bmc_ip}</div>}
+                      </>
+                    )}
+                  </TableCell>
+                  <TableCell className="px-3 py-2 max-w-[180px]">
                     <div className="text-slate-200 truncate" title={[d.vendor, d.model].filter(Boolean).join(' ')}>
                       {d.vendor || '—'}
                     </div>
@@ -420,8 +498,8 @@ export function DevicesPage({ onLocateDevice }: Props) {
                         {d.model}
                       </div>
                     )}
-                  </td>
-                  <td className="px-3 py-2 max-w-[180px]">
+                  </TableCell>
+                  <TableCell className="px-3 py-2 max-w-[180px]">
                     <div className="font-mono text-slate-200 whitespace-nowrap">
                       {hwParts.length > 0 ? hwParts.join(' / ') : '—'}
                     </div>
@@ -430,8 +508,8 @@ export function DevicesPage({ onLocateDevice }: Props) {
                         {t.cpu_model}
                       </div>
                     )}
-                  </td>
-                  <td className="px-3 py-2 whitespace-nowrap font-mono">
+                  </TableCell>
+                  <TableCell className="px-3 py-2 whitespace-nowrap font-mono">
                     {t?.max_temp_c != null && t.max_temp_c > 0 ? (
                       <span className={t.max_temp_c >= 70 ? 'text-rose-400' : 'text-amber-300'}>
                         {Math.round(t.max_temp_c)}°C
@@ -444,16 +522,16 @@ export function DevicesPage({ onLocateDevice }: Props) {
                         进风 {Math.round(t.inlet_temp_c)}°C
                       </div>
                     )}
-                  </td>
-                  <td className="px-3 py-2 max-w-[160px]">
+                  </TableCell>
+                  <TableCell className="px-3 py-2 max-w-[160px]">
                     <div className="truncate text-slate-300" title={t?.os_info || ''}>
                       {t?.os_info || '—'}
                     </div>
-                  </td>
-                  <td className="px-3 py-2 whitespace-nowrap text-slate-300">
+                  </TableCell>
+                  <TableCell className="px-3 py-2 whitespace-nowrap text-slate-300">
                     {d.owner || '—'}
-                  </td>
-                  <td className="px-3 py-2 max-w-[180px]">
+                  </TableCell>
+                  <TableCell className="px-3 py-2 max-w-[180px]">
                     {d.tags && d.tags.length > 0 ? (
                       <div className="flex flex-wrap gap-1">
                         {d.tags.map((tag) => (
@@ -473,17 +551,20 @@ export function DevicesPage({ onLocateDevice }: Props) {
                     ) : (
                       <span className="text-slate-500">—</span>
                     )}
-                  </td>
-                  <td className="px-3 py-2 whitespace-nowrap font-mono text-[11px]">
+                  </TableCell>
+                  <TableCell className="px-3 py-2 whitespace-nowrap font-mono text-[11px]">
                     <div className="text-slate-300">{d.serial_number || '—'}</div>
                     {d.asset_tag && <div className="text-[10px] text-slate-500">{d.asset_tag}</div>}
-                  </td>
-                  <td className="px-3 py-2 max-w-[180px]">
+                  </TableCell>
+                  <TableCell className="px-3 py-2 max-w-[180px]">
                     <div className="truncate text-slate-400" title={d.notes || ''}>
                       {d.notes || '—'}
                     </div>
-                  </td>
-                  <td
+                  </TableCell>
+                  <TableCell className="px-3 py-2 whitespace-nowrap font-mono text-slate-400">
+                    {formatDateTime(d.created_at)}
+                  </TableCell>
+                  <TableCell
                     className="px-3 py-2 whitespace-nowrap text-right"
                     onClick={(e) => e.stopPropagation()}
                   >
@@ -497,6 +578,18 @@ export function DevicesPage({ onLocateDevice }: Props) {
                       >
                         详情
                       </Button>
+                      {role === 'admin' && (
+                        <Button
+                          size="sm"
+                          variant="flat"
+                          color="secondary"
+                          className="h-6 px-2 min-w-0 text-[11px]"
+                          startContent={<ArrowRightLeft className="w-3 h-3" />}
+                          onPress={() => setMoveTarget(d)}
+                        >
+                          迁移
+                        </Button>
+                      )}
                       <Button
                         size="sm"
                         variant="flat"
@@ -508,20 +601,31 @@ export function DevicesPage({ onLocateDevice }: Props) {
                         3D 定位
                       </Button>
                     </div>
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               );
-            })}
-            {!loading && filtered.length === 0 && (
-              <tr>
-                <td colSpan={14} className="text-center py-12 text-slate-500">
-                  暂无符合条件的设备记录
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
+            }}
+          </TableBody>
+        </ResizableTable>
       </div>
+
+      <DeviceMoveModal
+        isOpen={Boolean(moveTarget)}
+        onClose={() => setMoveTarget(null)}
+        device={moveTarget}
+        onMoved={async (res) => {
+          await load();
+          onDataMutated?.();
+          const unlinkNote =
+            res.unlinked_count > 0 ? `，已断开 ${res.unlinked_count} 条连线` : '';
+          setToast({
+            id: Date.now(),
+            message: `已将「${res.device_name}」迁移至 ${res.to_rack_code} U${res.to_start_u}${unlinkNote}`,
+          });
+        }}
+      />
+
+      <UndoToast toast={toast} onDismiss={() => setToast(null)} />
     </div>
   );
 }

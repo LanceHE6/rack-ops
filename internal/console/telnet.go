@@ -11,8 +11,6 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-
-	"github.com/LanceHE6/rackops/internal/model"
 )
 
 const (
@@ -30,8 +28,7 @@ const (
 	optNAWS  byte = 31
 )
 
-func (cs *ConsoleService) handleTelnet(ws *websocket.Conn, r *http.Request, dev *model.Device, cred *model.DeviceCredential, secret string) {
-	port := cred.SSHPort
+func (cs *ConsoleService) handleTelnet(ws *websocket.Conn, r *http.Request, hostIP string, port int, username, secret string) {
 	if port <= 0 {
 		port = 23
 	}
@@ -49,7 +46,7 @@ func (cs *ConsoleService) handleTelnet(ws *websocket.Conn, r *http.Request, dev 
 		}
 	}
 
-	addr := net.JoinHostPort(dev.MgmtIP, strconv.Itoa(port))
+	addr := net.JoinHostPort(hostIP, strconv.Itoa(port))
 	conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
 	if err != nil {
 		_ = ws.WriteMessage(websocket.TextMessage, []byte(fmt.Sprintf("\r\n\x1b[31m[RackOps] Telnet 连接失败: %v\x1b[0m\r\n", err)))
@@ -174,10 +171,10 @@ func (cs *ConsoleService) handleTelnet(ws *websocket.Conn, r *http.Request, dev 
 							promptTail.Reset()
 							promptTail.WriteString(tail)
 						}
-						if !sentUser && cred.SSHUser != "" && (strings.Contains(tail, "login:") || strings.Contains(tail, "username:") || strings.Contains(tail, "user:")) {
+						if !sentUser && username != "" && (strings.Contains(tail, "login:") || strings.Contains(tail, "username:") || strings.Contains(tail, "user:")) {
 							sentUser = true
 							promptTail.Reset()
-							_ = sendRaw([]byte(cred.SSHUser + "\r\n"))
+							_ = sendRaw([]byte(username + "\r\n"))
 						} else if !sentPass && secret != "" && strings.Contains(tail, "password:") {
 							sentPass = true
 							promptTail.Reset()

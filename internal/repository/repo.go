@@ -296,8 +296,8 @@ func (r *Repository) UpdateRack(id int64, name string, totalU int, description s
 // Device methods
 func (r *Repository) ListDevicesByRackID(rackID int64) ([]*model.Device, error) {
 	query := `
-		SELECT d.id, d.rack_id, d.start_u, d.u_height, d.type, d.sub_brand, d.name, d.hostname, d.asset_tag,
-		       d.vendor, d.model, d.serial_number, d.mgmt_ip, d.bmc_ip, d.notes, d.owner, d.created_at, d.updated_at,
+		SELECT d.id, d.rack_id, d.start_u, d.u_height, d.type, d.sub_brand, COALESCE(d.rear_layout, ''), d.name, d.hostname, d.asset_tag,
+		       d.vendor, d.model, d.serial_number, d.mgmt_ip, COALESCE(d.sp_b_ip, ''), d.bmc_ip, d.notes, d.owner, d.created_at, d.updated_at,
 		       r.code, rr.name,
 		       t.online_status, t.power_state, t.health_status, t.max_temp_c, t.inlet_temp_c,
 		       t.cpu_model, t.cpu_count, t.memory_gb, t.disk_count, t.disk_health_summary,
@@ -325,13 +325,14 @@ func (r *Repository) ListDevicesByRackID(rackID int64) ([]*model.Device, error) 
 	}
 	r.attachDetailTelemetry(devices)
 	r.attachDeviceTags(devices)
+	r.attachDeviceCredentials(devices)
 	return devices, nil
 }
 
 func (r *Repository) GetDeviceByID(id int64) (*model.Device, error) {
 	query := `
-		SELECT d.id, d.rack_id, d.start_u, d.u_height, d.type, d.sub_brand, d.name, d.hostname, d.asset_tag,
-		       d.vendor, d.model, d.serial_number, d.mgmt_ip, d.bmc_ip, d.notes, d.owner, d.created_at, d.updated_at,
+		SELECT d.id, d.rack_id, d.start_u, d.u_height, d.type, d.sub_brand, COALESCE(d.rear_layout, ''), d.name, d.hostname, d.asset_tag,
+		       d.vendor, d.model, d.serial_number, d.mgmt_ip, COALESCE(d.sp_b_ip, ''), d.bmc_ip, d.notes, d.owner, d.created_at, d.updated_at,
 		       r.code, rr.name,
 		       t.online_status, t.power_state, t.health_status, t.max_temp_c, t.inlet_temp_c,
 		       t.cpu_model, t.cpu_count, t.memory_gb, t.disk_count, t.disk_health_summary,
@@ -373,8 +374,8 @@ func scanDeviceRow(s scannable) (*model.Device, error) {
 	)
 
 	err := s.Scan(
-		&dev.ID, &dev.RackID, &dev.StartU, &dev.UHeight, &dev.Type, &dev.SubBrand, &dev.Name, &dev.Hostname, &dev.AssetTag,
-		&dev.Vendor, &dev.Model, &dev.SerialNumber, &dev.MgmtIP, &dev.BmcIP, &dev.Notes, &dev.Owner, &dev.CreatedAt, &dev.UpdatedAt,
+		&dev.ID, &dev.RackID, &dev.StartU, &dev.UHeight, &dev.Type, &dev.SubBrand, &dev.RearLayout, &dev.Name, &dev.Hostname, &dev.AssetTag,
+		&dev.Vendor, &dev.Model, &dev.SerialNumber, &dev.MgmtIP, &dev.SpBIP, &dev.BmcIP, &dev.Notes, &dev.Owner, &dev.CreatedAt, &dev.UpdatedAt,
 		&dev.RackCode, &dev.RowName,
 		&onlineStatus, &powerState, &healthStatus, &maxTemp, &inletTemp,
 		&cpuModel, &cpuCount, &memGB, &diskCount, &diskHealth,
@@ -488,10 +489,10 @@ func (r *Repository) CreateDevice(dev *model.Device, cred *model.DeviceCredentia
 
 	now := time.Now()
 	res, err := tx.Exec(`
-		INSERT INTO devices (rack_id, start_u, u_height, type, sub_brand, name, hostname, asset_tag, vendor, model, serial_number, mgmt_ip, bmc_ip, notes, owner, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		dev.RackID, dev.StartU, dev.UHeight, dev.Type, dev.SubBrand, dev.Name, dev.Hostname, dev.AssetTag,
-		dev.Vendor, dev.Model, dev.SerialNumber, dev.MgmtIP, dev.BmcIP, dev.Notes, dev.Owner, now, now)
+		INSERT INTO devices (rack_id, start_u, u_height, type, sub_brand, rear_layout, name, hostname, asset_tag, vendor, model, serial_number, mgmt_ip, sp_b_ip, bmc_ip, notes, owner, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		dev.RackID, dev.StartU, dev.UHeight, dev.Type, dev.SubBrand, dev.RearLayout, dev.Name, dev.Hostname, dev.AssetTag,
+		dev.Vendor, dev.Model, dev.SerialNumber, dev.MgmtIP, dev.SpBIP, dev.BmcIP, dev.Notes, dev.Owner, now, now)
 	if err != nil {
 		return nil, err
 	}
@@ -502,18 +503,22 @@ func (r *Repository) CreateDevice(dev *model.Device, cred *model.DeviceCredentia
 
 	// 凭据处理
 	if cred != nil {
-		var bmcEnc, sshEnc string
+		var bmcEnc, sshEnc, spBSSHEnc string
 		if cred.BmcPasswordMask != "" {
 			bmcEnc, _ = crypto.Encrypt(cred.BmcPasswordMask, r.secretKey)
 		}
 		if cred.SSHSecretMask != "" {
 			sshEnc, _ = crypto.Encrypt(cred.SSHSecretMask, r.secretKey)
 		}
+		if cred.SpBSSHSecretMask != "" {
+			spBSSHEnc, _ = crypto.Encrypt(cred.SpBSSHSecretMask, r.secretKey)
+		}
 		_, err = tx.Exec(`
-			INSERT INTO device_credentials (device_id, bmc_protocol, bmc_port, bmc_user, bmc_password_enc, bmc_insecure_tls, terminal_protocol, ssh_port, ssh_user, ssh_auth_type, ssh_secret_enc)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			INSERT INTO device_credentials (device_id, bmc_protocol, bmc_port, bmc_user, bmc_password_enc, bmc_insecure_tls, terminal_protocol, ssh_port, ssh_user, ssh_auth_type, ssh_secret_enc, sp_b_ssh_port, sp_b_ssh_user, sp_b_ssh_secret_enc)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			devID, cred.BmcProtocol, cred.BmcPort, cred.BmcUser, bmcEnc, cred.BmcInsecureTLS,
-			defaultStr(cred.TerminalProtocol, "ssh"), cred.SSHPort, cred.SSHUser, cred.SSHAuthType, sshEnc)
+			defaultStr(cred.TerminalProtocol, "ssh"), cred.SSHPort, cred.SSHUser, cred.SSHAuthType, sshEnc,
+			cred.SpBSSHPort, cred.SpBSSHUser, spBSSHEnc)
 		if err != nil {
 			return nil, err
 		}
@@ -523,6 +528,27 @@ func (r *Repository) CreateDevice(dev *model.Device, cred *model.DeviceCredentia
 	_, err = tx.Exec("INSERT INTO device_telemetry (device_id, online_status, power_state, health_status) VALUES (?, 'unknown', 'unknown', 'unknown')", devID)
 	if err != nil {
 		return nil, err
+	}
+
+	// 服务器默认配备一个左下 BMC 管理网口
+	if dev.Type == model.DeviceTypeServer {
+		_, err = tx.Exec(`
+			INSERT INTO device_ports (device_id, name, kind, speed_mbps, media, seq, source, mac, adapter, slot, link_status, note, created_at, updated_at)
+			VALUES (?, 'BMC', 'rj45', 1000, 'copper', 0, 'template', '', 'BMC', 'BMC', 'unknown', '带外管理网口', ?, ?)`,
+			devID, now, now)
+		if err != nil {
+			return nil, err
+		}
+	}
+	// 交换机默认配备一个带外 MGMT 管理网口
+	if dev.Type == model.DeviceTypeSwitch {
+		_, err = tx.Exec(`
+			INSERT INTO device_ports (device_id, name, kind, speed_mbps, media, seq, source, mac, adapter, slot, link_status, note, created_at, updated_at)
+			VALUES (?, 'MGMT', 'rj45', 1000, 'copper', 0, 'template', '', 'MGMT', 'MGMT', 'unknown', '带外管理网口', ?, ?)`,
+			devID, now, now)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -544,31 +570,41 @@ func (r *Repository) UpdateDevice(dev *model.Device, cred *model.DeviceCredentia
 
 	now := time.Now()
 	_, err = tx.Exec(`
-		UPDATE devices SET rack_id = ?, start_u = ?, u_height = ?, type = ?, sub_brand = ?, name = ?, hostname = ?,
-		                   asset_tag = ?, vendor = ?, model = ?, serial_number = ?, mgmt_ip = ?, bmc_ip = ?, notes = ?, owner = ?, updated_at = ?
+		UPDATE devices SET rack_id = ?, start_u = ?, u_height = ?, type = ?, sub_brand = ?, rear_layout = ?, name = ?, hostname = ?,
+		                   asset_tag = ?, vendor = ?, model = ?, serial_number = ?, mgmt_ip = ?, sp_b_ip = ?, bmc_ip = ?, notes = ?, owner = ?, updated_at = ?
 		WHERE id = ?`,
-		dev.RackID, dev.StartU, dev.UHeight, dev.Type, dev.SubBrand, dev.Name, dev.Hostname,
-		dev.AssetTag, dev.Vendor, dev.Model, dev.SerialNumber, dev.MgmtIP, dev.BmcIP, dev.Notes, dev.Owner, now, dev.ID)
+		dev.RackID, dev.StartU, dev.UHeight, dev.Type, dev.SubBrand, dev.RearLayout, dev.Name, dev.Hostname,
+		dev.AssetTag, dev.Vendor, dev.Model, dev.SerialNumber, dev.MgmtIP, dev.SpBIP, dev.BmcIP, dev.Notes, dev.Owner, now, dev.ID)
 	if err != nil {
 		return err
 	}
 
 	if cred != nil {
-		var existingBmcEnc, existingSSHEnc string
-		_ = tx.QueryRow("SELECT bmc_password_enc, ssh_secret_enc FROM device_credentials WHERE device_id = ?", dev.ID).Scan(&existingBmcEnc, &existingSSHEnc)
+		var existingBmcEnc, existingSSHEnc, existingSpBSSHEnc string
+		_ = tx.QueryRow("SELECT bmc_password_enc, ssh_secret_enc, COALESCE(sp_b_ssh_secret_enc, '') FROM device_credentials WHERE device_id = ?", dev.ID).Scan(&existingBmcEnc, &existingSSHEnc, &existingSpBSSHEnc)
 
 		bmcEnc := existingBmcEnc
 		if cred.BmcPasswordMask != "" {
 			bmcEnc, _ = crypto.Encrypt(cred.BmcPasswordMask, r.secretKey)
+		} else if cred.ClearBmcPassword {
+			bmcEnc = ""
 		}
 		sshEnc := existingSSHEnc
 		if cred.SSHSecretMask != "" {
 			sshEnc, _ = crypto.Encrypt(cred.SSHSecretMask, r.secretKey)
+		} else if cred.ClearSSHSecret {
+			sshEnc = ""
+		}
+		spBSSHEnc := existingSpBSSHEnc
+		if cred.SpBSSHSecretMask != "" {
+			spBSSHEnc, _ = crypto.Encrypt(cred.SpBSSHSecretMask, r.secretKey)
+		} else if cred.ClearSpBSSHSecret {
+			spBSSHEnc = ""
 		}
 
 		_, err = tx.Exec(`
-			INSERT INTO device_credentials (device_id, bmc_protocol, bmc_port, bmc_user, bmc_password_enc, bmc_insecure_tls, terminal_protocol, ssh_port, ssh_user, ssh_auth_type, ssh_secret_enc)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			INSERT INTO device_credentials (device_id, bmc_protocol, bmc_port, bmc_user, bmc_password_enc, bmc_insecure_tls, terminal_protocol, ssh_port, ssh_user, ssh_auth_type, ssh_secret_enc, sp_b_ssh_port, sp_b_ssh_user, sp_b_ssh_secret_enc)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(device_id) DO UPDATE SET
 				bmc_protocol = excluded.bmc_protocol,
 				bmc_port = excluded.bmc_port,
@@ -579,9 +615,13 @@ func (r *Repository) UpdateDevice(dev *model.Device, cred *model.DeviceCredentia
 				ssh_port = excluded.ssh_port,
 				ssh_user = excluded.ssh_user,
 				ssh_auth_type = excluded.ssh_auth_type,
-				ssh_secret_enc = excluded.ssh_secret_enc`,
+				ssh_secret_enc = excluded.ssh_secret_enc,
+				sp_b_ssh_port = excluded.sp_b_ssh_port,
+				sp_b_ssh_user = excluded.sp_b_ssh_user,
+				sp_b_ssh_secret_enc = excluded.sp_b_ssh_secret_enc`,
 			dev.ID, cred.BmcProtocol, cred.BmcPort, cred.BmcUser, bmcEnc, cred.BmcInsecureTLS,
-			defaultStr(cred.TerminalProtocol, "ssh"), cred.SSHPort, cred.SSHUser, cred.SSHAuthType, sshEnc)
+			defaultStr(cred.TerminalProtocol, "ssh"), cred.SSHPort, cred.SSHUser, cred.SSHAuthType, sshEnc,
+			cred.SpBSSHPort, cred.SpBSSHUser, spBSSHEnc)
 		if err != nil {
 			return err
 		}
@@ -590,47 +630,216 @@ func (r *Repository) UpdateDevice(dev *model.Device, cred *model.DeviceCredentia
 	return tx.Commit()
 }
 
+type MoveDeviceResult struct {
+	DeviceID      int64  `json:"device_id"`
+	DeviceName    string `json:"device_name"`
+	FromRackID    int64  `json:"from_rack_id"`
+	FromRackCode  string `json:"from_rack_code"`
+	FromStartU    int    `json:"from_start_u"`
+	ToRackID      int64  `json:"to_rack_id"`
+	ToRackCode    string `json:"to_rack_code"`
+	ToStartU      int    `json:"to_start_u"`
+	UHeight       int    `json:"u_height"`
+	LinkAction    string `json:"link_action"`
+	UnlinkedCount int64  `json:"unlinked_count"`
+}
+
+func (r *Repository) MoveDevice(deviceID, targetRackID int64, targetStartU int, linkAction string) (*MoveDeviceResult, error) {
+	action := strings.TrimSpace(linkAction)
+	if action == "" {
+		action = "keep"
+	}
+	if action != "keep" && action != "unlink_same_rack" && action != "unlink_all" {
+		return nil, fmt.Errorf("invalid link_action %q", linkAction)
+	}
+
+	var fromRackID int64
+	var fromStartU, uHeight int
+	var devName, fromRackCode string
+	err := r.db.QueryRow(`
+		SELECT d.rack_id, d.start_u, d.u_height, d.name, COALESCE(r.code, '')
+		FROM devices d
+		LEFT JOIN racks r ON r.id = d.rack_id
+		WHERE d.id = ?
+	`, deviceID).Scan(&fromRackID, &fromStartU, &uHeight, &devName, &fromRackCode)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("device not found")
+		}
+		return nil, err
+	}
+
+	var toRackCode string
+	if err := r.db.QueryRow("SELECT COALESCE(code, '') FROM racks WHERE id = ?", targetRackID).Scan(&toRackCode); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("target rack not found")
+		}
+		return nil, err
+	}
+
+	if err := r.CheckUConflict(targetRackID, targetStartU, uHeight, deviceID); err != nil {
+		return nil, err
+	}
+
+	tx, err := r.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	var unlinkedCount int64
+	if action == "unlink_all" {
+		res, err := tx.Exec(`
+			DELETE FROM port_links
+			WHERE a_port_id IN (SELECT id FROM device_ports WHERE device_id = ?)
+			   OR b_port_id IN (SELECT id FROM device_ports WHERE device_id = ?)
+		`, deviceID, deviceID)
+		if err != nil {
+			return nil, err
+		}
+		unlinkedCount, _ = res.RowsAffected()
+	} else if action == "unlink_same_rack" && targetRackID != fromRackID {
+		res, err := tx.Exec(`
+			DELETE FROM port_links
+			WHERE id IN (
+				SELECT l.id
+				FROM port_links l
+				JOIN device_ports pa ON pa.id = l.a_port_id
+				LEFT JOIN device_ports pb ON pb.id = l.b_port_id
+				LEFT JOIN devices da ON da.id = pa.device_id
+				LEFT JOIN devices db ON db.id = pb.device_id
+				WHERE (pa.device_id = ? AND db.id IS NOT NULL AND db.id != ? AND db.rack_id = ?)
+				   OR (pb.device_id = ? AND da.id IS NOT NULL AND da.id != ? AND da.rack_id = ?)
+			)
+		`, deviceID, deviceID, fromRackID, deviceID, deviceID, fromRackID)
+		if err != nil {
+			return nil, err
+		}
+		unlinkedCount, _ = res.RowsAffected()
+	}
+
+	now := time.Now()
+	if _, err := tx.Exec(`
+		UPDATE devices SET rack_id = ?, start_u = ?, updated_at = ?
+		WHERE id = ?
+	`, targetRackID, targetStartU, now, deviceID); err != nil {
+		return nil, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+
+	return &MoveDeviceResult{
+		DeviceID:      deviceID,
+		DeviceName:    devName,
+		FromRackID:    fromRackID,
+		FromRackCode:  fromRackCode,
+		FromStartU:    fromStartU,
+		ToRackID:      targetRackID,
+		ToRackCode:    toRackCode,
+		ToStartU:      targetStartU,
+		UHeight:       uHeight,
+		LinkAction:    action,
+		UnlinkedCount: unlinkedCount,
+	}, nil
+}
+
 func (r *Repository) DeleteDevice(id int64) error {
 	_, err := r.db.Exec("DELETE FROM devices WHERE id = ?", id)
 	return err
 }
 
+func (r *Repository) attachDeviceCredentials(devices []*model.Device) {
+	if len(devices) == 0 {
+		return
+	}
+	byID := make(map[int64]*model.Device, len(devices))
+	placeholders := make([]string, 0, len(devices))
+	args := make([]any, 0, len(devices))
+	for _, d := range devices {
+		byID[d.ID] = d
+		placeholders = append(placeholders, "?")
+		args = append(args, d.ID)
+	}
+	q := `SELECT device_id, bmc_protocol, bmc_port, bmc_user, bmc_insecure_tls,
+	       COALESCE(NULLIF(terminal_protocol, ''), 'ssh'), ssh_port, ssh_user, ssh_auth_type,
+	       CASE WHEN COALESCE(bmc_password_enc, '') <> '' THEN '******' ELSE '' END,
+	       CASE WHEN COALESCE(ssh_secret_enc, '') <> '' THEN '******' ELSE '' END,
+	       COALESCE(sp_b_ssh_port, 0), COALESCE(sp_b_ssh_user, ''),
+	       CASE WHEN COALESCE(sp_b_ssh_secret_enc, '') <> '' THEN '******' ELSE '' END
+	     FROM device_credentials WHERE device_id IN (` + strings.Join(placeholders, ",") + `)`
+	rows, err := r.db.Query(q, args...)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		c := &model.DeviceCredential{}
+		if err := rows.Scan(
+			&c.DeviceID, &c.BmcProtocol, &c.BmcPort, &c.BmcUser, &c.BmcInsecureTLS,
+			&c.TerminalProtocol, &c.SSHPort, &c.SSHUser, &c.SSHAuthType,
+			&c.BmcPasswordMask, &c.SSHSecretMask,
+			&c.SpBSSHPort, &c.SpBSSHUser, &c.SpBSSHSecretMask,
+		); err != nil {
+			continue
+		}
+		if dev := byID[c.DeviceID]; dev != nil {
+			dev.Credential = c
+		}
+	}
+}
+
 func (r *Repository) GetDeviceCredential(deviceID int64) (*model.DeviceCredential, error) {
 	row := r.db.QueryRow(`
 		SELECT device_id, bmc_protocol, bmc_port, bmc_user, bmc_password_enc, bmc_insecure_tls,
-		       terminal_protocol, ssh_port, ssh_user, ssh_auth_type, ssh_secret_enc
+		       COALESCE(NULLIF(terminal_protocol, ''), 'ssh'), ssh_port, ssh_user, ssh_auth_type, ssh_secret_enc,
+		       COALESCE(sp_b_ssh_port, 0), COALESCE(sp_b_ssh_user, ''), COALESCE(sp_b_ssh_secret_enc, '')
 		FROM device_credentials WHERE device_id = ?`, deviceID)
 	c := &model.DeviceCredential{}
-	var bmcEnc, sshEnc string
+	var bmcEnc, sshEnc, spBSSHEnc string
 	err := row.Scan(&c.DeviceID, &c.BmcProtocol, &c.BmcPort, &c.BmcUser, &bmcEnc, &c.BmcInsecureTLS,
-		&c.TerminalProtocol, &c.SSHPort, &c.SSHUser, &c.SSHAuthType, &sshEnc)
+		&c.TerminalProtocol, &c.SSHPort, &c.SSHUser, &c.SSHAuthType, &sshEnc,
+		&c.SpBSSHPort, &c.SpBSSHUser, &spBSSHEnc)
 	if err != nil {
 		return nil, err
 	}
 	c.BmcPasswordEnc = bmcEnc
 	c.SSHSecretEnc = sshEnc
+	c.SpBSSHSecretEnc = spBSSHEnc
 	if bmcEnc != "" {
 		c.BmcPasswordMask = "******"
 	}
 	if sshEnc != "" {
 		c.SSHSecretMask = "******"
 	}
+	if spBSSHEnc != "" {
+		c.SpBSSHSecretMask = "******"
+	}
 	return c, nil
 }
 
 func (r *Repository) GetDecryptedDeviceCredential(deviceID int64) (*model.DeviceCredential, string, string, error) {
+	cred, bmcPass, sshSecret, _, err := r.GetDecryptedDeviceCredentialFull(deviceID)
+	return cred, bmcPass, sshSecret, err
+}
+
+func (r *Repository) GetDecryptedDeviceCredentialFull(deviceID int64) (*model.DeviceCredential, string, string, string, error) {
 	cred, err := r.GetDeviceCredential(deviceID)
 	if err != nil {
-		return nil, "", "", err
+		return nil, "", "", "", err
 	}
-	var bmcPass, sshSecret string
+	var bmcPass, sshSecret, spBSSHSecret string
 	if cred.BmcPasswordEnc != "" {
 		bmcPass, _ = crypto.Decrypt(cred.BmcPasswordEnc, r.secretKey)
 	}
 	if cred.SSHSecretEnc != "" {
 		sshSecret, _ = crypto.Decrypt(cred.SSHSecretEnc, r.secretKey)
 	}
-	return cred, bmcPass, sshSecret, nil
+	if cred.SpBSSHSecretEnc != "" {
+		spBSSHSecret, _ = crypto.Decrypt(cred.SpBSSHSecretEnc, r.secretKey)
+	}
+	return cred, bmcPass, sshSecret, spBSSHSecret, nil
 }
 
 func (r *Repository) UpdateTelemetry(t *model.DeviceTelemetry) error {
@@ -670,8 +879,8 @@ func (r *Repository) UpdateTelemetry(t *model.DeviceTelemetry) error {
 
 func (r *Repository) ListAllDevices() ([]*model.Device, error) {
 	query := `
-		SELECT d.id, d.rack_id, d.start_u, d.u_height, d.type, d.sub_brand, d.name, d.hostname, d.asset_tag,
-		       d.vendor, d.model, d.serial_number, d.mgmt_ip, d.bmc_ip, d.notes, d.owner, d.created_at, d.updated_at,
+		SELECT d.id, d.rack_id, d.start_u, d.u_height, d.type, d.sub_brand, COALESCE(d.rear_layout, ''), d.name, d.hostname, d.asset_tag,
+		       d.vendor, d.model, d.serial_number, d.mgmt_ip, COALESCE(d.sp_b_ip, ''), d.bmc_ip, d.notes, d.owner, d.created_at, d.updated_at,
 		       r.code, rr.name,
 		       t.online_status, t.power_state, t.health_status, t.max_temp_c, t.inlet_temp_c,
 		       t.cpu_model, t.cpu_count, t.memory_gb, t.disk_count, t.disk_health_summary,
@@ -698,14 +907,15 @@ func (r *Repository) ListAllDevices() ([]*model.Device, error) {
 	}
 	r.attachDetailTelemetry(devices)
 	r.attachDeviceTags(devices)
+	r.attachDeviceCredentials(devices)
 	return devices, nil
 }
 
 func (r *Repository) SearchDevices(query string) ([]*model.Device, error) {
 	wildcard := "%" + query + "%"
 	sqlText := `
-		SELECT d.id, d.rack_id, d.start_u, d.u_height, d.type, d.sub_brand, d.name, d.hostname, d.asset_tag,
-		       d.vendor, d.model, d.serial_number, d.mgmt_ip, d.bmc_ip, d.notes, d.owner, d.created_at, d.updated_at,
+		SELECT d.id, d.rack_id, d.start_u, d.u_height, d.type, d.sub_brand, COALESCE(d.rear_layout, ''), d.name, d.hostname, d.asset_tag,
+		       d.vendor, d.model, d.serial_number, d.mgmt_ip, COALESCE(d.sp_b_ip, ''), d.bmc_ip, d.notes, d.owner, d.created_at, d.updated_at,
 		       r.code, rr.name,
 		       t.online_status, t.power_state, t.health_status, t.max_temp_c, t.inlet_temp_c,
 		       t.cpu_model, t.cpu_count, t.memory_gb, t.disk_count, t.disk_health_summary,
@@ -715,7 +925,7 @@ func (r *Repository) SearchDevices(query string) ([]*model.Device, error) {
 		JOIN room_rows rr ON rr.id = r.row_id
 		LEFT JOIN device_telemetry t ON t.device_id = d.id
 		WHERE d.name LIKE ? OR d.hostname LIKE ? OR d.asset_tag LIKE ? OR d.mgmt_ip LIKE ?
-		   OR d.bmc_ip LIKE ? OR d.vendor LIKE ? OR d.model LIKE ? OR d.serial_number LIKE ?
+		   OR COALESCE(d.sp_b_ip, '') LIKE ? OR d.bmc_ip LIKE ? OR d.vendor LIKE ? OR d.model LIKE ? OR d.serial_number LIKE ?
 		   OR r.code LIKE ? OR rr.name LIKE ? OR d.owner LIKE ?
 		   OR EXISTS (
 		     SELECT 1 FROM device_tags dt JOIN tags tg ON tg.id = dt.tag_id
@@ -723,7 +933,7 @@ func (r *Repository) SearchDevices(query string) ([]*model.Device, error) {
 		   )
 		ORDER BY d.id DESC LIMIT 50
 	`
-	rows, err := r.db.Query(sqlText, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard)
+	rows, err := r.db.Query(sqlText, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard)
 	if err != nil {
 		return nil, err
 	}
@@ -739,6 +949,7 @@ func (r *Repository) SearchDevices(query string) ([]*model.Device, error) {
 	}
 	r.attachDetailTelemetry(devices)
 	r.attachDeviceTags(devices)
+	r.attachDeviceCredentials(devices)
 	return devices, nil
 }
 
@@ -1046,6 +1257,7 @@ func (r *Repository) SnapshotRack(rackID int64) (*model.RackSnapshot, error) {
 			ds.Credential = cred
 			ds.BmcPasswordEnc = cred.BmcPasswordEnc
 			ds.SSHSecretEnc = cred.SSHSecretEnc
+			ds.SpBSSHSecretEnc = cred.SpBSSHSecretEnc
 		}
 		d.Credential = nil
 		snap.Devices = append(snap.Devices, ds)
@@ -1064,7 +1276,7 @@ func (r *Repository) restoreRackTx(tx *sql.Tx, snap *model.RackSnapshot, rowID i
 		return nil, fmt.Errorf("机柜编号 %s 已存在，无法恢复", rk.Code)
 	}
 	now := time.Now()
-	res, err := tx.Exec("INSERT INTO racks (row_id, col_index, code, name, total_u, description, rel_x, rel_y, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+	res, err := tx.Exec("INSERT INTO racks (row_id, col_index, code, name, total_u, description, rel_x, rel_y, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		rowID, rk.ColIndex, rk.Code, rk.Name, rk.TotalU, rk.Description, rk.RelX, rk.RelY, now, now)
 	if err != nil {
 		return nil, err
@@ -1076,10 +1288,10 @@ func (r *Repository) restoreRackTx(tx *sql.Tx, snap *model.RackSnapshot, rowID i
 			continue
 		}
 		d := ds.Device
-		dres, err := tx.Exec(`INSERT INTO devices (rack_id, start_u, u_height, type, sub_brand, name, hostname, asset_tag, vendor, model, serial_number, mgmt_ip, bmc_ip, notes, owner, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			newID, d.StartU, d.UHeight, d.Type, d.SubBrand, d.Name, d.Hostname, d.AssetTag,
-			d.Vendor, d.Model, d.SerialNumber, d.MgmtIP, d.BmcIP, d.Notes, d.Owner, now, now)
+		dres, err := tx.Exec(`INSERT INTO devices (rack_id, start_u, u_height, type, sub_brand, rear_layout, name, hostname, asset_tag, vendor, model, serial_number, mgmt_ip, sp_b_ip, bmc_ip, notes, owner, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			newID, d.StartU, d.UHeight, d.Type, d.SubBrand, d.RearLayout, d.Name, d.Hostname, d.AssetTag,
+			d.Vendor, d.Model, d.SerialNumber, d.MgmtIP, d.SpBIP, d.BmcIP, d.Notes, d.Owner, now, now)
 		if err != nil {
 			return nil, err
 		}
@@ -1087,10 +1299,11 @@ func (r *Repository) restoreRackTx(tx *sql.Tx, snap *model.RackSnapshot, rowID i
 
 		if ds.Credential != nil {
 			c := ds.Credential
-			_, err = tx.Exec(`INSERT INTO device_credentials (device_id, bmc_protocol, bmc_port, bmc_user, bmc_password_enc, bmc_insecure_tls, terminal_protocol, ssh_port, ssh_user, ssh_auth_type, ssh_secret_enc)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			_, err = tx.Exec(`INSERT INTO device_credentials (device_id, bmc_protocol, bmc_port, bmc_user, bmc_password_enc, bmc_insecure_tls, terminal_protocol, ssh_port, ssh_user, ssh_auth_type, ssh_secret_enc, sp_b_ssh_port, sp_b_ssh_user, sp_b_ssh_secret_enc)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				devID, c.BmcProtocol, c.BmcPort, c.BmcUser, ds.BmcPasswordEnc, c.BmcInsecureTLS,
-				defaultStr(c.TerminalProtocol, "ssh"), c.SSHPort, c.SSHUser, c.SSHAuthType, ds.SSHSecretEnc)
+				defaultStr(c.TerminalProtocol, "ssh"), c.SSHPort, c.SSHUser, c.SSHAuthType, ds.SSHSecretEnc,
+				c.SpBSSHPort, c.SpBSSHUser, ds.SpBSSHSecretEnc)
 			if err != nil {
 				return nil, err
 			}
@@ -1165,7 +1378,7 @@ func (r *Repository) RestoreRow(snap *model.RowSnapshot) (*model.RoomRow, error)
 	defer tx.Rollback()
 	rr := snap.Row
 	now := time.Now()
-	res, err := tx.Exec("INSERT INTO room_rows (name, sort_order, rack_count, default_u_height, aisle_direction, prefix, pos_x, pos_y, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+	res, err := tx.Exec("INSERT INTO room_rows (name, sort_order, rack_count, default_u_height, aisle_direction, prefix, pos_x, pos_y, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		rr.Name, rr.SortOrder, len(snap.Racks), rr.DefaultUHeight, rr.AisleDirection, rr.Prefix, rr.PosX, rr.PosY, now, now)
 	if err != nil {
 		return nil, err
@@ -1383,4 +1596,103 @@ func defaultStr(v, fallback string) string {
 		return fallback
 	}
 	return v
+}
+
+func (r *Repository) ListIgnoredAlerts() ([]model.IgnoredAlert, error) {
+	rows, err := r.db.Query(`SELECT alert_key, severity, title, reason, ignored_by, created_at FROM ignored_alerts ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []model.IgnoredAlert{}
+	for rows.Next() {
+		var a model.IgnoredAlert
+		if err := rows.Scan(&a.AlertKey, &a.Severity, &a.Title, &a.Reason, &a.IgnoredBy, &a.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+func (r *Repository) IgnoreAlert(item model.IgnoredAlert) error {
+	key := strings.TrimSpace(item.AlertKey)
+	if key == "" {
+		return fmt.Errorf("alert_key 不能为空")
+	}
+	sev := strings.ToLower(strings.TrimSpace(item.Severity))
+	if sev != "warning" {
+		return fmt.Errorf("仅支持忽略一般告警（warning），严重告警不可忽略")
+	}
+	now := time.Now()
+	_, err := r.db.Exec(`
+		INSERT INTO ignored_alerts (alert_key, severity, title, reason, ignored_by, created_at)
+		VALUES (?, 'warning', ?, ?, ?, ?)
+		ON CONFLICT(alert_key) DO UPDATE SET
+			severity = 'warning',
+			title = excluded.title,
+			reason = excluded.reason,
+			ignored_by = excluded.ignored_by,
+			created_at = excluded.created_at`,
+		key, strings.TrimSpace(item.Title), strings.TrimSpace(item.Reason), strings.TrimSpace(item.IgnoredBy), now)
+	return err
+}
+
+func (r *Repository) RestoreIgnoredAlert(alertKey string) error {
+	key := strings.TrimSpace(alertKey)
+	if key == "" {
+		return fmt.Errorf("alert_key 不能为空")
+	}
+	_, err := r.db.Exec(`DELETE FROM ignored_alerts WHERE alert_key = ?`, key)
+	return err
+}
+
+func (r *Repository) ListResolvedAlerts() ([]model.ResolvedAlert, error) {
+	rows, err := r.db.Query(`SELECT alert_key, fingerprint, severity, title, reason, resolved_by, created_at FROM resolved_alerts ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []model.ResolvedAlert{}
+	for rows.Next() {
+		var a model.ResolvedAlert
+		if err := rows.Scan(&a.AlertKey, &a.Fingerprint, &a.Severity, &a.Title, &a.Reason, &a.ResolvedBy, &a.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+func (r *Repository) ResolveAlert(item model.ResolvedAlert) error {
+	key := strings.TrimSpace(item.AlertKey)
+	if key == "" {
+		return fmt.Errorf("alert_key 不能为空")
+	}
+	fp := strings.TrimSpace(item.Fingerprint)
+	if fp == "" {
+		fp = strings.TrimSpace(item.Reason)
+	}
+	now := time.Now()
+	_, err := r.db.Exec(`
+		INSERT INTO resolved_alerts (alert_key, fingerprint, severity, title, reason, resolved_by, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(alert_key) DO UPDATE SET
+			fingerprint = excluded.fingerprint,
+			severity = excluded.severity,
+			title = excluded.title,
+			reason = excluded.reason,
+			resolved_by = excluded.resolved_by,
+			created_at = excluded.created_at`,
+		key, fp, strings.TrimSpace(item.Severity), strings.TrimSpace(item.Title), strings.TrimSpace(item.Reason), strings.TrimSpace(item.ResolvedBy), now)
+	return err
+}
+
+func (r *Repository) UnresolveAlert(alertKey string) error {
+	key := strings.TrimSpace(alertKey)
+	if key == "" {
+		return fmt.Errorf("alert_key 不能为空")
+	}
+	_, err := r.db.Exec(`DELETE FROM resolved_alerts WHERE alert_key = ?`, key)
+	return err
 }

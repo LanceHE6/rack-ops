@@ -58,8 +58,14 @@ func (cs *ConsoleService) HandleWebSSH(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cred, _, sshSecret, err := cs.repo.GetDecryptedDeviceCredential(deviceID)
-	if err != nil || cred == nil || dev.MgmtIP == "" {
+	target := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("target")))
+	targetIP := strings.TrimSpace(dev.MgmtIP)
+	if target == "sp2" || target == "sp_b" {
+		targetIP = strings.TrimSpace(dev.SpBIP)
+	}
+
+	cred, _, sshSecret, spBSSHSecret, err := cs.repo.GetDecryptedDeviceCredentialFull(deviceID)
+	if err != nil || cred == nil || targetIP == "" {
 		http.Error(w, "no valid management IP or credentials configured", http.StatusBadRequest)
 		return
 	}
@@ -74,43 +80,40 @@ func (cs *ConsoleService) HandleWebSSH(w http.ResponseWriter, r *http.Request) {
 	if proto == "" {
 		proto = "ssh"
 	}
+	port, sshUser, authType, secret := cred.ResolveSSHCreds(target, sshSecret, spBSSHSecret)
 
 	// 记录审计日志
 	cs.auditor.Log(r, "webssh_connect", "device", dev.ID, dev.Name, map[string]string{
-		"mgmt_ip":  dev.MgmtIP,
+		"mgmt_ip":  targetIP,
+		"target":   target,
 		"protocol": proto,
-		"ssh_user": cred.SSHUser,
+		"ssh_user": sshUser,
 	}, "success")
 
 	if proto == "telnet" {
-		cs.handleTelnet(ws, r, dev, cred, sshSecret)
+		cs.handleTelnet(ws, r, targetIP, port, sshUser, secret)
 		return
 	}
 
-	port := cred.SSHPort
-	if port <= 0 {
-		port = 22
-	}
-
 	var authMethods []ssh.AuthMethod
-	if cred.SSHAuthType == "key" {
-		signer, err := ssh.ParsePrivateKey([]byte(sshSecret))
+	if authType == "key" {
+		signer, err := ssh.ParsePrivateKey([]byte(secret))
 		if err == nil {
 			authMethods = append(authMethods, ssh.PublicKeys(signer))
 		}
 	}
-	if len(authMethods) == 0 && sshSecret != "" {
-		authMethods = append(authMethods, ssh.Password(sshSecret))
+	if len(authMethods) == 0 && secret != "" {
+		authMethods = append(authMethods, ssh.Password(secret))
 	}
 
 	sshConfig := &ssh.ClientConfig{
-		User:            cred.SSHUser,
+		User:            sshUser,
 		Auth:            authMethods,
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
 		Timeout:         5 * time.Second,
 	}
 
-	addr := net.JoinHostPort(dev.MgmtIP, strconv.Itoa(port))
+	addr := net.JoinHostPort(targetIP, strconv.Itoa(port))
 	sshClient, err := ssh.Dial("tcp", addr, sshConfig)
 	if err != nil {
 		_ = ws.WriteMessage(websocket.TextMessage, []byte(fmt.Sprintf("\r\n\x1b[31m[RackOps] SSH 连接失败: %v\x1b[0m\r\n", err)))

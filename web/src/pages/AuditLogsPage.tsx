@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Table,
   TableHeader,
   TableColumn,
   TableBody,
@@ -13,9 +12,21 @@ import {
   Select,
   SelectItem,
 } from '@heroui/react';
+import { ResizableTable } from '../components/ResizableTable';
+import { useFullScreenLoading } from '../components/FullScreenLoading';
 import { Calendar, History, RefreshCw, RotateCcw, Search } from 'lucide-react';
 import { AuditLog } from '../types';
 import { api } from '../api/client';
+import {
+  MANAGEMENT_TABLE_CLASSNAMES,
+  PAGE_CONTENT_CLASS,
+  PAGE_SHELL_CLASS,
+  PAGE_TOOLBAR_CLASS,
+  TOOLBAR_CHIP_CLASS,
+  TOOLBAR_INPUT_CLASSNAMES,
+  TOOLBAR_REFRESH_BTN_CLASS,
+  TOOLBAR_SELECT_CLASSNAMES,
+} from '../components/tableStyles';
 
 type TimePreset = 'all' | '1h' | 'today' | '7d' | '30d' | 'custom';
 
@@ -46,11 +57,13 @@ const ACTION_LABELS: Record<string, string> = {
   layout_apply: '应用机房布局',
   device_create: '创建设备',
   device_update: '更新设备',
+  device_move: '迁移设备',
   device_delete: '删除设备',
   tag_create: '创建标签',
   tag_update: '更新标签',
   tag_delete: '删除标签',
   card_create: '添加板卡',
+  card_update: '更新板卡',
   card_delete: '删除板卡',
   ports_generate: '批量生成端口',
   port_create: '创建端口',
@@ -59,9 +72,16 @@ const ACTION_LABELS: Record<string, string> = {
   link_create: '创建链路',
   link_update: '更新链路',
   link_delete: '删除链路',
+  ports_sync: '同步网口/MAC',
+  links_discover: '自动发现连线',
+  links_auto_apply: '应用发现连线',
   collect_refresh: '触发采集',
   webssh_connect: '终端连接',
   ipmisol_connect: 'IPMI 控制台连接',
+  alert_ignore: '忽略告警',
+  alert_restore: '取消忽略告警',
+  alert_resolve: '标记告警恢复',
+  alert_unresolve: '重新激活告警',
 };
 
 const TARGET_TYPE_LABELS: Record<string, string> = {
@@ -141,6 +161,7 @@ function resolveTimeRange(
 }
 
 export function AuditLogsPage() {
+  const { runWithLoading } = useFullScreenLoading();
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -305,36 +326,19 @@ export function AuditLogsPage() {
   };
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-4">
-      <div className="flex flex-wrap justify-between items-center gap-3">
-        <div>
-          <h2 className="text-xl font-bold text-slate-100 flex items-center gap-2">
-            <History className="w-5 h-5 text-sky-400" />
-            操作与运维审计日志
-          </h2>
-          <p className="text-xs text-slate-400 mt-0.5">
-            记录机房拓扑编辑、设备增删改、WebSSH / Telnet / IPMI 控制台会话与采集动作
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Chip size="sm" variant="flat" className="bg-slate-800/80 text-slate-300 h-7 text-xs">
-            共 {total} 条
-          </Chip>
-          <Button
+    <div className={PAGE_SHELL_CLASS}>
+      {/* 顶部工具栏与筛选 */}
+      <div className={`${PAGE_TOOLBAR_CLASS} flex-col items-stretch`}>
+        <div className="flex flex-wrap items-center gap-2">
+          <Chip
             size="sm"
             variant="flat"
-            className="text-xs"
-            startContent={<RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />}
-            onPress={() => fetchLogs()}
+            className={TOOLBAR_CHIP_CLASS}
+            startContent={<History className="w-3 h-3 ml-1 text-sky-400" />}
           >
-            刷新
-          </Button>
-        </div>
-      </div>
+            共 {total} 条审计记录
+          </Chip>
 
-      {/* 搜索与时间过滤栏 */}
-      <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-3 space-y-2.5">
-        <div className="flex flex-wrap items-center gap-2">
           <Input
             size="sm"
             isClearable
@@ -355,7 +359,7 @@ export function AuditLogsPage() {
             }}
             startContent={<Search className="w-3.5 h-3.5 text-slate-400" />}
             className="w-80 flex-1 min-w-[240px]"
-            classNames={{ inputWrapper: 'bg-slate-950/70 border-slate-700 h-8 min-h-8' }}
+            classNames={TOOLBAR_INPUT_CLASSNAMES}
           />
 
           <Select
@@ -368,8 +372,8 @@ export function AuditLogsPage() {
               setActionFilter(e.target.value || 'all');
               setPage(1);
             }}
-            className="w-56"
-            classNames={{ trigger: 'bg-slate-950/70 border-slate-700 h-8 min-h-8' }}
+            className="w-48"
+            classNames={TOOLBAR_SELECT_CLASSNAMES}
             aria-label="操作行为筛选"
           >
             {actionOptions.map((opt) => (
@@ -387,8 +391,8 @@ export function AuditLogsPage() {
               setTargetTypeFilter(e.target.value || 'all');
               setPage(1);
             }}
-            className="w-40"
-            classNames={{ trigger: 'bg-slate-950/70 border-slate-700 h-8 min-h-8' }}
+            className="w-36"
+            classNames={TOOLBAR_SELECT_CLASSNAMES}
             aria-label="目标类型筛选"
           >
             {targetTypeOptions.map((opt) => (
@@ -404,17 +408,41 @@ export function AuditLogsPage() {
               setStatusFilter(e.target.value || 'all');
               setPage(1);
             }}
-            className="w-32"
-            classNames={{ trigger: 'bg-slate-950/70 border-slate-700 h-8 min-h-8' }}
+            className="w-28"
+            classNames={TOOLBAR_SELECT_CLASSNAMES}
             aria-label="状态筛选"
           >
             <SelectItem key="all">全部状态</SelectItem>
             <SelectItem key="success">成功</SelectItem>
             <SelectItem key="failure">失败</SelectItem>
           </Select>
+
+          <div className="ml-auto flex items-center gap-2">
+            {hasActiveFilters && (
+              <Button
+                size="sm"
+                variant="flat"
+                color="warning"
+                className="h-8 text-xs"
+                startContent={<RotateCcw className="w-3 h-3" />}
+                onPress={handleReset}
+              >
+                重置筛选
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="flat"
+              className={TOOLBAR_REFRESH_BTN_CLASS}
+              startContent={<RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />}
+              onPress={() => runWithLoading(() => fetchLogs(), '正在刷新审计日志...')}
+            >
+              刷新
+            </Button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-800/70">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs text-slate-400 flex items-center gap-1 mr-1">
             <Calendar className="w-3.5 h-3.5 text-sky-400" />
             时间范围:
@@ -446,7 +474,7 @@ export function AuditLogsPage() {
               aria-label="开始时间"
               value={customStart}
               onChange={(e) => handleCustomTimeChange('start', e.target.value)}
-              className={`h-7 rounded-lg border px-2 text-xs font-mono text-slate-200 bg-slate-950/80 [color-scheme:dark] focus:outline-none focus:border-sky-500 ${
+              className={`h-7 rounded-lg border px-2 text-xs font-mono text-slate-200 bg-slate-900 [color-scheme:dark] focus:outline-none focus:border-sky-500 ${
                 timePreset === 'custom' && customStart ? 'border-sky-500/80' : 'border-slate-700'
               }`}
             />
@@ -456,44 +484,24 @@ export function AuditLogsPage() {
               aria-label="结束时间"
               value={customEnd}
               onChange={(e) => handleCustomTimeChange('end', e.target.value)}
-              className={`h-7 rounded-lg border px-2 text-xs font-mono text-slate-200 bg-slate-950/80 [color-scheme:dark] focus:outline-none focus:border-sky-500 ${
+              className={`h-7 rounded-lg border px-2 text-xs font-mono text-slate-200 bg-slate-900 [color-scheme:dark] focus:outline-none focus:border-sky-500 ${
                 timePreset === 'custom' && customEnd ? 'border-sky-500/80' : 'border-slate-700'
               }`}
             />
           </div>
-
-          {hasActiveFilters && (
-            <Button
-              size="sm"
-              variant="light"
-              color="warning"
-              className="h-7 px-2.5 text-xs ml-auto"
-              startContent={<RotateCcw className="w-3 h-3" />}
-              onPress={handleReset}
-            >
-              重置筛选
-            </Button>
-          )}
         </div>
       </div>
 
-      {error && (
-        <div className="px-3 py-2 rounded-lg bg-rose-950/50 border border-rose-800/70 text-xs text-rose-300">
-          {error}
-        </div>
-      )}
+      {error && <div className="px-5 py-2 text-xs text-rose-400">{error}</div>}
 
-      <div className="bg-slate-900/60 border border-slate-800 rounded-xl overflow-hidden p-2">
-        <Table
-          aria-label="Audit Logs Table"
-          classNames={{
-            base: 'min-w-full',
-            table: 'min-w-full',
-            th: 'bg-slate-800/80 text-slate-300 text-xs font-semibold',
-            td: 'text-xs text-slate-200 border-b border-slate-800/50 py-3',
-          }}
+      <div className={PAGE_CONTENT_CLASS}>
+        <ResizableTable
+          aria-label="审计追踪表"
+          radius="lg"
+          classNames={MANAGEMENT_TABLE_CLASSNAMES}
         >
           <TableHeader>
+            <TableColumn className="w-12 text-center">序号</TableColumn>
             <TableColumn>时间</TableColumn>
             <TableColumn>操作人</TableColumn>
             <TableColumn>操作行为</TableColumn>
@@ -504,10 +512,11 @@ export function AuditLogsPage() {
           </TableHeader>
           <TableBody
             emptyContent={hasActiveFilters ? '未找到匹配的审计记录' : '暂无审计记录'}
-            items={logs}
+            items={logs.map((log, idx) => ({ ...log, _idx: (page - 1) * limit + idx + 1 }))}
           >
             {(item) => (
               <TableRow key={item.id}>
+                <TableCell className="text-center font-mono text-slate-400">{item._idx}</TableCell>
                 <TableCell className="font-mono text-slate-400">
                   {new Date(item.created_at).toLocaleString()}
                 </TableCell>
@@ -549,10 +558,10 @@ export function AuditLogsPage() {
               </TableRow>
             )}
           </TableBody>
-        </Table>
+        </ResizableTable>
 
         {total > limit && (
-          <div className="flex justify-center p-4 border-t border-slate-800">
+          <div className="flex justify-center pt-3 shrink-0">
             <Pagination
               total={Math.ceil(total / limit)}
               page={page}

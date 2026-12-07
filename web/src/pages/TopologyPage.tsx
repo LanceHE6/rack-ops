@@ -17,6 +17,7 @@ import {
   AlertTriangle,
   LayoutGrid,
   Cable,
+  ArrowLeft,
 } from 'lucide-react';
 import { RoomRow, Rack, Device, User, LayoutApplyPayload, CablingLinkRow, PortGeom } from '../types';
 import { api } from '../api/client';
@@ -27,11 +28,14 @@ import { RackDetailDrawer } from '../components/RackDetailDrawer';
 import { RowConfigModal } from '../components/RowConfigModal';
 import { UndoToast, ToastState } from '../components/UndoToast';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { useFullScreenLoading } from '../components/FullScreenLoading';
 
 export interface LocateDeviceRequest {
   deviceId: number;
   rackId: number;
   mode: 'drawer' | '3d';
+  linkId?: number;
+  fromTab?: string;
   nonce: number;
 }
 
@@ -39,11 +43,14 @@ interface Props {
   currentUser: User;
   locateRequest?: LocateDeviceRequest | null;
   onLocateHandled?: () => void;
+  returnLabel?: string;
+  onReturnBack?: () => void;
+  onDataMutated?: () => void;
 }
 
 const cloneRows = (rows: RoomRow[]): RoomRow[] => JSON.parse(JSON.stringify(rows));
 
-export function TopologyPage({ currentUser, locateRequest, onLocateHandled }: Props) {
+export function TopologyPage({ currentUser, locateRequest, onLocateHandled, returnLabel, onReturnBack, onDataMutated }: Props) {
   const [rows, setRows] = useState<RoomRow[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);
   const [loading, setLoading] = useState(false);
@@ -78,10 +85,12 @@ export function TopologyPage({ currentUser, locateRequest, onLocateHandled }: Pr
   const [showAllCables, setShowAllCables] = useState(false);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerReturnActive, setDrawerReturnActive] = useState(false);
   const [selectedRackId, setSelectedRackId] = useState<number>(0);
   const [rowModalOpen, setRowModalOpen] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
+  const { runWithLoading } = useFullScreenLoading();
 
   const showToast = useCallback((message: string, undo?: () => Promise<void>) => {
     setToast({ id: Date.now(), message, undo });
@@ -140,13 +149,24 @@ export function TopologyPage({ currentUser, locateRequest, onLocateHandled }: Pr
     setHighlightPortId(null);
     setSelectedLinkId(null);
     if (locateRequest.mode === '3d') {
+      setDrawerReturnActive(false);
       setDrawerOpen(false);
       setViewMode('3d');
-      setAutoFocusRackId(locateRequest.rackId);
-      setHighlightRackId(locateRequest.rackId);
-      setHighlightDeviceId(locateRequest.deviceId);
-      showToast('已切换到 3D 视图并定位设备');
+      if (locateRequest.linkId != null) {
+        setAutoFocusRackId(null);
+        setHighlightRackId(null);
+        setHighlightDeviceId(null);
+        setSelectedLinkId(locateRequest.linkId);
+        setFocusLinkNonce((n) => n + 1);
+        showToast('已切换到 3D 视图并定位该线缆及两端设备');
+      } else {
+        setAutoFocusRackId(locateRequest.rackId);
+        setHighlightRackId(locateRequest.rackId);
+        setHighlightDeviceId(locateRequest.deviceId);
+        showToast('已切换到 3D 视图并定位设备');
+      }
     } else {
+      setDrawerReturnActive(Boolean(locateRequest.fromTab));
       setSelectedRackId(locateRequest.rackId);
       setHighlightRackId(locateRequest.rackId);
       setHighlightDeviceId(locateRequest.deviceId);
@@ -324,6 +344,7 @@ export function TopologyPage({ currentUser, locateRequest, onLocateHandled }: Pr
 
   // 从设备网口点击对端 → 切到 3D 视图，定位对端所在机排与设备
   const jumpToPeerIn3D = (deviceId: number, rackId?: number, linkId?: number) => {
+    setDrawerReturnActive(false);
     setDrawerOpen(false);
     setViewMode('3d');
     if (linkId != null) {
@@ -346,7 +367,8 @@ export function TopologyPage({ currentUser, locateRequest, onLocateHandled }: Pr
     showToast('已切换到 3D 视图并定位对端设备');
   };
 
-  const openRack = (rack: Rack, deviceId?: number, portId?: number) => {
+  const openRack = (rack: Rack, deviceId?: number, portId?: number, keepReturn = false) => {
+    if (!keepReturn) setDrawerReturnActive(false);
     setSelectedRackId(rack.id);
     setHighlightRackId(rack.id);
     setHighlightDeviceId(deviceId ?? null);
@@ -469,11 +491,24 @@ export function TopologyPage({ currentUser, locateRequest, onLocateHandled }: Pr
       {/* 工具栏 */}
       <div className="flex items-center justify-between px-5 py-2.5 border-b border-slate-800 bg-slate-900/50 gap-3 flex-wrap">
         <div className="flex items-center gap-2.5 flex-wrap">
+          {returnLabel && onReturnBack && (
+            <Button
+              size="sm"
+              variant="flat"
+              color="primary"
+              className="text-xs h-8"
+              startContent={<ArrowLeft className="w-3.5 h-3.5" />}
+              onPress={onReturnBack}
+            >
+              {returnLabel}
+            </Button>
+          )}
           <Tabs
             selectedKey={viewMode}
             onSelectionChange={(k) => {
               setViewMode(k as '2d' | '3d');
               if (editMode) exitEdit();
+              setDrawerReturnActive(false);
               setDrawerOpen(false);
             }}
             color="primary"
@@ -603,7 +638,7 @@ export function TopologyPage({ currentUser, locateRequest, onLocateHandled }: Pr
               variant="flat"
               className="text-xs text-slate-300 border border-slate-700"
               startContent={<RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />}
-              onPress={refreshAll}
+              onPress={() => runWithLoading(refreshAll, '正在刷新机房拓扑...')}
             >
               刷新
             </Button>
@@ -775,16 +810,27 @@ export function TopologyPage({ currentUser, locateRequest, onLocateHandled }: Pr
       {drawerOpen && (
         <RackDetailDrawer
           isOpen={drawerOpen}
-          onClose={() => setDrawerOpen(false)}
+          onClose={() => {
+            setDrawerOpen(false);
+            if (drawerReturnActive) {
+              setDrawerReturnActive(false);
+              onReturnBack?.();
+            }
+          }}
           rackId={selectedRackId}
           userRole={currentUser.role}
           highlightDeviceId={highlightDeviceId}
           highlightPortId={highlightPortId}
           onSelectDeviceId={(id) => setHighlightDeviceId(id)}
           onJumpToPeer={jumpToPeerIn3D}
+          onToast={showToast}
           rowRacks={rows.find((r) => (r.racks || []).some((rk) => rk.id === selectedRackId))?.racks || []}
-          onSelectRack={(rk) => openRack(rk)}
-          onDeviceChange={refreshAll}
+          onSelectRack={(rk) => openRack(rk, undefined, undefined, true)}
+          onDeviceChange={() => {
+            refreshAll();
+            onDataMutated?.();
+          }}
+          returnLabel={drawerReturnActive ? returnLabel : undefined}
         />
       )}
 

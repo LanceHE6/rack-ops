@@ -216,7 +216,7 @@ export function LinkModal({ isOpen, port, deviceName, onClose, onSaved }: Props)
                     })}
                     {peerPorts.length === 0 && <span className="text-[11px] text-slate-500 col-span-4">该设备暂无端口</span>}
                   </div>
-                  {skipped && <span className="text-[11px] text-amber-400">提示：只列出空闲端口</span>}
+                  {skipped && <span className="text-[11px] text-amber-400">仅显示空闲端口</span>}
                 </div>
               )}
             </>

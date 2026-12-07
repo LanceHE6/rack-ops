@@ -1,6 +1,9 @@
 package model
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 type Role string
 
@@ -72,6 +75,7 @@ type Device struct {
 	UHeight      int        `json:"u_height"`  // 占用U高（如 1U, 2U, 4U）
 	Type         DeviceType `json:"type"`      // server, switch, storage, other
 	SubBrand     string     `json:"sub_brand"` // inspur_m5, inspur_m6, xfusion, netrix, hygon, centec, h3c, brocade, san, other
+	RearLayout   string     `json:"rear_layout,omitempty"`
 	Name         string     `json:"name"`
 	Hostname     string     `json:"hostname"`
 	AssetTag     string     `json:"asset_tag"`
@@ -79,6 +83,7 @@ type Device struct {
 	Model        string     `json:"model"`
 	SerialNumber string     `json:"serial_number"`
 	MgmtIP       string     `json:"mgmt_ip"`
+	SpBIP        string     `json:"sp_b_ip"`
 	BmcIP        string     `json:"bmc_ip"`
 	Notes        string     `json:"notes"`
 	Owner        string     `json:"owner"` // 使用人（默认空）
@@ -98,15 +103,52 @@ type DeviceCredential struct {
 	BmcProtocol     string `json:"bmc_protocol"` // redfish, ipmi
 	BmcPort         int    `json:"bmc_port"`
 	BmcUser         string `json:"bmc_user"`
-	BmcPasswordEnc  string `json:"-"`
-	BmcPasswordMask string `json:"bmc_password_mask,omitempty"`
-	BmcInsecureTLS  bool   `json:"bmc_insecure_tls"`
+	BmcPasswordEnc   string `json:"-"`
+	BmcPasswordMask  string `json:"bmc_password_mask,omitempty"`
+	ClearBmcPassword bool   `json:"clear_bmc_password,omitempty"`
+	BmcInsecureTLS   bool   `json:"bmc_insecure_tls"`
 	TerminalProtocol string `json:"terminal_protocol"` // ssh, telnet
 	SSHPort          int    `json:"ssh_port"`
-	SSHUser         string `json:"ssh_user"`
-	SSHAuthType     string `json:"ssh_auth_type"` // password, key
-	SSHSecretEnc    string `json:"-"`
-	SSHSecretMask   string `json:"ssh_secret_mask,omitempty"`
+	SSHUser          string `json:"ssh_user"`
+	SSHAuthType      string `json:"ssh_auth_type"` // password, key
+	SSHSecretEnc      string `json:"-"`
+	SSHSecretMask     string `json:"ssh_secret_mask,omitempty"`
+	ClearSSHSecret    bool   `json:"clear_ssh_secret,omitempty"`
+	SpBSSHPort        int    `json:"sp_b_ssh_port,omitempty"`
+	SpBSSHUser        string `json:"sp_b_ssh_user,omitempty"`
+	SpBSSHSecretEnc   string `json:"-"`
+	SpBSSHSecretMask  string `json:"sp_b_ssh_secret_mask,omitempty"`
+	ClearSpBSSHSecret bool   `json:"clear_sp_b_ssh_secret,omitempty"`
+}
+
+// ResolveSSHCreds 根据目标控制器（sp2 表示 SAN SP-B，其余为主控/SP-A）解析实际连接端口、用户名、认证方式与凭据
+func (c *DeviceCredential) ResolveSSHCreds(target, defaultSecret, spBSecret string) (port int, user, authType, secret string) {
+	if c == nil {
+		return 22, "root", "password", defaultSecret
+	}
+	port = c.SSHPort
+	user = strings.TrimSpace(c.SSHUser)
+	authType = c.SSHAuthType
+	secret = defaultSecret
+	if target == "sp2" || target == "sp_b" {
+		if c.SpBSSHPort > 0 {
+			port = c.SpBSSHPort
+		}
+		if strings.TrimSpace(c.SpBSSHUser) != "" {
+			user = strings.TrimSpace(c.SpBSSHUser)
+		}
+		if spBSecret != "" {
+			secret = spBSecret
+		}
+	}
+	if port <= 0 {
+		if strings.EqualFold(c.TerminalProtocol, "telnet") {
+			port = 23
+		} else {
+			port = 22
+		}
+	}
+	return port, user, authType, secret
 }
 
 type DeviceTelemetry struct {
@@ -176,11 +218,12 @@ type AuditLog struct {
 // ---- 拓扑快照（删除后用于撤销恢复） ----
 
 type DeviceSnapshot struct {
-	Device         *Device           `json:"device"`
-	Credential     *DeviceCredential `json:"credential,omitempty"`
-	BmcPasswordEnc string            `json:"bmc_password_enc"`
-	SSHSecretEnc   string            `json:"ssh_secret_enc"`
-	Telemetry      *DeviceTelemetry  `json:"telemetry"`
+	Device          *Device           `json:"device"`
+	Credential      *DeviceCredential `json:"credential,omitempty"`
+	BmcPasswordEnc  string            `json:"bmc_password_enc"`
+	SSHSecretEnc    string            `json:"ssh_secret_enc"`
+	SpBSSHSecretEnc string            `json:"sp_b_ssh_secret_enc,omitempty"`
+	Telemetry       *DeviceTelemetry  `json:"telemetry"`
 }
 
 type RackSnapshot struct {
@@ -208,10 +251,34 @@ const (
 	PortSrcRedfish   = "redfish"
 	PortSrcTemplate  = "template"
 	PortSrcManual    = "manual"
-	LinkStatusUp     = "up"
+	LinkStatusUp       = "up"
 	LinkStatusReserved = "reserved"
-	LinkStatusFault  = "fault"
+	LinkStatusFault    = "fault"
+
+	NetworkPlaneBusiness = "business"
+	NetworkPlaneMgmt     = "mgmt"
+	NetworkPlaneBMC      = "bmc"
+	NetworkPlaneStorage  = "storage"
+	NetworkPlaneUplink   = "uplink"
 )
+
+func IsValidNetworkPlane(p string) bool {
+	switch p {
+	case NetworkPlaneBusiness, NetworkPlaneMgmt, NetworkPlaneBMC, NetworkPlaneStorage, NetworkPlaneUplink:
+		return true
+	default:
+		return false
+	}
+}
+
+func IsValidLinkStatus(s string) bool {
+	switch s {
+	case LinkStatusUp, LinkStatusReserved, LinkStatusFault:
+		return true
+	default:
+		return false
+	}
+}
 
 // DevicePort 设备物理网口
 type DevicePort struct {
@@ -225,6 +292,7 @@ type DevicePort struct {
 	Source     string    `json:"source"`
 	Mac        string    `json:"mac"`
 	Adapter    string    `json:"adapter"`
+	Slot       string    `json:"slot"`
 	LinkStatus string    `json:"link_status"`
 	Note       string    `json:"note"`
 	CreatedAt  time.Time `json:"created_at"`
@@ -236,12 +304,14 @@ type DevicePort struct {
 
 // PortLinkView 链路视图（含对端信息），用于端口列表与接线清单
 type PortLinkView struct {
-	ID          int64    `json:"id"`
-	Status      string   `json:"status"`
-	CableKind   string   `json:"cable_kind"`
-	CableLabel  string   `json:"cable_label"`
-	LengthM     *float64 `json:"length_m,omitempty"`
-	Note        string   `json:"note"`
+	ID           int64    `json:"id"`
+	Status       string   `json:"status"`
+	CableKind    string   `json:"cable_kind"`
+	CableLabel   string   `json:"cable_label"`
+	LengthM      *float64 `json:"length_m,omitempty"`
+	NetworkPlane string   `json:"network_plane"`
+	VLAN         string   `json:"vlan"`
+	Note         string   `json:"note"`
 
 	// 本端朝向的对端
 	PeerPortID     *int64 `json:"peer_port_id,omitempty"`
@@ -256,17 +326,19 @@ type PortLinkView struct {
 
 // PortLink 链路原始记录（库内两端均可为空，为空时用 BExternal）
 type PortLink struct {
-	ID         int64    `json:"id"`
-	APortID    int64    `json:"a_port_id"`
-	BPortID    *int64   `json:"b_port_id,omitempty"`
-	BExternal  string   `json:"b_external"`
-	CableKind  string   `json:"cable_kind"`
-	CableLabel string   `json:"cable_label"`
-	LengthM    *float64 `json:"length_m,omitempty"`
-	Status     string   `json:"status"`
-	Note       string   `json:"note"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	ID           int64     `json:"id"`
+	APortID      int64     `json:"a_port_id"`
+	BPortID      *int64    `json:"b_port_id,omitempty"`
+	BExternal    string    `json:"b_external"`
+	CableKind    string    `json:"cable_kind"`
+	CableLabel   string    `json:"cable_label"`
+	LengthM      *float64  `json:"length_m,omitempty"`
+	Status       string    `json:"status"`
+	NetworkPlane string    `json:"network_plane"`
+	VLAN         string    `json:"vlan"`
+	Note         string    `json:"note"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 // PortTemplate 端口模板（按设备类型批量生成端口）
@@ -286,4 +358,137 @@ type PortSummary struct {
 	DeviceID int64 `json:"device_id"`
 	Total    int   `json:"total"`
 	Used     int   `json:"used"`
+}
+
+// IgnoredAlert 已忽略的一般告警持久化记录
+type IgnoredAlert struct {
+	AlertKey  string    `json:"alert_key"`
+	Severity  string    `json:"severity"`
+	Title     string    `json:"title"`
+	Reason    string    `json:"reason"`
+	IgnoredBy string    `json:"ignored_by"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// ResolvedAlert 已手动标记恢复的告警记录（同指纹告警不再重复报警，出现新异常时自动恢复报警）
+type ResolvedAlert struct {
+	AlertKey    string    `json:"alert_key"`
+	Fingerprint string    `json:"fingerprint"`
+	Severity    string    `json:"severity"`
+	Title       string    `json:"title"`
+	Reason      string    `json:"reason"`
+	ResolvedBy  string    `json:"resolved_by"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+// ---- 网络拓扑图模型 ----
+
+type NetworkTopologyPosition struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+}
+
+type NetworkTopologyNode struct {
+	Key          string                             `json:"key"`
+	Kind         string                             `json:"kind"` // device | external
+	DeviceID     int64                              `json:"device_id"`
+	Name         string                             `json:"name"`
+	Hostname     string                             `json:"hostname"`
+	DeviceType   string                             `json:"device_type"`
+	SubBrand     string                             `json:"sub_brand"`
+	Vendor       string                             `json:"vendor"`
+	Model        string                             `json:"model"`
+	Tier         string                             `json:"tier"` // external | core | access | endpoint
+	RowID        int64                              `json:"row_id"`
+	RowName      string                             `json:"row_name"`
+	RackID       int64                              `json:"rack_id"`
+	RackCode     string                             `json:"rack_code"`
+	RackName     string                             `json:"rack_name"`
+	StartU       int                                `json:"start_u"`
+	UHeight      int                                `json:"u_height"`
+	MgmtIP       string                             `json:"mgmt_ip"`
+	SpBIP        string                             `json:"sp_b_ip"`
+	BmcIP        string                             `json:"bmc_ip"`
+	Subnets      []string                           `json:"subnets"`
+	OnlineStatus string                             `json:"online_status"`
+	HealthStatus string                             `json:"health_status"`
+	PortTotal    int                                `json:"port_total"`
+	PortUsed     int                                `json:"port_used"`
+	Tags         []*Tag                             `json:"tags"`
+	Positions    map[string]NetworkTopologyPosition `json:"positions"`
+}
+
+type NetworkTopologyLink struct {
+	ID              int64    `json:"id"`
+	SourceKey       string   `json:"source_key"`
+	TargetKey       string   `json:"target_key"`
+	APortID         int64    `json:"a_port_id"`
+	APortName       string   `json:"a_port_name"`
+	APortKind       string   `json:"a_port_kind"`
+	APortSpeedMbps  int      `json:"a_port_speed_mbps"`
+	APortMedia      string   `json:"a_port_media"`
+	BPortID         *int64   `json:"b_port_id,omitempty"`
+	BPortName       string   `json:"b_port_name"`
+	BPortKind       string   `json:"b_port_kind"`
+	BPortSpeedMbps  int      `json:"b_port_speed_mbps"`
+	BPortMedia      string   `json:"b_port_media"`
+	BExternal       string   `json:"b_external"`
+	CableKind       string   `json:"cable_kind"`
+	CableLabel      string   `json:"cable_label"`
+	LengthM         *float64 `json:"length_m,omitempty"`
+	Status          string   `json:"status"`
+	NetworkPlane    string   `json:"network_plane"`
+	VLAN            string   `json:"vlan"`
+	Note            string   `json:"note"`
+}
+
+type NetworkTopologyRowFacet struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+type NetworkTopologyRackFacet struct {
+	ID      int64  `json:"id"`
+	Code    string `json:"code"`
+	Name    string `json:"name"`
+	RowID   int64  `json:"row_id"`
+	RowName string `json:"row_name"`
+}
+
+type NetworkTopologyFacets struct {
+	Rows          []NetworkTopologyRowFacet  `json:"rows"`
+	Racks         []NetworkTopologyRackFacet `json:"racks"`
+	Subnets       []string                   `json:"subnets"`
+	NetworkPlanes []string                   `json:"network_planes"`
+	CableKinds    []string                   `json:"cable_kinds"`
+	Statuses      []string                   `json:"statuses"`
+}
+
+type NetworkTopologyStats struct {
+	TotalNodes      int `json:"total_nodes"`
+	DeviceNodes     int `json:"device_nodes"`
+	ExternalNodes   int `json:"external_nodes"`
+	TotalLinks      int `json:"total_links"`
+	UpLinks         int `json:"up_links"`
+	ReservedLinks   int `json:"reserved_links"`
+	FaultLinks      int `json:"fault_links"`
+	IsolatedDevices int `json:"isolated_devices"`
+}
+
+type NetworkTopologyResponse struct {
+	Nodes  []NetworkTopologyNode  `json:"nodes"`
+	Links  []NetworkTopologyLink  `json:"links"`
+	Facets NetworkTopologyFacets  `json:"facets"`
+	Stats  NetworkTopologyStats   `json:"stats"`
+}
+
+type NetworkTopologyLayoutPosition struct {
+	NodeKey string  `json:"node_key"`
+	X       float64 `json:"x"`
+	Y       float64 `json:"y"`
+}
+
+type NetworkTopologyLayoutSaveRequest struct {
+	LayoutMode string                          `json:"layout_mode"`
+	Positions  []NetworkTopologyLayoutPosition `json:"positions"`
 }

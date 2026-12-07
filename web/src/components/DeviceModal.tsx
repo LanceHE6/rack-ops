@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Modal,
   ModalContent,
@@ -14,10 +14,17 @@ import {
   Tab,
   Autocomplete,
   AutocompleteItem,
+  Switch,
 } from '@heroui/react';
-import { Device, DeviceType, Tag } from '../types';
+import { Device, DeviceType, Rack, RoomRow, Tag } from '../types';
+import {
+  SERVER_REAR_LAYOUT_OPTIONS,
+  STORAGE_REAR_LAYOUT_OPTIONS,
+  resolveServerRearLayout,
+} from '../three/serverLayouts';
 import { api } from '../api/client';
-import { Grid2x2, Tag as TagIcon } from 'lucide-react';
+import { Eye, EyeOff, Grid2x2, Tag as TagIcon } from 'lucide-react';
+import { ConfirmDialog } from './ConfirmDialog';
 
 // 按设备类型给出品牌候选，型号候选再按品牌过滤；两者都允许手动输入
 const BRANDS_BY_TYPE: Record<DeviceType, string[]> = {
@@ -82,9 +89,14 @@ export function DeviceModal({
   const [error, setError] = useState('');
 
   // 基础字段
+  const [selectedRackId, setSelectedRackId] = useState<number>(rackId);
+  const [roomRows, setRoomRows] = useState<RoomRow[]>([]);
+  const [targetRackDetail, setTargetRackDetail] = useState<Rack | null>(null);
+  const [crossRackConfirmOpen, setCrossRackConfirmOpen] = useState(false);
   const [startU, setStartU] = useState<number>(1);
   const [uHeight, setUHeight] = useState<number>(1);
   const [type, setType] = useState<DeviceType | ''>('');
+  const [rearLayout, setRearLayout] = useState('');
   const [name, setName] = useState('');
   const [hostname, setHostname] = useState('');
   const [assetTag, setAssetTag] = useState('');
@@ -92,6 +104,7 @@ export function DeviceModal({
   const [model, setModel] = useState('');
   const [serialNumber, setSerialNumber] = useState('');
   const [mgmtIP, setMgmtIP] = useState('');
+  const [spBIP, setSpBIP] = useState('');
   const [bmcIP, setBmcIP] = useState('');
   const [notes, setNotes] = useState('');
   const [owner, setOwner] = useState('');
@@ -108,12 +121,26 @@ export function DeviceModal({
   const [sshUser, setSshUser] = useState('root');
   const [sshAuthType, setSshAuthType] = useState('password');
   const [sshSecret, setSshSecret] = useState('');
+  const [spBReuseCreds, setSpBReuseCreds] = useState(true);
+  const [spBSSHPort, setSpBSSHPort] = useState(22);
+  const [spBSSHUser, setSpBSSHUser] = useState('');
+  const [spBSSHSecret, setSpBSSHSecret] = useState('');
+  const [showSshSecret, setShowSshSecret] = useState(false);
+  const [showSpBSSHSecret, setShowSpBSSHSecret] = useState(false);
+  const [showBmcPassword, setShowBmcPassword] = useState(false);
+  const [credSecretsLoaded, setCredSecretsLoaded] = useState(false);
+  const sshTouchedRef = useRef(false);
+  const spBTouchedRef = useRef(false);
+  const bmcTouchedRef = useRef(false);
 
   useEffect(() => {
+    setCrossRackConfirmOpen(false);
     if (editingDevice) {
+      setSelectedRackId(editingDevice.rack_id || rackId);
       setStartU(editingDevice.start_u);
       setUHeight(editingDevice.u_height);
       setType(editingDevice.type);
+      setRearLayout(editingDevice.rear_layout || '');
       setName(editingDevice.name);
       setHostname(editingDevice.hostname || '');
       setAssetTag(editingDevice.asset_tag || '');
@@ -121,6 +148,7 @@ export function DeviceModal({
       setModel(editingDevice.model || '');
       setSerialNumber(editingDevice.serial_number || '');
       setMgmtIP(editingDevice.mgmt_ip || '');
+      setSpBIP(editingDevice.sp_b_ip || '');
       setBmcIP(editingDevice.bmc_ip || '');
       setNotes(editingDevice.notes || '');
       setOwner(editingDevice.owner || '');
@@ -135,10 +163,43 @@ export function DeviceModal({
         setSshPort(editingDevice.credential.ssh_port || (tp === 'telnet' ? 23 : 22));
         setSshUser(editingDevice.credential.ssh_user || 'root');
         setSshAuthType(editingDevice.credential.ssh_auth_type || 'password');
+        const hasCustomSpB = Boolean(
+          (editingDevice.credential.sp_b_ssh_port && editingDevice.credential.sp_b_ssh_port > 0) ||
+            editingDevice.credential.sp_b_ssh_user ||
+            editingDevice.credential.sp_b_ssh_secret_mask
+        );
+        setSpBReuseCreds(!hasCustomSpB);
+        setSpBSSHPort(
+          editingDevice.credential.sp_b_ssh_port ||
+            editingDevice.credential.ssh_port ||
+            (tp === 'telnet' ? 23 : 22)
+        );
+        setSpBSSHUser(editingDevice.credential.sp_b_ssh_user || '');
+      } else {
+        setBmcProtocol('redfish');
+        setBmcPort(443);
+        setBmcUser('');
+        setTerminalProtocol('ssh');
+        setSshPort(22);
+        setSshUser('');
+        setSshAuthType('password');
+        setSpBReuseCreds(true);
+        setSpBSSHPort(22);
+        setSpBSSHUser('');
       }
       setBmcPassword('');
       setSshSecret('');
+      setSpBSSHSecret('');
+      setShowBmcPassword(false);
+      setShowSshSecret(false);
+      setShowSpBSSHSecret(false);
+      setCredSecretsLoaded(false);
+      sshTouchedRef.current = false;
+      spBTouchedRef.current = false;
+      bmcTouchedRef.current = false;
     } else {
+      setSelectedRackId(rackId);
+      setTargetRackDetail(null);
       setStartU(initialStartU || 1);
       setUHeight(initialUHeight && initialUHeight > 0 ? initialUHeight : 1);
       setType('');
@@ -149,34 +210,92 @@ export function DeviceModal({
       setModel('');
       setSerialNumber('');
       setMgmtIP('');
+      setSpBIP('');
       setBmcIP('');
+      setRearLayout('');
       setNotes('');
       setOwner('');
       setTagIDs([]);
       setBmcProtocol('redfish');
       setBmcPort(443);
       setBmcUser('');
+      setTerminalProtocol('ssh');
       setSshPort(22);
       setSshUser('');
       setSshAuthType('password');
+      setSpBReuseCreds(true);
+      setSpBSSHPort(22);
+      setSpBSSHUser('');
       setBmcPassword('');
       setSshSecret('');
+      setSpBSSHSecret('');
+      setShowBmcPassword(false);
+      setShowSshSecret(false);
+      setShowSpBSSHSecret(false);
+      setCredSecretsLoaded(false);
+      sshTouchedRef.current = false;
+      spBTouchedRef.current = false;
+      bmcTouchedRef.current = false;
     }
     setError('');
     setActiveTab('basic');
-  }, [editingDevice, initialStartU, initialUHeight, isOpen]);
+  }, [editingDevice, initialStartU, initialUHeight, isOpen, rackId]);
 
   const brandOptions = (type ? BRANDS_BY_TYPE[type] : []).map((b) => ({ key: b, name: b }));
   const modelOptions = modelForBrand(vendor).map((m) => ({ key: m, name: m }));
 
-  // 标签候选：打开弹窗时拉取最新列表
+  // 标签与机柜候选：打开弹窗时拉取最新列表
   useEffect(() => {
     if (!isOpen) return;
     api
       .getTags()
       .then((list) => setAvailableTags(list))
       .catch(() => setAvailableTags([]));
-  }, [isOpen]);
+    if (editingDevice) {
+      api
+        .getRows()
+        .then((list) => setRoomRows(list || []))
+        .catch(() => setRoomRows([]));
+      let cancelled = false;
+      api
+        .getDeviceCredential(editingDevice.id)
+        .then((cred) => {
+          if (cancelled) return;
+          if (!bmcTouchedRef.current) setBmcPassword(cred.bmc_password || '');
+          if (!sshTouchedRef.current) setSshSecret(cred.ssh_secret || '');
+          if (!spBTouchedRef.current) {
+            setSpBSSHSecret(cred.sp_b_ssh_secret || '');
+            if (cred.sp_b_ssh_secret) setSpBReuseCreds(false);
+          }
+          setCredSecretsLoaded(true);
+        })
+        .catch(() => {
+          if (!cancelled) setCredSecretsLoaded(false);
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+  }, [isOpen, editingDevice]);
+
+  useEffect(() => {
+    if (!isOpen || !editingDevice || !selectedRackId) {
+      setTargetRackDetail(null);
+      return;
+    }
+    let cancelled = false;
+    api
+      .getRack(selectedRackId)
+      .then((rk) => {
+        if (!cancelled) setTargetRackDetail(rk);
+      })
+      .catch(() => {
+        if (!cancelled) setTargetRackDetail(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, editingDevice, selectedRackId]);
 
   const toggleTag = (id: number) => {
     setTagIDs((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -200,29 +319,59 @@ export function DeviceModal({
     }
   };
 
-  const handleSubmit = async () => {
-    if (!type) {
-      setError('请先选择设备类型');
-      return;
-    }
-    if (!name.trim()) {
-      setError('请输入设备名称');
-      return;
-    }
-    if (startU < 1 || startU + uHeight - 1 > totalU) {
-      setError(`起始 U 位 + 高度超出机柜有效范围 (1 ~ ${totalU}U)`);
-      return;
-    }
+  const effectiveTotalU =
+    editingDevice && targetRackDetail ? targetRackDetail.total_u || totalU : totalU;
 
+  const targetRackOptions = roomRows
+    .slice()
+    .sort((a, b) => a.sort_order - b.sort_order || a.id - b.id)
+    .flatMap((row) =>
+      (row.racks || [])
+        .slice()
+        .sort((a, b) => a.col_index - b.col_index || a.id - b.id)
+        .map((rk) => ({
+          id: rk.id,
+          label: `${row.name} · ${rk.code}（${rk.name}，${rk.used_u}/${rk.total_u}U）`,
+          shortLabel: `${row.name} · ${rk.code}`,
+        }))
+    );
+
+  const selectedRackConflict = (() => {
+    if (!editingDevice || !targetRackDetail?.devices) return '';
+    const endU = startU + uHeight - 1;
+    const hit = targetRackDetail.devices.find(
+      (d) =>
+        d.id !== editingDevice.id &&
+        !(d.start_u + Math.max(1, d.u_height || 1) - 1 < startU || d.start_u > endU)
+    );
+    return hit ? `目标位置与 ${hit.name} (U${hit.start_u}~U${hit.start_u + Math.max(1, hit.u_height || 1) - 1}) 重叠` : '';
+  })();
+
+  const findFreeStartInTarget = (): number | null => {
+    if (!targetRackDetail) return null;
+    const others = (targetRackDetail.devices || []).filter((d) => !editingDevice || d.id !== editingDevice.id);
+    for (let s = 1; s <= effectiveTotalU - uHeight + 1; s++) {
+      const end = s + uHeight - 1;
+      const hit = others.some(
+        (d) => !(d.start_u + Math.max(1, d.u_height || 1) - 1 < s || d.start_u > end)
+      );
+      if (!hit) return s;
+    }
+    return null;
+  };
+
+  const performSave = async () => {
+    if (!type) return;
     setLoading(true);
     setError('');
     try {
       await onSave({
-        rack_id: rackId,
+        rack_id: editingDevice ? selectedRackId : rackId,
         start_u: startU,
         u_height: uHeight,
         type,
         sub_brand: inferSubBrand(vendor.trim(), model.trim(), type),
+        rear_layout: type === 'server' || type === 'storage' ? rearLayout : '',
         name: name.trim(),
         hostname: hostname.trim(),
         asset_tag: assetTag.trim(),
@@ -230,6 +379,7 @@ export function DeviceModal({
         model: model.trim(),
         serial_number: serialNumber.trim(),
         mgmt_ip: mgmtIP.trim(),
+        sp_b_ip: type === 'storage' ? spBIP.trim() : '',
         bmc_ip: bmcIP.trim(),
         notes: notes.trim(),
         owner: owner.trim(),
@@ -239,11 +389,22 @@ export function DeviceModal({
           bmc_port: bmcPort,
           bmc_user: bmcUser.trim(),
           bmc_password: bmcPassword,
+          clear_bmc_password: Boolean(editingDevice && credSecretsLoaded && bmcPassword === ''),
           terminal_protocol: terminalProtocol,
           ssh_port: sshPort,
           ssh_user: sshUser.trim(),
           ssh_auth_type: sshAuthType,
           ssh_secret: sshSecret,
+          clear_ssh_secret: Boolean(editingDevice && credSecretsLoaded && sshSecret === ''),
+          sp_b_ssh_port: type === 'storage' && !spBReuseCreds ? spBSSHPort : 0,
+          sp_b_ssh_user: type === 'storage' && !spBReuseCreds ? spBSSHUser.trim() : '',
+          sp_b_ssh_secret: type === 'storage' && !spBReuseCreds ? spBSSHSecret : '',
+          clear_sp_b_ssh_secret: Boolean(
+            type === 'storage' &&
+              editingDevice &&
+              credSecretsLoaded &&
+              (spBReuseCreds || spBSSHSecret === '')
+          ),
         },
       });
       onClose();
@@ -254,7 +415,32 @@ export function DeviceModal({
     }
   };
 
+  const handleSubmit = async () => {
+    if (!type) {
+      setError('请先选择设备类型');
+      return;
+    }
+    if (!name.trim()) {
+      setError('请输入设备名称');
+      return;
+    }
+    if (startU < 1 || startU + uHeight - 1 > effectiveTotalU) {
+      setError(`起始 U 位 + 高度超出机柜有效范围 (1 ~ ${effectiveTotalU}U)`);
+      return;
+    }
+    if (selectedRackConflict) {
+      setError(selectedRackConflict);
+      return;
+    }
+    if (editingDevice && selectedRackId !== editingDevice.rack_id) {
+      setCrossRackConfirmOpen(true);
+      return;
+    }
+    await performSave();
+  };
+
   return (
+    <>
     <Modal
       isOpen={isOpen}
       onClose={onClose}
@@ -346,10 +532,101 @@ export function DeviceModal({
                   </Autocomplete>
                 </div>
 
+                {(type === 'server' || type === 'storage') && (() => {
+                  const layoutOpts =
+                    type === 'storage' ? STORAGE_REAR_LAYOUT_OPTIONS : SERVER_REAR_LAYOUT_OPTIONS;
+                  return (
+                    <div className="col-span-2">
+                      <Select
+                        disableAnimation
+                        label="3D 背面版型模板（物理卡槽布局）"
+                        size="sm"
+                        selectedKeys={[
+                          layoutOpts.some((o) => o.id === rearLayout) ? rearLayout : '__auto__',
+                        ]}
+                        onChange={(e) => setRearLayout(e.target.value === '__auto__' ? '' : e.target.value)}
+                        classNames={{ trigger: 'bg-slate-800 border-slate-700' }}
+                      >
+                        {[
+                          <SelectItem key="__auto__">
+                            {`自动匹配（当前匹配：${
+                              resolveServerRearLayout({
+                                type,
+                                model: model.trim(),
+                                u_height: uHeight,
+                                sub_brand: inferSubBrand(vendor.trim(), model.trim(), type),
+                                vendor: vendor.trim(),
+                              }).label
+                            }）`}
+                          </SelectItem>,
+                          ...layoutOpts.map((opt) => (
+                            <SelectItem key={opt.id}>{opt.label}</SelectItem>
+                          )),
+                        ]}
+                      </Select>
+                    </div>
+                  );
+                })()}
+
                 {editingDevice ? (
                   <>
+                    <div className="col-span-2 space-y-1.5">
+                      <div className="flex items-end gap-2">
+                        <Select
+                          disableAnimation
+                          label="所属机柜（支持跨机柜迁移）"
+                          size="sm"
+                          selectedKeys={selectedRackId ? [String(selectedRackId)] : []}
+                          onChange={(e) => {
+                            const id = Number(e.target.value);
+                            if (id) setSelectedRackId(id);
+                          }}
+                          classNames={{ trigger: 'bg-slate-800 border-slate-700' }}
+                        >
+                          {targetRackOptions.length > 0 ? (
+                            targetRackOptions.map((opt) => (
+                              <SelectItem key={String(opt.id)} textValue={opt.label}>
+                                {opt.label}
+                              </SelectItem>
+                            ))
+                          ) : (
+                            <SelectItem key={String(selectedRackId)} textValue={rackCode}>
+                              {rackCode}
+                            </SelectItem>
+                          )}
+                        </Select>
+                        {selectedRackId !== editingDevice.rack_id && (
+                          <Button
+                            size="sm"
+                            variant="flat"
+                            color="primary"
+                            className="h-10 shrink-0 text-xs"
+                            onPress={() => {
+                              const first = findFreeStartInTarget();
+                              if (first !== null) {
+                                setStartU(first);
+                                setError('');
+                              } else {
+                                setError(`目标机柜无连续 ${uHeight}U 空闲空间`);
+                              }
+                            }}
+                          >
+                            自动找空位
+                          </Button>
+                        )}
+                      </div>
+                      {selectedRackId !== editingDevice.rack_id && (
+                        <div className="text-[11px] text-amber-300/90 px-1">
+                          跨机柜变更将保留现有连线；如需可视化选槽或断开旧连线，请使用「迁移机柜」。
+                          {selectedRackConflict && (
+                            <span className="text-rose-400 ml-1">（{selectedRackConflict}）</span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
                     <Input
-                      label="起始 U 位 (从下往上 1 起)"
+                      label={`起始 U 位 (1 ~ ${effectiveTotalU})`}
                       type="number"
                       size="sm"
                       value={startU.toString()}
@@ -373,7 +650,6 @@ export function DeviceModal({
                     <span className="font-mono font-semibold text-sky-300">
                       U{startU} ~ U{startU + uHeight - 1}（{uHeight}U）
                     </span>
-                    <span className="text-[10px] text-slate-500">位置已在选择步骤确定，如需调整请重新点击「添加设备」</span>
                   </div>
                 )}
 
@@ -467,16 +743,18 @@ export function DeviceModal({
               </div>
             </Tab>
 
-            <Tab key="network" title="网络与带外管理配置">
+            <Tab key="network" title={type === 'storage' ? '双控 SP 网络与管理配置' : '网络与带外管理配置'}>
               <div className="space-y-4 mt-3">
                 <div className="p-3 rounded-lg border border-slate-800 bg-slate-950/50">
                   <span className="text-xs font-semibold text-sky-400 block mb-2">
-                    业务 / 管理口 SSH 通道
+                    {type === 'storage'
+                      ? 'SP-1（控制器 1）管理 IP 与终端通道'
+                      : '业务 / 管理口 SSH 通道'}
                   </span>
                   <div className="grid grid-cols-2 gap-3">
                     <Input
-                      label="管理口 IP"
-                      placeholder="192.168.1.100"
+                      label={type === 'storage' ? 'SP-1 管理 IP' : '管理口 IP'}
+                      placeholder={type === 'storage' ? '172.20.1.11' : '192.168.1.100'}
                       size="sm"
                       value={mgmtIP}
                       onChange={(e) => setMgmtIP(e.target.value)}
@@ -515,68 +793,191 @@ export function DeviceModal({
                     />
                     <Input
                       label={terminalProtocol === 'telnet' ? '登录密码' : 'SSH 密码 / 私钥'}
-                      type="password"
-                      placeholder={editingDevice ? '留空则保持原密码' : '输入密码'}
+                      type={showSshSecret ? 'text' : 'password'}
+                      placeholder={
+                        editingDevice && !credSecretsLoaded
+                          ? '正在加载原密码...'
+                          : '输入密码（留空表示不设置）'
+                      }
                       size="sm"
                       value={sshSecret}
-                      onChange={(e) => setSshSecret(e.target.value)}
+                      onChange={(e) => {
+                        sshTouchedRef.current = true;
+                        setSshSecret(e.target.value);
+                      }}
+                      endContent={
+                        <button
+                          type="button"
+                          onClick={() => setShowSshSecret((v) => !v)}
+                          className="text-slate-400 hover:text-slate-200 focus:outline-none p-0.5"
+                          aria-label={showSshSecret ? '隐藏密码' : '显示密码'}
+                          title={showSshSecret ? '隐藏密码' : '显示原密码'}
+                        >
+                          {showSshSecret ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        </button>
+                      }
                       classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
                     />
                   </div>
                 </div>
 
-                <div className="p-3 rounded-lg border border-slate-800 bg-slate-950/50">
-                  <span className="text-xs font-semibold text-amber-400 block mb-2">
-                    BMC / IPMI 带外管理通道
-                  </span>
-                  <div className="grid grid-cols-3 gap-3 mb-3">
-                    <Input
-                      label="BMC / IPMI IP"
-                      placeholder="172.16.1.100"
-                      size="sm"
-                      value={bmcIP}
-                      onChange={(e) => setBmcIP(e.target.value)}
-                      classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
-                    />
-                    <Select
-                  disableAnimation
-                      label="协议"
-                      size="sm"
-                      selectedKeys={[bmcProtocol]}
-                      onChange={(e) => setBmcProtocol(e.target.value)}
-                      classNames={{ trigger: 'bg-slate-800 border-slate-700' }}
-                    >
-                      <SelectItem key="redfish">Redfish (HTTPS)</SelectItem>
-                      <SelectItem key="ipmi">IPMI 2.0 (RMCP+)</SelectItem>
-                    </Select>
-                    <Input
-                      label="BMC 端口"
-                      type="number"
-                      size="sm"
-                      value={bmcPort.toString()}
-                      onChange={(e) => setBmcPort(parseInt(e.target.value) || 443)}
-                      classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
-                    />
+                {type === 'storage' && (
+                  <div className="p-3 rounded-lg border border-amber-500/30 bg-slate-950/50">
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <span className="text-xs font-semibold text-amber-400">
+                        SP-2（控制器 2）管理 IP 与终端通道
+                      </span>
+                      <Switch
+                        size="sm"
+                        isSelected={spBReuseCreds}
+                        onValueChange={setSpBReuseCreds}
+                      >
+                        <span className="text-[11px] text-slate-300">复用 SP-1 账号与密码</span>
+                      </Switch>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <Input
+                        label="SP-2 管理 IP"
+                        placeholder="172.20.1.12"
+                        size="sm"
+                        value={spBIP}
+                        onChange={(e) => setSpBIP(e.target.value)}
+                        classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
+                      />
+                      {!spBReuseCreds && (
+                        <Input
+                          label={terminalProtocol === 'telnet' ? 'SP-2 Telnet 端口' : 'SP-2 SSH 端口'}
+                          type="number"
+                          size="sm"
+                          value={spBSSHPort.toString()}
+                          onChange={(e) =>
+                            setSpBSSHPort(parseInt(e.target.value) || (terminalProtocol === 'telnet' ? 23 : 22))
+                          }
+                          classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
+                        />
+                      )}
+                      {!spBReuseCreds && (
+                        <>
+                          <Input
+                            label="SP-2 用户名"
+                            size="sm"
+                            placeholder={sshUser || 'root'}
+                            value={spBSSHUser}
+                            onChange={(e) => setSpBSSHUser(e.target.value)}
+                            classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
+                          />
+                          <Input
+                            label="SP-2 密码 / 私钥"
+                            type={showSpBSSHSecret ? 'text' : 'password'}
+                            placeholder={
+                              editingDevice && !credSecretsLoaded
+                                ? '正在加载原密码...'
+                                : '留空则回退复用 SP-1 密码'
+                            }
+                            size="sm"
+                            value={spBSSHSecret}
+                            onChange={(e) => {
+                              spBTouchedRef.current = true;
+                              setSpBSSHSecret(e.target.value);
+                            }}
+                            endContent={
+                              <button
+                                type="button"
+                                onClick={() => setShowSpBSSHSecret((v) => !v)}
+                                className="text-slate-400 hover:text-slate-200 focus:outline-none p-0.5"
+                                aria-label={showSpBSSHSecret ? '隐藏密码' : '显示密码'}
+                                title={showSpBSSHSecret ? '隐藏密码' : '显示原密码'}
+                              >
+                                {showSpBSSHSecret ? (
+                                  <EyeOff className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Eye className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            }
+                            classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
+                          />
+                        </>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-2">
+                      提示：SAN 存储同步网卡/MAC 时会自动同时连接 SP-1 与 SP-2，采集并区分两组控制器网口。
+                    </p>
                   </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <Input
-                      label="BMC 用户名"
-                      size="sm"
-                      value={bmcUser}
-                      onChange={(e) => setBmcUser(e.target.value)}
-                      classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
-                    />
-                    <Input
-                      label="BMC 密码"
-                      type="password"
-                      placeholder={editingDevice ? '留空则保持原密码' : '输入 BMC 密码'}
-                      size="sm"
-                      value={bmcPassword}
-                      onChange={(e) => setBmcPassword(e.target.value)}
-                      classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
-                    />
+                )}
+
+                {type !== 'storage' && (
+                  <div className="p-3 rounded-lg border border-slate-800 bg-slate-950/50">
+                    <span className="text-xs font-semibold text-amber-400 block mb-2">
+                      BMC / IPMI 带外管理通道
+                    </span>
+                    <div className="grid grid-cols-3 gap-3 mb-3">
+                      <Input
+                        label="BMC / IPMI IP"
+                        placeholder="172.16.1.100"
+                        size="sm"
+                        value={bmcIP}
+                        onChange={(e) => setBmcIP(e.target.value)}
+                        classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
+                      />
+                      <Select
+                    disableAnimation
+                        label="协议"
+                        size="sm"
+                        selectedKeys={[bmcProtocol]}
+                        onChange={(e) => setBmcProtocol(e.target.value)}
+                        classNames={{ trigger: 'bg-slate-800 border-slate-700' }}
+                      >
+                        <SelectItem key="redfish">Redfish (HTTPS)</SelectItem>
+                        <SelectItem key="ipmi">IPMI 2.0 (RMCP+)</SelectItem>
+                      </Select>
+                      <Input
+                        label="BMC 端口"
+                        type="number"
+                        size="sm"
+                        value={bmcPort.toString()}
+                        onChange={(e) => setBmcPort(parseInt(e.target.value) || 443)}
+                        classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <Input
+                        label="BMC 用户名"
+                        size="sm"
+                        value={bmcUser}
+                        onChange={(e) => setBmcUser(e.target.value)}
+                        classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
+                      />
+                      <Input
+                        label="BMC 密码"
+                        type={showBmcPassword ? 'text' : 'password'}
+                        placeholder={
+                          editingDevice && !credSecretsLoaded
+                            ? '正在加载原密码...'
+                            : '输入 BMC 密码（留空表示不设置）'
+                        }
+                        size="sm"
+                        value={bmcPassword}
+                        onChange={(e) => {
+                          bmcTouchedRef.current = true;
+                          setBmcPassword(e.target.value);
+                        }}
+                        endContent={
+                          <button
+                            type="button"
+                            onClick={() => setShowBmcPassword((v) => !v)}
+                            className="text-slate-400 hover:text-slate-200 focus:outline-none p-0.5"
+                            aria-label={showBmcPassword ? '隐藏密码' : '显示密码'}
+                            title={showBmcPassword ? '隐藏密码' : '显示原密码'}
+                          >
+                            {showBmcPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                          </button>
+                        }
+                        classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
+                      />
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
             </Tab>
           </Tabs>
@@ -591,5 +992,24 @@ export function DeviceModal({
         </ModalFooter>
       </ModalContent>
     </Modal>
+    {editingDevice && (
+      <ConfirmDialog
+        isOpen={crossRackConfirmOpen}
+        title="确认跨机柜变更"
+        message={`确定将设备「${name.trim() || editingDevice.name}」从 ${rackCode} 迁移至 ${
+          targetRackOptions.find((o) => o.id === selectedRackId)?.shortLabel || `#${selectedRackId}`
+        } U${startU} 并保存修改吗？
+
+设备现有网口连线将随设备一并保留迁移。`}
+        confirmLabel="确认迁移并保存"
+        confirmColor="primary"
+        onConfirm={async () => {
+          setCrossRackConfirmOpen(false);
+          await performSave();
+        }}
+        onClose={() => setCrossRackConfirmOpen(false)}
+      />
+    )}
+  </>
   );
 }

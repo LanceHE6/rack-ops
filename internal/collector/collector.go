@@ -110,7 +110,7 @@ func (e *Engine) CollectDevice(deviceID int64) error {
 	if strings.Contains(dev.Notes, "[demo]") {
 		return nil
 	}
-	cred, bmcPass, sshSecret, _ := e.repo.GetDecryptedDeviceCredential(deviceID)
+	cred, bmcPass, sshSecret, spBSSHSecret, _ := e.repo.GetDecryptedDeviceCredentialFull(deviceID)
 
 	telemetry := &model.DeviceTelemetry{
 		DeviceID:     deviceID,
@@ -123,28 +123,52 @@ func (e *Engine) CollectDevice(deviceID int64) error {
 	telemetry.LastCollectedAt = &now
 
 	// 1. 如果配置了 BMC，优先尝试带外 (Redfish/IPMI)
+	var bmcPort *bmcPortInfo
 	if dev.BmcIP != "" && cred != nil {
 		if cred.BmcProtocol == "redfish" || cred.BmcProtocol == "" {
-			err = collectRedfish(dev, cred, bmcPass, telemetry)
+			var probe bmcPortInfo
+			err = collectRedfish(dev, cred, bmcPass, telemetry, &probe)
+			if probe.Mac != "" {
+				bmcPort = &probe
+			}
 		} else {
 			err = collectIPMIPing(dev, cred, telemetry)
 		}
 	}
 
-	// 2. 如果配置了 SSH，或者带外未完全获取到系统/硬件信息，通过 SSH 补充探测
-	if dev.MgmtIP != "" && cred != nil && cred.SSHUser != "" {
+	// 2. 如果配置了 SSH（非 Telnet 协议），通过 SSH 补充探测系统/硬件信息
+	if dev.MgmtIP != "" && cred != nil && cred.TerminalProtocol != "telnet" && (cred.SSHUser != "" || sshSecret != "") {
 		_ = collectSSH(dev, cred, sshSecret, telemetry, nil)
 	}
 
-	// 3. 如果依然未连通，执行基础 TCP 探测确认存活
+	// 2b. SAN 存储双控（SP-B）：同步探测第二控制器连通性
+	if (dev.Type == model.DeviceTypeStorage || strings.TrimSpace(dev.SpBIP) != "") &&
+		strings.TrimSpace(dev.SpBIP) != "" &&
+		strings.TrimSpace(dev.SpBIP) != strings.TrimSpace(dev.MgmtIP) {
+		collectSANSecondarySP(dev, cred, sshSecret, spBSSHSecret, telemetry)
+	}
+
+	// 3. 如果依然未连通（或终端协议为 Telnet），执行基础 TCP 探测确认存活
 	if telemetry.OnlineStatus == "unknown" {
 		targetIP := dev.MgmtIP
+		if targetIP == "" {
+			targetIP = dev.SpBIP
+		}
 		if targetIP == "" {
 			targetIP = dev.BmcIP
 		}
 		if targetIP != "" {
 			targetPort := 22
-			if dev.MgmtIP == "" && cred != nil && cred.BmcPort > 0 {
+			if dev.MgmtIP != "" && cred != nil {
+				if cred.TerminalProtocol == "telnet" {
+					targetPort = cred.SSHPort
+					if targetPort <= 0 {
+						targetPort = 23
+					}
+				} else if cred.SSHPort > 0 {
+					targetPort = cred.SSHPort
+				}
+			} else if dev.MgmtIP == "" && cred != nil && cred.BmcPort > 0 {
 				targetPort = cred.BmcPort
 			}
 			conn, err := net.DialTimeout("tcp", net.JoinHostPort(targetIP, strconv.Itoa(targetPort)), 2*time.Second)
@@ -170,13 +194,16 @@ func (e *Engine) CollectDevice(deviceID int64) error {
 		}
 	}
 
-	// 采集仅更新 device_telemetry，不再自动写入或覆盖 device_ports 网口清单
+	// 采集仅更新 device_telemetry，不覆盖业务网口与 3D 槽位；仅静默回填服务器带外 BMC 口 MAC
+	if bmcPort != nil && dev.Type == model.DeviceTypeServer {
+		_, _ = e.repo.BackfillDeviceBMCMAC(dev.ID, bmcPort.Mac, bmcPort.SpeedMbps, bmcPort.LinkStatus)
+	}
 
 	return e.repo.UpdateTelemetry(telemetry)
 }
 
 // Redfish 规范采集（兼容浪潮 M5/M6、超聚变、宁畅、海光）
-func collectRedfish(dev *model.Device, cred *model.DeviceCredential, password string, t *model.DeviceTelemetry) error {
+func collectRedfish(dev *model.Device, cred *model.DeviceCredential, password string, t *model.DeviceTelemetry, bmcOut *bmcPortInfo) error {
 	port := cred.BmcPort
 	if port <= 0 {
 		port = 443
@@ -248,6 +275,10 @@ func collectRedfish(dev *model.Device, cred *model.DeviceCredential, password st
 		if chassisURL := firstChassisURL(client, dev.BmcIP, port, cred.BmcUser, password); chassisURL != "" {
 			parseRedfishThermal(client, chassisURL+"/Thermal", cred.BmcUser, password, t)
 		}
+	}
+
+	if bmcOut != nil && dev.Type == model.DeviceTypeServer {
+		*bmcOut = readRedfishBMCMAC(client, baseURL, dev.BmcIP, cred.BmcUser, password)
 	}
 
 	return nil
@@ -462,7 +493,7 @@ func rawToRefs(raw []json.RawMessage) []string {
 	return out
 }
 
-// absURL 把相对 @odata.id 拼成绝对地址
+// absURL 把相对 @odata.id 拼成绝对地址（自动避免 /redfish/v1 重复拼接）
 func absURL(base, ref string) string {
 	if ref == "" {
 		return ""
@@ -470,7 +501,14 @@ func absURL(base, ref string) string {
 	if strings.HasPrefix(ref, "http") {
 		return ref
 	}
-	return base + ref
+	cleanBase := strings.TrimRight(base, "/")
+	if strings.HasPrefix(ref, "/redfish/") && strings.HasSuffix(cleanBase, "/redfish/v1") {
+		cleanBase = strings.TrimSuffix(cleanBase, "/redfish/v1")
+	}
+	if !strings.HasPrefix(ref, "/") {
+		return cleanBase + "/" + ref
+	}
+	return cleanBase + ref
 }
 
 func diskSummary(drives []model.DiskDetail) string {
@@ -669,19 +707,23 @@ func parseRedfishThermal(client *http.Client, url, user, pass string, t *model.D
 }
 
 // tempGroup 按传感器名称归类：进风、出风、CPU、内存、电源、主板、其他
+// 注意先匹配电源/存储/内存等子部件，避免 PS1 Inlet Temp、M.2_Inlet_Temp、CPU1 MEM Temp 被误归到机箱进风口或 CPU。
 func tempGroup(name string) string {
 	n := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(name, "_", " "), "-", " "))
 	switch {
+	case strings.Contains(n, "psu") || strings.Contains(n, "power supply") || strings.Contains(n, "pwr") ||
+		strings.HasPrefix(n, "ps1 ") || strings.HasPrefix(n, "ps2 ") || strings.Contains(n, " ps1 ") || strings.Contains(n, " ps2 "):
+		return "psu"
+	case strings.Contains(n, "m.2") || strings.Contains(n, "m2 ") || strings.Contains(n, "nvme") || strings.Contains(n, "hdd") || strings.Contains(n, "ssd"):
+		return "other"
+	case strings.Contains(n, "dimm") || strings.Contains(n, "memory") || strings.Contains(n, " mem") || strings.Contains(n, "dram") || strings.Contains(n, "vddq"):
+		return "memory"
 	case strings.Contains(n, "inlet") || strings.Contains(n, "intake") || strings.Contains(n, "ambient"):
 		return "inlet"
-	case strings.Contains(n, "exhaust") || strings.Contains(n, "outlet") || strings.Contains(n, "outlet"):
+	case strings.Contains(n, "exhaust") || strings.Contains(n, "outlet"):
 		return "exhaust"
 	case strings.Contains(n, "cpu") || strings.Contains(n, "processor") || strings.Contains(n, "proc"):
 		return "cpu"
-	case strings.Contains(n, "dimm") || strings.Contains(n, "memory") || strings.Contains(n, "mem") || strings.Contains(n, "dram"):
-		return "memory"
-	case strings.Contains(n, "psu") || strings.Contains(n, "power supply") || strings.Contains(n, "pwr"):
-		return "psu"
 	case strings.Contains(n, "board") || strings.Contains(n, "system") || strings.Contains(n, "main") || strings.Contains(n, "chipset"):
 		return "board"
 	}
@@ -705,37 +747,100 @@ func collectIPMIPing(dev *model.Device, cred *model.DeviceCredential, t *model.D
 	return nil
 }
 
-func collectSSH(dev *model.Device, cred *model.DeviceCredential, secret string, t *model.DeviceTelemetry, onConnected func(*ssh.Client)) error {
-	port := cred.SSHPort
+func dialSSHClient(ip string, port int, user, authType, secret string, timeout time.Duration) (*ssh.Client, error) {
 	if port <= 0 {
 		port = 22
 	}
-
 	var authMethods []ssh.AuthMethod
-	if cred.SSHAuthType == "key" {
+	if authType == "key" {
 		signer, err := ssh.ParsePrivateKey([]byte(secret))
 		if err == nil {
 			authMethods = append(authMethods, ssh.PublicKeys(signer))
 		}
 	}
 	if len(authMethods) == 0 && secret != "" {
-		authMethods = append(authMethods, ssh.Password(secret))
+		authMethods = append(authMethods,
+			ssh.Password(secret),
+			ssh.KeyboardInteractive(func(u, instr string, qs []string, echos []bool) ([]string, error) {
+				ans := make([]string, len(qs))
+				for i := range qs {
+					ans[i] = secret
+				}
+				return ans, nil
+			}),
+		)
 	}
-
 	sshConfig := &ssh.ClientConfig{
-		User:            cred.SSHUser,
+		User:            user,
 		Auth:            authMethods,
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
-		Timeout:         4 * time.Second,
+		Timeout:         timeout,
 	}
+	return ssh.Dial("tcp", net.JoinHostPort(strings.TrimSpace(ip), strconv.Itoa(port)), sshConfig)
+}
 
-	addr := net.JoinHostPort(dev.MgmtIP, strconv.Itoa(port))
-	client, err := ssh.Dial("tcp", addr, sshConfig)
+func appendTelemetryError(t *model.DeviceTelemetry, msg string) {
+	if msg == "" {
+		return
+	}
+	if t.LastError == "" {
+		t.LastError = msg
+	} else if !strings.Contains(t.LastError, msg) {
+		t.LastError = t.LastError + " | " + msg
+	}
+}
+
+func collectSANSecondarySP(dev *model.Device, cred *model.DeviceCredential, sshSecret, spBSSHSecret string, t *model.DeviceTelemetry) {
+	spBIP := strings.TrimSpace(dev.SpBIP)
+	if spBIP == "" {
+		return
+	}
+	port, user, authType, secret := cred.ResolveSSHCreds("sp2", sshSecret, spBSSHSecret)
+	var probeErr error
+	if cred != nil && cred.TerminalProtocol != "telnet" && (user != "" || secret != "") {
+		client, err := dialSSHClient(spBIP, port, user, authType, secret, 4*time.Second)
+		if err == nil {
+			defer client.Close()
+			t.OnlineStatus = "online"
+			if t.PowerState == "unknown" {
+				t.PowerState = "on"
+			}
+			// 若 SP-A 未采集到磁盘/OS 信息，从 SP-B 补全
+			if t.DiskCount == 0 {
+				collectLinuxSSH(client, t)
+			}
+			return
+		}
+		probeErr = err
+	} else {
+		conn, err := net.DialTimeout("tcp", net.JoinHostPort(spBIP, strconv.Itoa(port)), 2*time.Second)
+		if err == nil {
+			conn.Close()
+			t.OnlineStatus = "online"
+			if t.PowerState == "unknown" {
+				t.PowerState = "on"
+			}
+			return
+		}
+		probeErr = err
+	}
+	if probeErr != nil {
+		appendTelemetryError(t, "SP-2(" + spBIP + ")不可达: " + probeErr.Error())
+		if t.OnlineStatus == "online" && (t.HealthStatus == "unknown" || t.HealthStatus == "ok") {
+			t.HealthStatus = "warning"
+		}
+	}
+}
+
+func collectSSH(dev *model.Device, cred *model.DeviceCredential, secret string, t *model.DeviceTelemetry, onConnected func(*ssh.Client)) error {
+	port, user, authType, pass := cred.ResolveSSHCreds("sp1", secret, "")
+	client, err := dialSSHClient(dev.MgmtIP, port, user, authType, pass, 4*time.Second)
 	if err != nil {
+		sshErr := "SSH dial failed: " + err.Error()
 		if t.OnlineStatus != "online" {
 			t.OnlineStatus = "offline"
-			t.LastError = "SSH dial failed: " + err.Error()
 		}
+		appendTelemetryError(t, sshErr)
 		return err
 	}
 	defer client.Close()

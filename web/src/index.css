@@ -255,3 +255,126 @@ html[data-theme='light'] {
   transform: none !important;
   opacity: 1 !important;
 }
+
+/* ---- 全局 HeroUI Table 视觉对齐（圆角卡片外框 + 横向滚动区 + 圆角表头胶囊 + 柔和水平分隔与斑马行） ---- */
+table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+table tbody tr {
+  transition: background-color 140ms ease;
+}
+table tbody td {
+  border-bottom: 1px solid rgba(51, 65, 85, 0.48) !important;
+}
+:where(table tbody tr:nth-child(even)) {
+  background-color: rgba(30, 41, 59, 0.24);
+}
+table tbody tr:hover {
+  background-color: rgba(56, 189, 248, 0.1) !important;
+}
+table tbody tr:hover td:first-child {
+  border-top-left-radius: 0.5rem;
+  border-bottom-left-radius: 0.5rem;
+}
+table tbody tr:hover td:last-child {
+  border-top-right-radius: 0.5rem;
+  border-bottom-right-radius: 0.5rem;
+}
+table tbody tr:last-child td {
+  border-bottom-color: transparent !important;
+}
+
+html[data-theme='light'] [data-slot='wrapper'] {
+  background-color: #ffffff !important;
+  border-color: #e4e4e7 !important;
+}
+html[data-theme='light'] table thead th {
+  background-color: #f4f4f5 !important;
+  color: #52525b !important;
+}
+html[data-theme='light'] table tbody td {
+  border-bottom: 1px solid #f4f4f5 !important;
+}
+html[data-theme='light'] :where(table tbody tr:nth-child(even)) {
+  background-color: #fafafa;
+}
+html[data-theme='light'] table tbody tr:hover {
+  background-color: #f1f5f9 !important;
+}
+
+/* ---- 表格表头居中与列宽拖拽调整 ---- */
+table thead th {
+  text-align: center !important;
+}
+body.rk-col-resizing,
+body.rk-col-resizing * {
+  user-select: none !important;
+  cursor: col-resize !important;
+}
+table[data-col-resized='true'] th,
+table[data-col-resized='true'] td {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rk-col-resizer-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  z-index: 20;
+}
+.rk-col-resizer {
+  position: absolute;
+  width: 14px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  pointer-events: auto;
+  cursor: col-resize;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.rk-col-resizer::after {
+  content: '';
+  width: 5px;
+  height: 16px;
+  border-left: 1.5px solid rgba(148, 163, 184, 0.55);
+  border-right: 1.5px solid rgba(148, 163, 184, 0.55);
+  border-radius: 1px;
+  transition: border-color 120ms ease, height 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+}
+.rk-col-resizer:hover::after,
+.rk-col-resizer[data-active='true']::after {
+  width: 6px;
+  height: 24px;
+  border-left-color: #38bdf8;
+  border-right-color: #38bdf8;
+  background-color: rgba(56, 189, 248, 0.18);
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.35);
+}
+html[data-theme='light'] .rk-col-resizer::after {
+  border-left-color: rgba(100, 116, 139, 0.52);
+  border-right-color: rgba(100, 116, 139, 0.52);
+}
+html[data-theme='light'] .rk-col-resizer:hover::after,
+html[data-theme='light'] .rk-col-resizer[data-active='true']::after {
+  border-left-color: #0284c7;
+  border-right-color: #0284c7;
+  background-color: rgba(2, 132, 199, 0.14);
+  box-shadow: 0 0 6px rgba(2, 132, 199, 0.25);
+}
+
+/* ---- 全屏加载遮罩 ---- */
+.rk-fullscreen-backdrop {
+  background-color: rgba(7, 10, 19, 0.58);
+  backdrop-filter: blur(4px);
+}
+html[data-theme='light'] .rk-fullscreen-backdrop {
+  background-color: rgba(15, 23, 42, 0.24);
+}

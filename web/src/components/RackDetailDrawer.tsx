@@ -29,16 +29,20 @@ import {
   HardDrive,
   ChevronLeft,
   ChevronRight,
+  ArrowRightLeft,
+  ArrowLeft,
 } from 'lucide-react';
 import { Rack, Device, Role, DeviceTelemetry, TempReading, DiskDetail } from '../types';
 import { api } from '../api/client';
 import { DeviceModal } from './DeviceModal';
+import { DeviceMoveModal } from './DeviceMoveModal';
 import { WebTerminalModal } from './WebTerminalModal';
 import { Rack3DView } from './Rack3DView';
 import { PlacementModal } from './PlacementModal';
 import { RackEditModal } from './RackEditModal';
 import { PortsPanel } from './PortsPanel';
 import { ConfirmDialog } from './ConfirmDialog';
+import { UndoToast, ToastState } from './UndoToast';
 
 interface Props {
   isOpen: boolean;
@@ -53,6 +57,9 @@ interface Props {
   rowRacks?: Rack[];
   onSelectRack?: (rack: Rack) => void;
   onDeviceChange: () => void;
+  onToast?: (message: string) => void;
+  /** 若由其他页面跳转打开抽屉，传入返回提示文案（关闭时自动返回来源页） */
+  returnLabel?: string;
 }
 
 export function RackDetailDrawer({
@@ -67,6 +74,8 @@ export function RackDetailDrawer({
   rowRacks,
   onSelectRack,
   onDeviceChange,
+  onToast,
+  returnLabel,
 }: Props) {
   const [rack, setRack] = useState<Rack | null>(null);
   const [loading, setLoading] = useState(false);
@@ -89,12 +98,19 @@ export function RackDetailDrawer({
   const [placementOpen, setPlacementOpen] = useState(false);
   const [rackEditOpen, setRackEditOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Device | null>(null);
+  const [moveTarget, setMoveTarget] = useState<Device | null>(null);
   const [actionError, setActionError] = useState('');
-  const [actionNotice, setActionNotice] = useState('');
+  const [localToast, setLocalToast] = useState<ToastState | null>(null);
   const [placementStartU, setPlacementStartU] = useState<number>(1);
 
   const [termOpen, setTermOpen] = useState(false);
-  const [termDevice, setTermDevice] = useState<{ id: number; name: string; ip: string; protocol: string } | null>(null);
+  const [termDevice, setTermDevice] = useState<{
+    id: number;
+    name: string;
+    ip: string;
+    protocol: string;
+    target?: 'sp1' | 'sp2';
+  } | null>(null);
 
   // U 位拖动改位：拖动交互点固定在行首（U 标签）
   const [dragU, setDragU] = useState<{ id: number; delta: number; valid: boolean } | null>(null);
@@ -116,6 +132,7 @@ export function RackDetailDrawer({
         }
       } else {
         setFocusDeviceId(null);
+        setSelectedDevice((cur) => (cur ? (data.devices || []).find((d) => d.id === cur.id) || null : null));
       }
     } catch (err) {
       console.error(err);
@@ -137,6 +154,7 @@ export function RackDetailDrawer({
       setDeviceModalOpen(false);
       setRackEditOpen(false);
       setTermOpen(false);
+      setMoveTarget(null);
       setSelectedDevice(null);
       setFocusDeviceId(null);
     }
@@ -160,12 +178,20 @@ export function RackDetailDrawer({
     }
   };
 
+  const notifyToast = (message: string) => {
+    if (onToast) {
+      onToast(message);
+    } else {
+      setLocalToast({ id: Date.now(), message });
+    }
+  };
+
   const handleCollectRefresh = async (dev: Device) => {
     try {
       await api.triggerCollect(dev.id);
       setActionError('');
-      setActionNotice(`已触发 ${dev.name} 的状态刷新探针，约 10~20 秒后刷新机柜即可看到最新遥测`);
-      setTimeout(fetchRack, 2000);
+      notifyToast(`已触发 ${dev.name} 的状态探测，约 10~20 秒后刷新即可看到最新结果`);
+      setTimeout(fetchRack, 2500);
     } catch (err: any) {
       setActionError(err.message || '刷新触发失败');
     }
@@ -350,9 +376,18 @@ export function RackDetailDrawer({
                       </span>
                     )}
                   </span>
-                  <div className="flex items-center gap-2 text-[10px] text-slate-400 font-mono">
-                    {dev.mgmt_ip && <span>IP: {dev.mgmt_ip}</span>}
-                    {dev.bmc_ip && <span>BMC: {dev.bmc_ip}</span>}
+                  <div className="flex items-center gap-2 text-[10px] text-slate-400 font-mono flex-wrap">
+                    {dev.type === 'storage' ? (
+                      <>
+                        {dev.mgmt_ip && <span>SP-1: {dev.mgmt_ip}</span>}
+                        {dev.sp_b_ip && <span>SP-2: {dev.sp_b_ip}</span>}
+                      </>
+                    ) : (
+                      <>
+                        {dev.mgmt_ip && <span>IP: {dev.mgmt_ip}</span>}
+                        {dev.bmc_ip && <span>BMC: {dev.bmc_ip}</span>}
+                      </>
+                    )}
                   </div>
                   {dev.tags && dev.tags.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1 mt-0.5">
@@ -385,34 +420,120 @@ export function RackDetailDrawer({
                   {dev.owner}
                 </span>
               )}
-              {dev.telemetry && (
-                <>
-                  <Chip
-                    size="sm"
-                    variant="flat"
-                    color={
-                      dev.telemetry.online_status === 'online'
-                        ? 'success'
-                        : dev.telemetry.online_status === 'offline'
-                        ? 'danger'
-                        : 'default'
-                    }
-                    className="text-[10px] h-5"
-                  >
-                    {dev.telemetry.online_status === 'online' ? '在线' : '离线/未知'}
-                  </Chip>
-                  {dev.telemetry.max_temp_c != null && (
+              {dev.telemetry && (() => {
+                const temps = dev.telemetry.temps || [];
+                const normName = (s: string) => s.toLowerCase().replace(/[_-]/g, ' ').trim();
+
+                // 排除子部件（M.2 / PSU / PCIe 等）的进风口传感器，精准取机箱前进风口温度
+                const inletCandidates = temps.filter(
+                  (item) => item.group === 'inlet' && Number.isFinite(item.value),
+                );
+                const chassisInlets = inletCandidates.filter((item) => {
+                  const n = normName(item.name);
+                  return !/(m\.?2|nvme|ps\d|psu|power|pcie|riser|nic|hdd|ssd|drive)/.test(n);
+                });
+                const inletTemp =
+                  chassisInlets.length > 0
+                    ? Math.min(...chassisInlets.map((i) => i.value))
+                    : inletCandidates.length > 0
+                      ? Math.min(...inletCandidates.map((i) => i.value))
+                      : (dev.telemetry.inlet_temp_c ?? null);
+
+                // 精准取机箱出风口温度（排除电源出风）
+                const exhaustCandidates = temps.filter(
+                  (item) => item.group === 'exhaust' && Number.isFinite(item.value),
+                );
+                const chassisExhausts = exhaustCandidates.filter((item) => {
+                  const n = normName(item.name);
+                  return !/(ps\d|psu|power)/.test(n);
+                });
+                const exhaustTemp =
+                  chassisExhausts.length > 0
+                    ? Math.max(...chassisExhausts.map((i) => i.value))
+                    : exhaustCandidates.length > 0
+                      ? Math.max(...exhaustCandidates.map((i) => i.value))
+                      : null;
+
+                // 精准取 CPU 核心温度（优先排除 VR 供电、DTS 余量、内存 DIMM）
+                const cpuCandidates = temps.filter(
+                  (item) => item.group === 'cpu' && Number.isFinite(item.value),
+                );
+                const coreCpus = cpuCandidates.filter((item) => {
+                  const n = normName(item.name);
+                  return !/(vr|dts|dimm|mem|vddq)/.test(n);
+                });
+                const cpuTemp =
+                  coreCpus.length > 0
+                    ? Math.max(...coreCpus.map((i) => i.value))
+                    : cpuCandidates.length > 0
+                      ? Math.max(...cpuCandidates.map((i) => i.value))
+                      : null;
+
+                const hasSpecificTemp = cpuTemp !== null || inletTemp !== null || exhaustTemp !== null;
+
+                const pillStyle = (val: number, warnAt: number, critAt: number) => {
+                  if (val >= critAt) {
+                    return 'text-red-300 bg-red-500/15 border-red-500/40';
+                  }
+                  if (val >= warnAt) {
+                    return 'text-amber-300 bg-amber-500/15 border-amber-500/40';
+                  }
+                  return 'text-sky-300 bg-sky-500/12 border-sky-500/30';
+                };
+
+                return (
+                  <>
                     <Chip
                       size="sm"
                       variant="flat"
-                      color={dev.telemetry.max_temp_c >= 70 ? 'danger' : 'warning'}
-                      className="text-[10px] h-5 font-mono"
+                      color={
+                        dev.telemetry.online_status === 'online'
+                          ? 'success'
+                          : dev.telemetry.online_status === 'offline'
+                          ? 'danger'
+                          : 'default'
+                      }
+                      className="text-[10px] h-5"
                     >
-                      {Math.round(dev.telemetry.max_temp_c)}°C
+                      {dev.telemetry.online_status === 'online' ? '在线' : '离线/未知'}
                     </Chip>
-                  )}
-                </>
-              )}
+                    {cpuTemp !== null && (
+                      <span
+                        title={`CPU 最高温度：${Math.round(cpuTemp)}°C`}
+                        className={`inline-flex items-center px-1.5 h-5 rounded-full border text-[10px] font-mono shrink-0 ${pillStyle(cpuTemp, 65, 78)}`}
+                      >
+                        CPU {Math.round(cpuTemp)}°C
+                      </span>
+                    )}
+                    {inletTemp !== null && (
+                      <span
+                        title={`进风口温度：${Math.round(inletTemp)}°C`}
+                        className={`inline-flex items-center px-1.5 h-5 rounded-full border text-[10px] font-mono shrink-0 ${pillStyle(inletTemp, 30, 36)}`}
+                      >
+                        进风 {Math.round(inletTemp)}°C
+                      </span>
+                    )}
+                    {exhaustTemp !== null && (
+                      <span
+                        title={`出风口温度：${Math.round(exhaustTemp)}°C`}
+                        className={`inline-flex items-center px-1.5 h-5 rounded-full border text-[10px] font-mono shrink-0 ${pillStyle(exhaustTemp, 50, 60)}`}
+                      >
+                        出风 {Math.round(exhaustTemp)}°C
+                      </span>
+                    )}
+                    {!hasSpecificTemp && dev.telemetry.max_temp_c != null && (
+                      <Chip
+                        size="sm"
+                        variant="flat"
+                        color={dev.telemetry.max_temp_c >= 70 ? 'danger' : 'warning'}
+                        className="text-[10px] h-5 font-mono"
+                      >
+                        {Math.round(dev.telemetry.max_temp_c)}°C
+                      </Chip>
+                    )}
+                  </>
+                );
+              })()}
             </div>
           </div>
         );
@@ -525,6 +646,18 @@ export function RackDetailDrawer({
               })()}
             </div>
             <div className="flex items-center gap-2">
+              {returnLabel && (
+                <Button
+                  size="sm"
+                  variant="flat"
+                  color="primary"
+                  className="text-xs h-7 px-2.5"
+                  startContent={<ArrowLeft className="w-3.5 h-3.5" />}
+                  onPress={onClose}
+                >
+                  {returnLabel}
+                </Button>
+              )}
               {userRole === 'admin' && (
                 <Button
                   size="sm"
@@ -554,7 +687,8 @@ export function RackDetailDrawer({
                 isIconOnly
                 size="sm"
                 variant="light"
-                aria-label="关闭"
+                aria-label={returnLabel ? `关闭并${returnLabel}` : '关闭'}
+                title={returnLabel ? `关闭并${returnLabel}` : '关闭'}
                 className="text-slate-400 hover:text-slate-100 min-w-8 w-8 h-8"
                 onPress={onClose}
               >
@@ -626,6 +760,17 @@ export function RackDetailDrawer({
                     </div>
                     {userRole === 'admin' && (
                       <div className="flex items-center gap-1">
+                        <Tooltip content="迁移机柜 / 调 U 位">
+                          <Button
+                            size="sm"
+                            isIconOnly
+                            variant="light"
+                            className="text-sky-400"
+                            onPress={() => setMoveTarget(selectedDevice)}
+                          >
+                            <ArrowRightLeft className="w-3.5 h-3.5" />
+                          </Button>
+                        </Tooltip>
                         <Tooltip content="编辑设备">
                           <Button
                             size="sm"
@@ -659,6 +804,7 @@ export function RackDetailDrawer({
                   <PortsPanel
                     deviceId={selectedDevice.id}
                     deviceName={selectedDevice.name}
+                    device={selectedDevice}
                     role={userRole}
                     initialPortId={highlightPortId}
                     onChanged={() => {
@@ -742,27 +888,59 @@ export function RackDetailDrawer({
                         </Button>
                       )}
 
-                      {selectedDevice.mgmt_ip && (
-                        <Button
-                          size="sm"
-                          variant="flat"
-                          color="primary"
-                          className="justify-start text-xs"
-                          startContent={<Terminal className="w-3.5 h-3.5" />}
-                          isDisabled={userRole !== 'admin'}
-                          onPress={() => {
-                            setTermDevice({
-                              id: selectedDevice.id,
-                              name: selectedDevice.name,
-                              ip: selectedDevice.mgmt_ip,
-                              protocol: selectedDevice.credential?.terminal_protocol || 'ssh',
-                            });
-                            setTermOpen(true);
-                          }}
-                        >
-                          {selectedDevice.credential?.terminal_protocol === 'telnet' ? '打开 Telnet 终端' : '打开 WebSSH 终端'} ({selectedDevice.mgmt_ip})
-                        </Button>
-                      )}
+                      {(selectedDevice.type === 'storage'
+                        ? ([
+                            selectedDevice.mgmt_ip
+                              ? { ip: selectedDevice.mgmt_ip, label: 'SP-1', target: 'sp1' as const }
+                              : null,
+                            selectedDevice.sp_b_ip
+                              ? { ip: selectedDevice.sp_b_ip, label: 'SP-2', target: 'sp2' as const }
+                              : null,
+                          ].filter(Boolean) as { ip: string; label: string; target: 'sp1' | 'sp2' }[])
+                        : selectedDevice.mgmt_ip
+                        ? [{ ip: selectedDevice.mgmt_ip, label: '', target: 'sp1' as const }]
+                        : []
+                      ).map((sp) => {
+                        const protoText =
+                          selectedDevice.credential?.terminal_protocol === 'telnet' ? 'Telnet' : 'WebSSH';
+                        return (
+                          <div key={sp.target} className="flex flex-col gap-1.5">
+                            <Button
+                              size="sm"
+                              variant="flat"
+                              color="primary"
+                              className="justify-start text-xs"
+                              startContent={<Terminal className="w-3.5 h-3.5" />}
+                              isDisabled={userRole !== 'admin'}
+                              onPress={() => {
+                                setTermDevice({
+                                  id: selectedDevice.id,
+                                  name: sp.label ? `${selectedDevice.name} (${sp.label})` : selectedDevice.name,
+                                  ip: sp.ip,
+                                  protocol: selectedDevice.credential?.terminal_protocol || 'ssh',
+                                  target: sp.target,
+                                });
+                                setTermOpen(true);
+                              }}
+                            >
+                              {sp.label ? `打开 ${sp.label} ${protoText} 终端` : `打开 ${protoText} 终端`} ({sp.ip})
+                            </Button>
+                            {selectedDevice.type === 'storage' && (
+                              <Button
+                                size="sm"
+                                variant="bordered"
+                                className="justify-start text-xs border-slate-700 text-slate-200"
+                                startContent={<ExternalLink className="w-3.5 h-3.5" />}
+                                onPress={() =>
+                                  window.open(`https://${sp.ip}`, '_blank', 'noopener,noreferrer')
+                                }
+                              >
+                                打开 {sp.label} Web 管理台 ({sp.ip})
+                              </Button>
+                            )}
+                          </div>
+                        );
+                      })}
 
                       {selectedDevice.bmc_ip && (
                         <Button
@@ -831,7 +1009,6 @@ export function RackDetailDrawer({
               onConfirm={doDeleteDevice}
               onClose={() => setDeleteTarget(null)}
             />
-            {actionNotice && <div className="text-xs text-emerald-400 px-2">{actionNotice}</div>}
             {actionError && <div className="text-xs text-rose-400 px-2">{actionError}</div>}
             <RackEditModal
               isOpen={rackEditOpen}
@@ -877,11 +1054,35 @@ export function RackDetailDrawer({
           onSave={async (payload) => {
             if (editingDevice) {
               await api.updateDevice(editingDevice.id, payload);
+              if (payload.rack_id && payload.rack_id !== rack.id) {
+                notifyToast(`已将「${editingDevice.name}」跨机柜迁移并保存`);
+              }
             } else {
               await api.createDevice(payload);
             }
             fetchRack();
             onDeviceChange();
+          }}
+        />
+      )}
+
+      {/* 跨机柜迁移可视化弹窗 */}
+      {moveTarget && (
+        <DeviceMoveModal
+          isOpen={Boolean(moveTarget)}
+          onClose={() => setMoveTarget(null)}
+          device={{
+            ...moveTarget,
+            rack_code: moveTarget.rack_code || rack?.code,
+          }}
+          onMoved={async (res) => {
+            await fetchRack();
+            onDeviceChange();
+            const unlinkNote =
+              res.unlinked_count > 0 ? `，已断开 ${res.unlinked_count} 条连线` : '';
+            notifyToast(
+              `已将「${res.device_name}」迁移至 ${res.to_rack_code} U${res.to_start_u}${unlinkNote}`
+            );
           }}
         />
       )}
@@ -895,6 +1096,7 @@ export function RackDetailDrawer({
           deviceName={termDevice.name}
           ip={termDevice.ip}
           protocol={termDevice.protocol}
+          target={termDevice.target}
         />
       )}
     </>

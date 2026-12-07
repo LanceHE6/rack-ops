@@ -94,6 +94,7 @@ func createTables(db *sql.DB) error {
 		model TEXT NOT NULL DEFAULT '',
 		serial_number TEXT NOT NULL DEFAULT '',
 		mgmt_ip TEXT NOT NULL DEFAULT '',
+		sp_b_ip TEXT NOT NULL DEFAULT '',
 		bmc_ip TEXT NOT NULL DEFAULT '',
 		notes TEXT NOT NULL DEFAULT '',
 		owner TEXT NOT NULL DEFAULT '',
@@ -112,7 +113,10 @@ func createTables(db *sql.DB) error {
 		ssh_port INTEGER NOT NULL DEFAULT 22,
 		ssh_user TEXT NOT NULL DEFAULT 'root',
 		ssh_auth_type TEXT NOT NULL DEFAULT 'password',
-		ssh_secret_enc TEXT NOT NULL DEFAULT ''
+		ssh_secret_enc TEXT NOT NULL DEFAULT '',
+		sp_b_ssh_port INTEGER NOT NULL DEFAULT 0,
+		sp_b_ssh_user TEXT NOT NULL DEFAULT '',
+		sp_b_ssh_secret_enc TEXT NOT NULL DEFAULT ''
 	);
 
 	CREATE TABLE IF NOT EXISTS device_telemetry (
@@ -195,9 +199,20 @@ func createTables(db *sql.DB) error {
 		cable_label TEXT NOT NULL DEFAULT '',
 		length_m REAL,
 		status TEXT NOT NULL DEFAULT 'up',
+		network_plane TEXT NOT NULL DEFAULT '',
+		vlan TEXT NOT NULL DEFAULT '',
 		note TEXT NOT NULL DEFAULT '',
 		created_at DATETIME NOT NULL,
 		updated_at DATETIME NOT NULL
+	);
+
+	CREATE TABLE IF NOT EXISTS network_topology_positions (
+		node_key TEXT NOT NULL,
+		layout_mode TEXT NOT NULL DEFAULT 'tier',
+		x REAL NOT NULL,
+		y REAL NOT NULL,
+		updated_at DATETIME NOT NULL,
+		PRIMARY KEY (node_key, layout_mode)
 	);
 
 	CREATE TABLE IF NOT EXISTS device_port_templates (
@@ -210,6 +225,25 @@ func createTables(db *sql.DB) error {
 		qty INTEGER NOT NULL DEFAULT 0,
 		seq_start INTEGER NOT NULL DEFAULT 1,
 		UNIQUE(device_type, name_pattern, kind, speed_mbps)
+	);
+
+	CREATE TABLE IF NOT EXISTS resolved_alerts (
+		alert_key TEXT PRIMARY KEY,
+		fingerprint TEXT NOT NULL DEFAULT '',
+		severity TEXT NOT NULL DEFAULT '',
+		title TEXT NOT NULL DEFAULT '',
+		reason TEXT NOT NULL DEFAULT '',
+		resolved_by TEXT NOT NULL DEFAULT '',
+		created_at DATETIME NOT NULL
+	);
+
+	CREATE TABLE IF NOT EXISTS ignored_alerts (
+		alert_key TEXT PRIMARY KEY,
+		severity TEXT NOT NULL DEFAULT 'warning',
+		title TEXT NOT NULL DEFAULT '',
+		reason TEXT NOT NULL DEFAULT '',
+		ignored_by TEXT NOT NULL DEFAULT '',
+		created_at DATETIME NOT NULL
 	);
 
 	-- 索引
@@ -281,6 +315,54 @@ func migrateSchema(db *sql.DB) error {
 	if err := addColumn("room_rows", "front_dir", "TEXT NOT NULL DEFAULT 'up'"); err != nil {
 		return err
 	}
+	if err := addColumn("devices", "rear_layout", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := addColumn("device_ports", "slot", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := addColumn("devices", "sp_b_ip", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if _, err := db.Exec("CREATE INDEX IF NOT EXISTS idx_devices_sp_b_ip ON devices(sp_b_ip)"); err != nil {
+		return err
+	}
+	if err := addColumn("device_credentials", "sp_b_ssh_port", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	if err := addColumn("device_credentials", "sp_b_ssh_user", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := addColumn("device_credentials", "sp_b_ssh_secret_enc", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+
+	// 为所有未建立 BMC 管理网口的服务器补齐一个默认 BMC 端口（绑定左下 BMC 槽位）
+	now := time.Now()
+	if _, err := db.Exec(`
+		INSERT INTO device_ports (device_id, name, kind, speed_mbps, media, seq, source, mac, adapter, slot, link_status, note, created_at, updated_at)
+		SELECT d.id, 'BMC', 'rj45', 1000, 'copper', 0, 'template', '', 'BMC', 'BMC', 'unknown', '带外管理网口', ?, ?
+		FROM devices d
+		WHERE d.type = 'server'
+		  AND NOT EXISTS (
+		    SELECT 1 FROM device_ports p
+		    WHERE p.device_id = d.id AND (LOWER(p.name) = 'bmc' OR p.slot = 'BMC')
+		  )`, now, now); err != nil {
+		return err
+	}
+
+	// 为所有未建立 MGMT 带外管理口的交换机补齐一个默认 MGMT 端口
+	if _, err := db.Exec(`
+		INSERT INTO device_ports (device_id, name, kind, speed_mbps, media, seq, source, mac, adapter, slot, link_status, note, created_at, updated_at)
+		SELECT d.id, 'MGMT', 'rj45', 1000, 'copper', 0, 'template', '', 'MGMT', 'MGMT', 'unknown', '带外管理网口', ?, ?
+		FROM devices d
+		WHERE d.type = 'switch'
+		  AND NOT EXISTS (
+		    SELECT 1 FROM device_ports p
+		    WHERE p.device_id = d.id AND (LOWER(p.name) = 'mgmt' OR p.slot = 'MGMT')
+		  )`, now, now); err != nil {
+		return err
+	}
 	if err := addColumn("room_rows", "view_side", "TEXT NOT NULL DEFAULT 'back'"); err != nil {
 		return err
 	}
@@ -298,6 +380,12 @@ func migrateSchema(db *sql.DB) error {
 		return err
 	}
 	if err := addColumn("device_telemetry", "temps_json", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := addColumn("port_links", "network_plane", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := addColumn("port_links", "vlan", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
 
@@ -451,6 +539,7 @@ func initDefaultData(db *sql.DB) error {
 	}
 
 	seedDemoData(db, now)
+	seedDemoTopologyLinks(db, now)
 	return nil
 }
 
@@ -596,6 +685,301 @@ func seedDemoData(db *sql.DB, now time.Time) {
 			d.cpu, d.cpuCount, d.memGB, d.disks, diskSummary, d.osInfo, now, lastErr)
 	}
 	metaSet(db, "demo_seed_v1", "1")
+}
+
+// seedDemoTopologyLinks 为演示设备幂等填充开箱即用的网络拓扑端口与连线。
+// 仅在 demo_links_v1 未设置、demo_seed_v1 == '1' 且当前 port_links 为空时执行，绝不修改存量真实数据库。
+func seedDemoTopologyLinks(db *sql.DB, now time.Time) {
+	if _, done := metaGet(db, "demo_links_v1"); done {
+		return
+	}
+	seedState, ok := metaGet(db, "demo_seed_v1")
+	if !ok || seedState != "1" {
+		metaSet(db, "demo_links_v1", "skip")
+		return
+	}
+	var linkCount int
+	if err := db.QueryRow("SELECT COUNT(*) FROM port_links").Scan(&linkCount); err != nil || linkCount > 0 {
+		metaSet(db, "demo_links_v1", "skip")
+		return
+	}
+
+	tx, err := db.Begin()
+	if err != nil {
+		return
+	}
+	defer tx.Rollback()
+
+	rows, err := tx.Query(`SELECT id, name FROM devices WHERE notes LIKE '%[demo]%'`)
+	if err != nil {
+		return
+	}
+	devIDs := make(map[string]int64)
+	for rows.Next() {
+		var id int64
+		var name string
+		if err := rows.Scan(&id, &name); err == nil {
+			devIDs[name] = id
+		}
+	}
+	rows.Close()
+
+	if len(devIDs) == 0 {
+		_, _ = tx.Exec("INSERT INTO app_meta (key, value) VALUES ('demo_links_v1', 'skip') ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+		_ = tx.Commit()
+		return
+	}
+
+	portCache := make(map[string]int64)
+	ensurePort := func(devName, portName, kind string, speed int, media, slot string, seq int) (int64, bool) {
+		cacheKey := devName + "::" + portName
+		if pid, ok := portCache[cacheKey]; ok {
+			return pid, true
+		}
+		devID, ok := devIDs[devName]
+		if !ok {
+			return 0, false
+		}
+		if _, err := tx.Exec(`
+			INSERT INTO device_ports (device_id, name, kind, speed_mbps, media, seq, source, mac, adapter, slot, link_status, note, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, 'template', '', '', ?, 'up', '', ?, ?)
+			ON CONFLICT(device_id, name) DO NOTHING`,
+			devID, portName, kind, speed, media, seq, slot, now, now); err != nil {
+			return 0, false
+		}
+		var pid int64
+		if err := tx.QueryRow(`SELECT id FROM device_ports WHERE device_id = ? AND name = ?`, devID, portName).Scan(&pid); err != nil {
+			return 0, false
+		}
+		portCache[cacheKey] = pid
+		return pid, true
+	}
+
+	type portSpec struct {
+		dev, name, kind string
+		speed           int
+		media, slot     string
+		seq             int
+	}
+	portsToEnsure := []portSpec{
+		// Core switch
+		{"H3C-S6800-Core-A", "SFP+1", "sfp_plus", 10000, "fiber", "", 1},
+		{"H3C-S6800-Core-A", "SFP+2", "sfp_plus", 10000, "fiber", "", 2},
+		{"H3C-S6800-Core-A", "SFP+3", "sfp_plus", 10000, "fiber", "", 3},
+		{"H3C-S6800-Core-A", "SFP+4", "sfp_plus", 10000, "fiber", "", 4},
+		{"H3C-S6800-Core-A", "SFP+5", "sfp_plus", 10000, "fiber", "", 5},
+		{"H3C-S6800-Core-A", "SFP+6", "sfp_plus", 10000, "fiber", "", 6},
+		{"H3C-S6800-Core-A", "SFP+7", "sfp_plus", 10000, "fiber", "", 7},
+		{"H3C-S6800-Core-A", "SFP+8", "sfp_plus", 10000, "fiber", "", 8},
+		{"H3C-S6800-Core-A", "SFP+9", "sfp_plus", 10000, "fiber", "", 9},
+		{"H3C-S6800-Core-A", "MGMT", "rj45", 1000, "copper", "MGMT", 0},
+
+		// TOR & Access switches
+		{"Centec-V580-TOR-A", "SFP+1", "sfp_plus", 10000, "fiber", "", 1},
+		{"Centec-V580-TOR-A", "SFP+2", "sfp_plus", 10000, "fiber", "", 2},
+		{"Centec-V580-TOR-A", "SFP+3", "sfp_plus", 10000, "fiber", "", 3},
+		{"Centec-V580-TOR-A", "SFP+4", "sfp_plus", 10000, "fiber", "", 4},
+		{"Centec-V580-TOR-A", "SFP+5", "sfp_plus", 10000, "fiber", "", 5},
+
+		{"H3C-S6800-TOR-B", "SFP+1", "sfp_plus", 10000, "fiber", "", 1},
+		{"H3C-S6800-TOR-B", "SFP+2", "sfp_plus", 10000, "fiber", "", 2},
+		{"H3C-S6800-TOR-B", "SFP+3", "sfp_plus", 10000, "fiber", "", 3},
+		{"H3C-S6800-TOR-B", "SFP+4", "sfp_plus", 10000, "fiber", "", 4},
+		{"H3C-S6800-TOR-B", "SFP+5", "sfp_plus", 10000, "fiber", "", 5},
+		{"H3C-S6800-TOR-B", "SFP+6", "sfp_plus", 10000, "fiber", "", 6},
+
+		{"Centec-V580-TOR-C", "SFP+1", "sfp_plus", 10000, "fiber", "", 1},
+		{"Centec-V580-TOR-C", "SFP+2", "sfp_plus", 10000, "fiber", "", 2},
+		{"Centec-V580-TOR-C", "SFP+3", "sfp_plus", 10000, "fiber", "", 3},
+		{"Centec-V580-TOR-C", "SFP+4", "sfp_plus", 10000, "fiber", "", 4},
+		{"Centec-V580-TOR-C", "SFP+5", "sfp_plus", 10000, "fiber", "", 5},
+		{"Centec-V580-TOR-C", "SFP+6", "sfp_plus", 10000, "fiber", "", 6},
+
+		{"H3C-S6800-TOR-D", "SFP+1", "sfp_plus", 10000, "fiber", "", 1},
+		{"H3C-S6800-TOR-D", "SFP+2", "sfp_plus", 10000, "fiber", "", 2},
+		{"H3C-S6800-TOR-D", "SFP+3", "sfp_plus", 10000, "fiber", "", 3},
+		{"H3C-S6800-TOR-D", "SFP+4", "sfp_plus", 10000, "fiber", "", 4},
+		{"H3C-S6800-TOR-D", "SFP+5", "sfp_plus", 10000, "fiber", "", 5},
+		{"H3C-S6800-TOR-D", "SFP+6", "sfp_plus", 10000, "fiber", "", 6},
+
+		{"Centec-V580-TOR-E", "SFP+1", "sfp_plus", 10000, "fiber", "", 1},
+		{"Centec-V580-TOR-E", "SFP+2", "sfp_plus", 10000, "fiber", "", 2},
+		{"Centec-V580-TOR-E", "SFP+3", "sfp_plus", 10000, "fiber", "", 3},
+		{"Centec-V580-TOR-E", "SFP+4", "sfp_plus", 10000, "fiber", "", 4},
+		{"Centec-V580-TOR-E", "SFP+5", "sfp_plus", 10000, "fiber", "", 5},
+
+		{"H3C-S5560-Access", "SFP+1", "sfp_plus", 10000, "fiber", "", 1},
+		{"H3C-S5560-Access", "SFP+2", "sfp_plus", 10000, "fiber", "", 2},
+		{"H3C-S5560-Access", "GE1", "rj45", 1000, "copper", "", 3},
+		{"H3C-S5560-Access", "GE2", "rj45", 1000, "copper", "", 4},
+		{"H3C-S5560-Access", "GE3", "rj45", 1000, "copper", "", 5},
+		{"H3C-S5560-Access", "GE4", "rj45", 1000, "copper", "", 6},
+
+		// SAN switches
+		{"Brocade-G620-SAN-A", "FC1", "lc", 16000, "fiber", "", 1},
+		{"Brocade-G620-SAN-A", "FC2", "lc", 16000, "fiber", "", 2},
+		{"Brocade-G620-SAN-A", "FC3", "lc", 16000, "fiber", "", 3},
+		{"Brocade-G620-SAN-A", "FC4", "lc", 16000, "fiber", "", 4},
+
+		{"Brocade-G620-SAN-B", "FC1", "lc", 16000, "fiber", "", 1},
+		{"Brocade-G620-SAN-B", "FC2", "lc", 16000, "fiber", "", 2},
+		{"Brocade-G620-SAN-B", "FC3", "lc", 16000, "fiber", "", 3},
+		{"Brocade-G620-SAN-B", "FC4", "lc", 16000, "fiber", "", 4},
+
+		// Servers & Storage & Other
+		{"K8s-Master-01", "SFP+1", "sfp_plus", 10000, "fiber", "", 1},
+		{"K8s-Master-01", "SFP+2", "sfp_plus", 10000, "fiber", "", 2},
+		{"K8s-Master-01", "BMC", "rj45", 1000, "copper", "BMC", 0},
+		{"K8s-Master-02", "SFP+1", "sfp_plus", 10000, "fiber", "", 1},
+		{"K8s-Master-03", "SFP+1", "sfp_plus", 10000, "fiber", "", 1},
+
+		{"K8s-Worker-01", "SFP+1", "sfp_plus", 10000, "fiber", "", 1},
+		{"K8s-Worker-02", "SFP+1", "sfp_plus", 10000, "fiber", "", 1},
+		{"K8s-Worker-03", "SFP+1", "sfp_plus", 10000, "fiber", "", 1},
+		{"K8s-Worker-04", "SFP+1", "sfp_plus", 10000, "fiber", "", 1},
+		{"K8s-Worker-05", "SFP+1", "sfp_plus", 10000, "fiber", "", 1},
+		{"K8s-Worker-06", "SFP+1", "sfp_plus", 10000, "fiber", "", 1},
+		{"K8s-Worker-07", "SFP+1", "sfp_plus", 10000, "fiber", "", 1},
+		{"K8s-Worker-08", "SFP+1", "sfp_plus", 10000, "fiber", "", 1},
+
+		{"AI-Train-01", "SFP28-1", "sfp28", 25000, "fiber", "", 1},
+		{"AI-Train-01", "SFP28-2", "sfp28", 25000, "fiber", "", 2},
+		{"AI-Train-01", "BMC", "rj45", 1000, "copper", "BMC", 0},
+
+		{"Ceph-MON-01", "SFP+1", "sfp_plus", 10000, "fiber", "", 1},
+		{"Ceph-OSD-01", "SFP+1", "sfp_plus", 10000, "fiber", "", 1},
+		{"Ceph-OSD-02", "SFP+1", "sfp_plus", 10000, "fiber", "", 1},
+		{"Ceph-OSD-03", "SFP+1", "sfp_plus", 10000, "fiber", "", 1},
+		{"Ceph-OSD-04", "SFP+1", "sfp_plus", 10000, "fiber", "", 1},
+		{"Ceph-OSD-05", "SFP+1", "sfp_plus", 10000, "fiber", "", 1},
+		{"Backup-Server-01", "SFP+1", "sfp_plus", 10000, "fiber", "", 1},
+
+		{"VM-Host-01", "SFP+1", "sfp_plus", 10000, "fiber", "", 1},
+		{"VM-Host-01", "FC1", "lc", 16000, "fiber", "", 2},
+		{"VM-Host-02", "SFP+1", "sfp_plus", 10000, "fiber", "", 1},
+		{"VM-Host-02", "FC1", "lc", 16000, "fiber", "", 2},
+
+		{"MacrosSAN-Head-A", "FC1", "lc", 16000, "fiber", "", 1},
+		{"MacrosSAN-Head-A", "FC2", "lc", 16000, "fiber", "", 2},
+		{"MacrosSAN-Head-A", "SAS-1", "qsfp", 12000, "copper", "", 3},
+		{"MacrosSAN-Head-B", "FC1", "lc", 16000, "fiber", "", 1},
+		{"MacrosSAN-Head-B", "FC2", "lc", 16000, "fiber", "", 2},
+		{"MacrosSAN-Head-B", "SAS-1", "qsfp", 12000, "copper", "", 3},
+		{"MacrosSAN-Expand-01", "SAS-1", "qsfp", 12000, "copper", "", 1},
+		{"MacrosSAN-Expand-01", "SAS-2", "qsfp", 12000, "copper", "", 2},
+
+		{"UPS-Monitor-01", "GE1", "rj45", 1000, "copper", "", 1},
+	}
+
+	for _, ps := range portsToEnsure {
+		ensurePort(ps.dev, ps.name, ps.kind, ps.speed, ps.media, ps.slot, ps.seq)
+	}
+
+	type linkSpec struct {
+		aDev, aPort string
+		bDev, bPort string
+		bExternal   string
+		cableKind   string
+		cableLabel  string
+		lengthM     float64
+		status      string
+		plane       string
+		vlan        string
+		note        string
+	}
+	linksToSeed := []linkSpec{
+		// 核心上联外部路由器（双上联汇聚同一外部节点）
+		{"H3C-S6800-Core-A", "SFP+1", "", "", "核心路由器 Core-GW (10.0.0.1)", "om4", "C-EXT-01", 10, "up", "uplink", "", "核心上联主链路"},
+		{"H3C-S6800-Core-A", "SFP+2", "", "", "核心路由器 Core-GW (10.0.0.1)", "om4", "C-EXT-02", 10, "up", "uplink", "", "核心上联备链路"},
+
+		// 核心 -> 各机柜接入/ToR 交换机
+		{"H3C-S6800-Core-A", "SFP+3", "Centec-V580-TOR-A", "SFP+1", "", "om4", "C-CORE-01", 3, "up", "uplink", "10,20", "核心至 A01 TOR-A"},
+		{"H3C-S6800-Core-A", "SFP+4", "H3C-S6800-TOR-B", "SFP+1", "", "om4", "C-CORE-02", 5, "up", "uplink", "10,20", "核心至 A02 TOR-B"},
+		{"H3C-S6800-Core-A", "SFP+5", "Centec-V580-TOR-C", "SFP+1", "", "om4", "C-CORE-03", 8, "up", "uplink", "10,20", "核心至 A03 TOR-C"},
+		{"H3C-S6800-Core-A", "SFP+6", "H3C-S6800-TOR-D", "SFP+1", "", "om4", "C-CORE-04", 12, "up", "uplink", "10,20", "核心至 B01 TOR-D"},
+		{"H3C-S6800-Core-A", "SFP+7", "Centec-V580-TOR-E", "SFP+1", "", "om4", "C-CORE-05", 15, "up", "uplink", "10,20", "核心至 B02 TOR-E"},
+		{"H3C-S6800-Core-A", "SFP+8", "H3C-S5560-Access", "SFP+1", "", "om3", "C-CORE-06", 18, "up", "uplink", "10", "核心至 B04 管理接入交换机"},
+		{"H3C-S6800-Core-A", "SFP+9", "H3C-S5560-Access", "SFP+2", "", "om3", "C-CORE-RSV", 18, "reserved", "uplink", "10", "预留核心备链路"},
+
+		// A01 K8s 控制面（含双线冗余）
+		{"Centec-V580-TOR-A", "SFP+2", "K8s-Master-01", "SFP+1", "", "dac", "C-A01-01A", 2, "up", "business", "20", "K8s-Master-01 主链路"},
+		{"Centec-V580-TOR-A", "SFP+3", "K8s-Master-01", "SFP+2", "", "dac", "C-A01-01B", 2, "up", "business", "20", "K8s-Master-01 冗余链路"},
+		{"Centec-V580-TOR-A", "SFP+4", "K8s-Master-02", "SFP+1", "", "dac", "C-A01-02", 2, "up", "business", "20", ""},
+		{"Centec-V580-TOR-A", "SFP+5", "K8s-Master-03", "SFP+1", "", "dac", "C-A01-03", 2, "up", "business", "20", ""},
+
+		// A02 K8s 计算节点
+		{"H3C-S6800-TOR-B", "SFP+2", "K8s-Worker-01", "SFP+1", "", "dac", "C-A02-01", 2, "up", "business", "20", ""},
+		{"H3C-S6800-TOR-B", "SFP+3", "K8s-Worker-02", "SFP+1", "", "dac", "C-A02-02", 2, "up", "business", "20", ""},
+		{"H3C-S6800-TOR-B", "SFP+4", "K8s-Worker-03", "SFP+1", "", "dac", "C-A02-03", 2, "up", "business", "20", ""},
+		{"H3C-S6800-TOR-B", "SFP+5", "K8s-Worker-04", "SFP+1", "", "dac", "C-A02-04", 3, "up", "business", "20", ""},
+		{"H3C-S6800-TOR-B", "SFP+6", "K8s-Worker-05", "SFP+1", "", "dac", "C-A02-05", 3, "up", "business", "20", ""},
+
+		// A03 计算 + AI（双上联）
+		{"Centec-V580-TOR-C", "SFP+2", "K8s-Worker-06", "SFP+1", "", "om3", "C-A03-01", 2, "up", "business", "20", ""},
+		{"Centec-V580-TOR-C", "SFP+3", "K8s-Worker-07", "SFP+1", "", "om3", "C-A03-02", 2, "up", "business", "20", ""},
+		{"Centec-V580-TOR-C", "SFP+4", "K8s-Worker-08", "SFP+1", "", "om3", "C-A03-03", 2, "up", "business", "20", ""},
+		{"Centec-V580-TOR-C", "SFP+5", "AI-Train-01", "SFP28-1", "", "om4", "C-AI-01A", 3, "up", "business", "20", "AI 训练高速通道 A"},
+		{"Centec-V580-TOR-C", "SFP+6", "AI-Train-01", "SFP28-2", "", "om4", "C-AI-01B", 3, "up", "business", "20", "AI 训练高速通道 B"},
+
+		// B01 / B02 Ceph 集群与虚拟化（含 fault 链路）
+		{"H3C-S6800-TOR-D", "SFP+2", "Ceph-MON-01", "SFP+1", "", "om3", "C-B01-01", 8, "up", "business", "20", ""},
+		{"H3C-S6800-TOR-D", "SFP+3", "Ceph-OSD-01", "SFP+1", "", "om3", "C-B01-02", 2, "up", "business", "20", ""},
+		{"H3C-S6800-TOR-D", "SFP+4", "Ceph-OSD-02", "SFP+1", "", "om3", "C-B01-03", 2, "up", "business", "20", ""},
+		{"H3C-S6800-TOR-D", "SFP+5", "Ceph-OSD-03", "SFP+1", "", "om3", "C-B01-04", 3, "up", "business", "20", ""},
+		{"H3C-S6800-TOR-D", "SFP+6", "VM-Host-02", "SFP+1", "", "om4", "C-B03-02", 6, "up", "business", "20", ""},
+		{"Centec-V580-TOR-E", "SFP+2", "Ceph-OSD-04", "SFP+1", "", "om3", "C-B02-01", 2, "up", "business", "20", ""},
+		{"Centec-V580-TOR-E", "SFP+3", "Ceph-OSD-05", "SFP+1", "", "om3", "C-B02-02", 2, "fault", "business", "20", "离线告警节点，光链路故障"},
+		{"Centec-V580-TOR-E", "SFP+4", "Backup-Server-01", "SFP+1", "", "om3", "C-B02-03", 3, "up", "business", "20", ""},
+		{"Centec-V580-TOR-E", "SFP+5", "VM-Host-01", "SFP+1", "", "om4", "C-B03-01", 5, "up", "business", "20", ""},
+
+		// SAN 存储网络（storage 平面，双活冗余）
+		{"Brocade-G620-SAN-A", "FC1", "Brocade-G620-SAN-B", "FC1", "", "om4", "C-SAN-ISL", 10, "up", "storage", "", "SAN Fabric ISL"},
+		{"Brocade-G620-SAN-A", "FC2", "MacrosSAN-Head-A", "FC1", "", "om4", "C-SAN-HA1", 3, "up", "storage", "", "MacrosSAN-Head-A Fabric-A"},
+		{"Brocade-G620-SAN-B", "FC2", "MacrosSAN-Head-A", "FC2", "", "om4", "C-SAN-HA2", 10, "up", "storage", "", "MacrosSAN-Head-A Fabric-B"},
+		{"Brocade-G620-SAN-A", "FC3", "MacrosSAN-Head-B", "FC1", "", "om4", "C-SAN-HB1", 3, "up", "storage", "", "MacrosSAN-Head-B Fabric-A"},
+		{"Brocade-G620-SAN-B", "FC3", "MacrosSAN-Head-B", "FC2", "", "om4", "C-SAN-HB2", 10, "up", "storage", "", "MacrosSAN-Head-B Fabric-B"},
+		{"MacrosSAN-Head-A", "SAS-1", "MacrosSAN-Expand-01", "SAS-1", "", "dac", "C-SAN-EXP1", 8, "up", "storage", "", "扩展柜通道 A"},
+		{"MacrosSAN-Head-B", "SAS-1", "MacrosSAN-Expand-01", "SAS-2", "", "dac", "C-SAN-EXP2", 8, "up", "storage", "", "扩展柜通道 B"},
+		{"Brocade-G620-SAN-A", "FC4", "VM-Host-01", "FC1", "", "om4", "C-SAN-VM1", 10, "up", "storage", "", "VM-Host-01 FC 存储"},
+		{"Brocade-G620-SAN-B", "FC4", "VM-Host-02", "FC1", "", "om4", "C-SAN-VM2", 3, "up", "storage", "", "VM-Host-02 FC 存储"},
+
+		// 带外管理与动环（mgmt & bmc 平面）
+		{"H3C-S5560-Access", "GE1", "UPS-Monitor-01", "GE1", "", "cat6", "C-MGMT-01", 2, "up", "mgmt", "10", "动环监控接入"},
+		{"H3C-S5560-Access", "GE2", "H3C-S6800-Core-A", "MGMT", "", "cat6", "C-MGMT-02", 15, "up", "mgmt", "10", "核心交换机带外管理"},
+		{"H3C-S5560-Access", "GE3", "K8s-Master-01", "BMC", "", "cat6", "C-BMC-01", 15, "up", "bmc", "172", "K8s-Master-01 BMC 带外"},
+		{"H3C-S5560-Access", "GE4", "AI-Train-01", "BMC", "", "cat6", "C-BMC-02", 12, "up", "bmc", "172", "AI-Train-01 BMC 带外"},
+	}
+
+	for _, ls := range linksToSeed {
+		aPortID, okA := portCache[ls.aDev+"::"+ls.aPort]
+		if !okA {
+			continue
+		}
+		var bPortID *int64
+		if ls.bDev != "" {
+			bid, okB := portCache[ls.bDev+"::"+ls.bPort]
+			if !okB {
+				continue
+			}
+			bPortID = &bid
+		}
+		var lenPtr *float64
+		if ls.lengthM > 0 {
+			v := ls.lengthM
+			lenPtr = &v
+		}
+		if _, err := tx.Exec(`
+			INSERT INTO port_links (a_port_id, b_port_id, b_external, cable_kind, cable_label, length_m, status, network_plane, vlan, note, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			aPortID, bPortID, ls.bExternal, ls.cableKind, ls.cableLabel, lenPtr, ls.status, ls.plane, ls.vlan, ls.note, now, now); err != nil {
+			return
+		}
+	}
+
+	if _, err := tx.Exec("INSERT INTO app_meta (key, value) VALUES ('demo_links_v1', '1') ON CONFLICT(key) DO UPDATE SET value = excluded.value"); err != nil {
+		return
+	}
+	_ = tx.Commit()
 }
 
 // seedPortTemplates 预置常见设备的端口模板（幂等，已存在则跳过）
