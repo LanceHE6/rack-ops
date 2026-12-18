@@ -21,7 +21,8 @@ import {
 import { ResizableTable } from '../components/ResizableTable';
 import { ArrowLeft, Cable, Download, RefreshCw, ExternalLink, Wand2, Edit, Unplug, Box } from 'lucide-react';
 import { api } from '../api/client';
-import { CablingLinkRow, Role } from '../types';
+import { CablingLinkRow, Role, User } from '../types';
+import { hasPermission } from '../utils/permissions';
 import { AutoDiscoverLinksModal } from '../components/AutoDiscoverLinksModal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { useFullScreenLoading } from '../components/FullScreenLoading';
@@ -79,6 +80,7 @@ const STATUS_TEXT: Record<string, string> = {
 
 interface Props {
   role?: Role;
+  currentUser?: User | null;
   onLocateDevice?: (deviceId: number, rackId: number, mode: 'drawer' | '3d', linkId?: number) => void;
   isActive?: boolean;
   mutationVersion?: number;
@@ -89,6 +91,7 @@ interface Props {
 
 export function CablingPage({
   role,
+  currentUser,
   onLocateDevice,
   isActive = true,
   mutationVersion = 0,
@@ -320,7 +323,7 @@ export function CablingPage({
         <Input
           size="sm"
           isClearable
-          placeholder="搜索设备 / 端口 / 网口类型 / 标签 / 备注"
+          placeholder="搜索设备 / 端口 / 标签 / 备注"
           value={keyword}
           onValueChange={setKeyword}
           className="w-72 max-w-full"
@@ -378,7 +381,7 @@ export function CablingPage({
           只看外部端点
         </Switch>
         <div className="ml-auto flex items-center gap-2">
-          {role === 'admin' && (
+          {((currentUser ? hasPermission(currentUser, 'cabling:write') : role === 'admin')) && (
             <Button
               size="sm"
               color="secondary"
@@ -563,7 +566,7 @@ export function CablingPage({
                         </Button>
                       </Tooltip>
                     )}
-                    {role === 'admin' && (
+                    {((currentUser ? hasPermission(currentUser, 'cabling:write') : role === 'admin')) && (
                       <>
                         <Tooltip content="修改线缆 / 状态 / 备注" placement="top" className="text-[11px]">
                           <Button
@@ -642,7 +645,6 @@ export function CablingPage({
               <Input
                 size="sm"
                 label="线缆标签"
-                placeholder="例如 C-A01-05"
                 value={editCableLabel}
                 onValueChange={setEditCableLabel}
                 classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
@@ -651,7 +653,6 @@ export function CablingPage({
                 size="sm"
                 type="number"
                 label="线长 (米)"
-                placeholder="例如 3"
                 value={editLength}
                 onValueChange={setEditLength}
                 classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
@@ -660,7 +661,6 @@ export function CablingPage({
             <Input
               size="sm"
               label="链路备注"
-              placeholder="例如 业务上联 / 自动发现 (双向 LLDP)"
               value={editNote}
               onValueChange={setEditNote}
               classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}

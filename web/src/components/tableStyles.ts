@@ -14,19 +14,19 @@ export const TOOLBAR_SELECT_CLASSNAMES = {
   trigger: 'bg-slate-900 border-slate-700 h-8 min-h-8',
 };
 
-export const TOOLBAR_CHIP_CLASS = 'bg-slate-800/80 text-slate-300 h-7 text-[11px]';
+export const TOOLBAR_CHIP_CLASS = 'bg-slate-800/80 text-slate-300 h-7 text-xs';
 
-export const TOOLBAR_REFRESH_BTN_CLASS = 'h-8 text-xs bg-slate-800 text-slate-200';
+export const TOOLBAR_REFRESH_BTN_CLASS = 'h-8 text-[13px] bg-slate-800 text-slate-200';
 
-export const TOOLBAR_ACTION_BTN_CLASS = 'h-8 text-xs';
+export const TOOLBAR_ACTION_BTN_CLASS = 'h-8 text-[13px]';
 
 export const MANAGEMENT_TABLE_CLASSNAMES = {
   base: 'flex-1 min-h-0 flex flex-col',
   wrapper:
-    'flex-1 min-h-0 bg-slate-900/70 border border-slate-800/80 shadow-sm rounded-2xl p-3 overflow-auto',
-  table: 'min-w-[720px] w-full text-xs',
-  th: 'bg-slate-800/80 text-slate-400 text-xs font-medium h-10 px-3 whitespace-nowrap text-center first:rounded-l-xl last:rounded-r-xl',
-  td: 'text-xs py-2.5 px-3 align-middle text-slate-200',
+    'flex-1 min-h-0 bg-slate-900/70 border border-slate-800/80 shadow-sm rounded-2xl p-0 overflow-auto',
+  table: 'min-w-[720px] w-full text-[13.5px]',
+  th: 'bg-slate-800 text-slate-300 text-[13px] font-semibold h-11 px-3.5 whitespace-nowrap text-left first:rounded-none last:rounded-none',
+  td: 'text-[13.5px] py-2.5 px-3.5 align-middle text-left text-slate-200',
 };
 
 export function formatDateTime(iso?: string | null): string {

@@ -32,7 +32,8 @@ import {
   ArrowRightLeft,
   ArrowLeft,
 } from 'lucide-react';
-import { Rack, Device, Role, DeviceTelemetry, TempReading, DiskDetail } from '../types';
+import { Rack, Device, Role, User as AuthUser, DeviceTelemetry, TempReading, DiskDetail } from '../types';
+import { hasPermission } from '../utils/permissions';
 import { api } from '../api/client';
 import { DeviceModal } from './DeviceModal';
 import { DeviceMoveModal } from './DeviceMoveModal';
@@ -41,6 +42,7 @@ import { Rack3DView } from './Rack3DView';
 import { PlacementModal } from './PlacementModal';
 import { RackEditModal } from './RackEditModal';
 import { PortsPanel } from './PortsPanel';
+import { EnvironmentInfoPanel } from './EnvironmentInfoPanel';
 import { ConfirmDialog } from './ConfirmDialog';
 import { UndoToast, ToastState } from './UndoToast';
 
@@ -49,6 +51,7 @@ interface Props {
   onClose: () => void;
   rackId: number;
   userRole: Role;
+  currentUser?: AuthUser | null;
   highlightDeviceId?: number | null;
   highlightPortId?: number | null;
   onSelectDeviceId?: (id: number | null) => void;
@@ -67,6 +70,7 @@ export function RackDetailDrawer({
   onClose,
   rackId,
   userRole,
+  currentUser,
   highlightDeviceId,
   highlightPortId,
   onSelectDeviceId,
@@ -216,8 +220,13 @@ export function RackDetailDrawer({
     return Math.min(Math.max(startU - raw, 1), total - uHeight + 1);
   };
 
+  const canTopologyWrite = currentUser ? hasPermission(currentUser, 'topology:write') : userRole === 'admin';
+  const canDeviceWrite = currentUser ? hasPermission(currentUser, 'device:write') : userRole === 'admin';
+  const canCablingWrite = currentUser ? hasPermission(currentUser, 'cabling:write') : userRole === 'admin';
+  const canWebSSH = currentUser ? hasPermission(currentUser, 'console:webssh') : userRole === 'admin';
+
   const onDevDragStart = (e: RPointerEvent, dev: Device) => {
-    if (userRole !== 'admin') return;
+    if (!canDeviceWrite) return;
     e.stopPropagation();
     dragMovedRef.current = false;
     try {
@@ -331,11 +340,11 @@ export function RackDetailDrawer({
             <div className="flex items-center gap-2">
               <div
                 className={`font-mono text-xs font-bold w-16 shrink-0 flex items-center justify-center gap-0.5 bg-slate-900/80 px-1 py-0.5 rounded border border-slate-700 select-none ${
-                  userRole === 'admin'
+                  canDeviceWrite
                     ? 'cursor-grab active:cursor-grabbing text-slate-200 hover:border-sky-500/70'
                     : 'text-slate-400'
                 }`}
-                title={userRole === 'admin' ? '按住左侧 U 标签上下拖动，可修改设备在机柜中的 U 位' : undefined}
+                title={canDeviceWrite ? '按住左侧 U 标签上下拖动，可修改设备在机柜中的 U 位' : undefined}
                 onPointerDown={(e) => onDevDragStart(e, dev)}
                 onPointerMove={onDevDragMove}
                 onPointerUp={onDevDragEnd}
@@ -344,7 +353,7 @@ export function RackDetailDrawer({
                   setDragU(null);
                 }}
               >
-                {userRole === 'admin' && <GripVertical className="w-3 h-3 text-slate-500" />}
+                {canDeviceWrite && <GripVertical className="w-3 h-3 text-slate-500" />}
                 <span className={dragging ? 'text-emerald-300' : ''}>
                   {uHeight > 1 ? `U${blockBottomU}~${blockTopU}` : `U${blockTopU}`}
                 </span>
@@ -497,6 +506,16 @@ export function RackDetailDrawer({
                     >
                       {dev.telemetry.online_status === 'online' ? '在线' : '离线/未知'}
                     </Chip>
+                    {dev.type === 'server' && dev.telemetry.mcloud_version && (
+                      <span
+                        title={`MCloud 版本：${dev.telemetry.mcloud_version}`}
+                        className="inline-flex items-center px-1.5 h-5 rounded-full border text-[10px] font-mono shrink-0 text-violet-300 bg-violet-500/15 border-violet-500/35"
+                      >
+                        {dev.telemetry.mcloud_version.includes('_')
+                          ? dev.telemetry.mcloud_version
+                          : `MCloud ${dev.telemetry.mcloud_version}`}
+                      </span>
+                    )}
                     {cpuTemp !== null && (
                       <span
                         title={`CPU 最高温度：${Math.round(cpuTemp)}°C`}
@@ -551,7 +570,7 @@ export function RackDetailDrawer({
               U{slotU}
             </span>
             <span className="text-xs text-slate-600 italic">空闲槽位</span>
-            {userRole === 'admin' ? (
+            {canDeviceWrite ? (
               <Button
                 size="sm"
                 variant="light"
@@ -658,7 +677,7 @@ export function RackDetailDrawer({
                   {returnLabel}
                 </Button>
               )}
-              {userRole === 'admin' && (
+              {canTopologyWrite && (
                 <Button
                   size="sm"
                   variant="bordered"
@@ -669,7 +688,7 @@ export function RackDetailDrawer({
                   编辑机柜
                 </Button>
               )}
-              {userRole === 'admin' && (
+              {canDeviceWrite && (
                 <Button
                   size="sm"
                   color="primary"
@@ -758,7 +777,7 @@ export function RackDetailDrawer({
                         {selectedDevice.vendor} {selectedDevice.model}
                       </p>
                     </div>
-                    {userRole === 'admin' && (
+                    {canDeviceWrite && (
                       <div className="flex items-center gap-1">
                         <Tooltip content="迁移机柜 / 调 U 位">
                           <Button
@@ -800,21 +819,7 @@ export function RackDetailDrawer({
                     )}
                   </div>
 
-                  {/* 网口与接线 */}
-                  <PortsPanel
-                    deviceId={selectedDevice.id}
-                    deviceName={selectedDevice.name}
-                    device={selectedDevice}
-                    role={userRole}
-                    initialPortId={highlightPortId}
-                    onChanged={() => {
-                      fetchRack();
-                      onDeviceChange();
-                    }}
-                    onJumpToPeer={onJumpToPeer}
-                  />
-
-                  {/* 状态徽标与快捷刷新 */}
+                  {/* 1. 在线探测（状态徽标与快捷刷新） */}
                   <div className="flex items-center justify-between p-2.5 rounded bg-slate-850 border border-slate-800">
                     <div className="flex items-center gap-2">
                       <span
@@ -828,7 +833,7 @@ export function RackDetailDrawer({
                         {selectedDevice.telemetry?.online_status === 'online' ? '正常在线' : '离线 / 未响应'}
                       </span>
                     </div>
-                    {userRole === 'admin' && (
+                    {canDeviceWrite && (
                       <Button
                         size="sm"
                         variant="light"
@@ -841,10 +846,10 @@ export function RackDetailDrawer({
                     )}
                   </div>
 
-                  {/* 硬件指标指标卡 */}
+                  {/* 2. 硬件状态 */}
                   <div className="space-y-2 text-xs">
                     <span className="font-semibold text-slate-400 block text-[11px] uppercase tracking-wider">
-                      实时遥测与硬件状态
+                      硬件状态
                     </span>
                     <div className="grid grid-cols-2 gap-2">
                       <div className="p-2 rounded bg-slate-900 border border-slate-800">
@@ -866,7 +871,44 @@ export function RackDetailDrawer({
                   {/* 温度传感器分组显示 */}
                   <TemperaturePanel telemetry={selectedDevice.telemetry} />
 
-                  {/* 物理磁盘明细 */}
+                  {/* 3. 环境信息（服务器设备，位于网口组上方） */}
+                  {selectedDevice.type === 'server' && (
+                    <EnvironmentInfoPanel
+                      deviceId={selectedDevice.id}
+                      onProbed={(env) => {
+                        if (env.probe_note) return;
+                        const ver = env.mcloud_version && env.mcloud_version !== 'N/A' ? env.mcloud_version : '';
+                        setRack((prev) => {
+                          if (!prev?.devices) return prev;
+                          return {
+                            ...prev,
+                            devices: prev.devices.map((d) =>
+                              d.id === env.device_id && d.telemetry
+                                ? { ...d, telemetry: { ...d.telemetry, mcloud_version: ver } }
+                                : d
+                            ),
+                          };
+                        });
+                      }}
+                    />
+                  )}
+
+                  {/* 4. 网口与接线 */}
+                  <PortsPanel
+                    deviceId={selectedDevice.id}
+                    deviceName={selectedDevice.name}
+                    device={selectedDevice}
+                    role={userRole}
+                    canWrite={canCablingWrite}
+                    initialPortId={highlightPortId}
+                    onChanged={() => {
+                      fetchRack();
+                      onDeviceChange();
+                    }}
+                    onJumpToPeer={onJumpToPeer}
+                  />
+
+                  {/* 5. 物理磁盘明细 */}
                   <DiskPanel telemetry={selectedDevice.telemetry} />
 
                   {/* 控制台操作入口 */}
@@ -911,7 +953,7 @@ export function RackDetailDrawer({
                               color="primary"
                               className="justify-start text-xs"
                               startContent={<Terminal className="w-3.5 h-3.5" />}
-                              isDisabled={userRole !== 'admin'}
+                              isDisabled={!canWebSSH}
                               onPress={() => {
                                 setTermDevice({
                                   id: selectedDevice.id,

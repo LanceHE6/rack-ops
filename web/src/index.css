@@ -6,12 +6,25 @@
   color-scheme: dark;
 }
 
+html {
+  font-size: 17px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
 body {
   margin: 0;
   padding: 0;
   background-color: #070a13;
   color: #f1f5f9;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.font-mono {
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---- 主题化滚动条 ---- */
@@ -56,6 +69,33 @@ body {
 }
 .rack-highlight {
   animation: rack-pulse 1.6s ease-out infinite;
+}
+
+/* ---- 机柜告警边框与高亮发光（2D 平面图 & 机柜排视图） ---- */
+@keyframes rack-alarm-critical-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.52), 0 0 8px 1px rgba(239, 68, 68, 0.3), inset 0 0 7px rgba(239, 68, 68, 0.12);
+  }
+  50% {
+    box-shadow: 0 0 0 2px rgba(248, 113, 113, 0.72), 0 0 14px 2px rgba(239, 68, 68, 0.45), inset 0 0 11px rgba(239, 68, 68, 0.18);
+  }
+}
+.rack-alarm-critical {
+  border-color: rgba(239, 68, 68, 0.9) !important;
+  border-width: 2px !important;
+  animation: rack-alarm-critical-pulse 2s ease-in-out infinite;
+}
+.rack-alarm-warning {
+  border-color: rgba(245, 158, 11, 0.85) !important;
+  border-width: 2px !important;
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.4), 0 0 8px 1px rgba(245, 158, 11, 0.24), inset 0 0 6px rgba(245, 158, 11, 0.1);
+}
+html[data-theme='light'] .rack-alarm-critical {
+  border-color: rgba(220, 38, 38, 0.88) !important;
+}
+html[data-theme='light'] .rack-alarm-warning {
+  border-color: rgba(217, 119, 6, 0.82) !important;
+  box-shadow: 0 0 0 1px rgba(217, 119, 6, 0.35), 0 0 8px 1px rgba(245, 158, 11, 0.22), inset 0 0 5px rgba(245, 158, 11, 0.08);
 }
 
 @keyframes led-blink {
@@ -256,30 +296,36 @@ html[data-theme='light'] {
   opacity: 1 !important;
 }
 
-/* ---- 全局 HeroUI Table 视觉对齐（圆角卡片外框 + 横向滚动区 + 圆角表头胶囊 + 柔和水平分隔与斑马行） ---- */
+/* ---- 全局 HeroUI Table 官方简洁风格（冻结表头 + 统一左对齐 + 无列分隔线） ---- */
 table {
   border-collapse: separate;
   border-spacing: 0;
+}
+table thead {
+  position: sticky;
+  top: 0;
+  z-index: 15;
+}
+table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 15;
+  text-align: left !important;
+  background-color: #162033 !important;
+  border-bottom: 1px solid rgba(51, 65, 85, 0.7) !important;
+  box-shadow: 0 1px 4px rgba(2, 6, 23, 0.25);
+  font-variant-numeric: tabular-nums;
 }
 table tbody tr {
   transition: background-color 140ms ease;
 }
 table tbody td {
-  border-bottom: 1px solid rgba(51, 65, 85, 0.48) !important;
-}
-:where(table tbody tr:nth-child(even)) {
-  background-color: rgba(30, 41, 59, 0.24);
+  text-align: left !important;
+  border-bottom: 1px solid rgba(51, 65, 85, 0.36) !important;
+  font-variant-numeric: tabular-nums;
 }
 table tbody tr:hover {
-  background-color: rgba(56, 189, 248, 0.1) !important;
-}
-table tbody tr:hover td:first-child {
-  border-top-left-radius: 0.5rem;
-  border-bottom-left-radius: 0.5rem;
-}
-table tbody tr:hover td:last-child {
-  border-top-right-radius: 0.5rem;
-  border-bottom-right-radius: 0.5rem;
+  background-color: rgba(56, 189, 248, 0.08) !important;
 }
 table tbody tr:last-child td {
   border-bottom-color: transparent !important;
@@ -292,21 +338,17 @@ html[data-theme='light'] [data-slot='wrapper'] {
 html[data-theme='light'] table thead th {
   background-color: #f4f4f5 !important;
   color: #52525b !important;
+  border-bottom: 1px solid #e4e4e7 !important;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
 }
 html[data-theme='light'] table tbody td {
-  border-bottom: 1px solid #f4f4f5 !important;
-}
-html[data-theme='light'] :where(table tbody tr:nth-child(even)) {
-  background-color: #fafafa;
+  border-bottom: 1px solid #f1f5f9 !important;
 }
 html[data-theme='light'] table tbody tr:hover {
-  background-color: #f1f5f9 !important;
+  background-color: #f8fafc !important;
 }
 
-/* ---- 表格表头居中与列宽拖拽调整 ---- */
-table thead th {
-  text-align: center !important;
-}
+/* ---- 表格列宽拖拽调整 ---- */
 body.rk-col-resizing,
 body.rk-col-resizing * {
   user-select: none !important;
@@ -377,4 +419,16 @@ html[data-theme='light'] .rk-col-resizer[data-active='true']::after {
 }
 html[data-theme='light'] .rk-fullscreen-backdrop {
   background-color: rgba(15, 23, 42, 0.24);
+}
+
+/* ---- 告警原因红色卡片（匹配原始报错视觉风格，兼容深浅主题） ---- */
+.rk-alert-reason-card {
+  background-color: rgba(76, 5, 25, 0.45);
+  border: 1px solid rgba(136, 19, 55, 0.72);
+  color: #fecdd3;
+}
+html[data-theme='light'] .rk-alert-reason-card {
+  background-color: #fef2f2;
+  border-color: #fca5a5;
+  color: #991b1b;
 }

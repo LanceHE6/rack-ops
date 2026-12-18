@@ -59,8 +59,12 @@ func TestDeviceCredentialGetUpdateAndRedactAudit(t *testing.T) {
 		t.Fatalf("CreateDevice failed: %v", err)
 	}
 
+	viewerUser, err := repo.CreateUser("viewer", "viewer123", model.RoleViewer)
+	if err != nil {
+		t.Fatalf("CreateUser viewer failed: %v", err)
+	}
 	adminTok, _ := auth.GenerateToken(&model.User{ID: 1, Username: "admin", Role: model.RoleAdmin}, jwtSecret, time.Hour)
-	viewerTok, _ := auth.GenerateToken(&model.User{ID: 2, Username: "viewer", Role: model.RoleViewer}, jwtSecret, time.Hour)
+	viewerTok, _ := auth.GenerateToken(viewerUser, jwtSecret, time.Hour)
 
 	// 1. viewer 不可读取明文凭据
 	vReq := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/v1/devices/%d/credential", dev.ID), nil)

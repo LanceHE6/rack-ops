@@ -69,7 +69,7 @@ function fitWidthsToContainer(raw: number[], targetW: number, mins: number[]): n
  * - 列间零和联动缩放，表格总宽始终锁定在容器（屏幕）宽度内，不出现横向撑破；
  * - 手柄挂载在外层滚动容器（wrapper）覆层上，兼容 HeroUI 虚拟化 Spacer 行并按比例持久化到 localStorage。
  */
-export function ResizableTable({ storageKey, ...props }: ResizableTableProps) {
+export function ResizableTable({ storageKey, isHeaderSticky = true, ...props }: ResizableTableProps) {
   const tableRef = useRef<HTMLTableElement | null>(null);
   const ariaLabel = typeof props['aria-label'] === 'string' ? props['aria-label'] : '';
   const effectiveKey = storageKey || ariaLabel;
@@ -328,14 +328,26 @@ export function ResizableTable({ storageKey, ...props }: ResizableTableProps) {
     resizeObserver.observe(table);
     resizeObserver.observe(wrapper);
 
+    let scrollRaf = 0;
+    const onWrapperScroll = () => {
+      if (scrollRaf) return;
+      scrollRaf = window.requestAnimationFrame(() => {
+        scrollRaf = 0;
+        positionHandles();
+      });
+    };
+    wrapper.addEventListener('scroll', onWrapperScroll, { passive: true });
+
     return () => {
       mutationObserver.disconnect();
       resizeObserver.disconnect();
+      wrapper.removeEventListener('scroll', onWrapperScroll);
+      if (scrollRaf) window.cancelAnimationFrame(scrollRaf);
       activeCleanup?.();
       document.body.classList.remove('rk-col-resizing');
       layer.remove();
     };
   }, [lsKey]);
 
-  return <Table ref={tableRef} {...props} />;
+  return <Table ref={tableRef} isHeaderSticky={isHeaderSticky} {...props} />;
 }

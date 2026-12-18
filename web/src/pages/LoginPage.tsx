@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Card, CardHeader, CardBody, Input, Button } from '@heroui/react';
-import { Server, Lock, User as UserIcon } from 'lucide-react';
+import { Server, Lock, User as UserIcon, Eye, EyeOff } from 'lucide-react';
 import { api, setToken } from '../api/client';
 import { User } from '../types';
 
@@ -11,6 +11,7 @@ interface Props {
 export function LoginPage({ onLoginSuccess }: Props) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -58,7 +59,6 @@ export function LoginPage({ onLoginSuccess }: Props) {
               )}
               <Input
                 label="账号"
-                placeholder="admin"
                 size="sm"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
@@ -69,12 +69,22 @@ export function LoginPage({ onLoginSuccess }: Props) {
               />
               <Input
                 label="密码"
-                type="password"
-                placeholder="••••••••"
+                type={showPassword ? 'text' : 'password'}
                 size="sm"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 startContent={<Lock className="w-4 h-4 text-slate-400" />}
+                endContent={
+                  <button
+                    type="button"
+                    aria-label={showPassword ? '隐藏密码' : '显示密码'}
+                    title={showPassword ? '隐藏密码' : '显示密码'}
+                    className="text-slate-400 hover:text-slate-200 focus:outline-none transition-colors"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                }
                 classNames={{
                   inputWrapper: 'bg-slate-800 border-slate-700',
                 }}

@@ -330,7 +330,6 @@ export function NetworkTopoLinkCreateModal({
                 <Input
                   size="sm"
                   label="外部端点名称"
-                  placeholder="如：核心路由器 Core-GW (10.0.0.1)"
                   value={externalText}
                   onValueChange={setExternalText}
                   classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
@@ -396,7 +395,6 @@ export function NetworkTopoLinkCreateModal({
             <Input
               size="sm"
               label="线缆标签"
-              placeholder="如 C-01"
               value={cableLabel}
               onValueChange={setCableLabel}
               classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
@@ -404,7 +402,6 @@ export function NetworkTopoLinkCreateModal({
             <Input
               size="sm"
               label="VLAN"
-              placeholder="如 100 / Trunk"
               value={vlan}
               onValueChange={setVlan}
               classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
@@ -413,7 +410,6 @@ export function NetworkTopoLinkCreateModal({
               size="sm"
               type="number"
               label="线长 (米)"
-              placeholder="如 3"
               value={lengthM}
               onValueChange={setLengthM}
               classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
@@ -423,7 +419,6 @@ export function NetworkTopoLinkCreateModal({
           <Input
             size="sm"
             label="备注"
-            placeholder="链路说明"
             value={note}
             onValueChange={setNote}
             classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}

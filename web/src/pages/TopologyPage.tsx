@@ -20,6 +20,7 @@ import {
   ArrowLeft,
 } from 'lucide-react';
 import { RoomRow, Rack, Device, User, LayoutApplyPayload, CablingLinkRow, PortGeom } from '../types';
+import { hasPermission } from '../utils/permissions';
 import { api } from '../api/client';
 import { FloorPlan2D } from '../components/FloorPlan2D';
 import { RowView } from '../components/RowView';
@@ -480,7 +481,8 @@ export function TopologyPage({ currentUser, locateRequest, onLocateHandled, retu
       ? `${inletMin.toFixed(1)}°C`
       : `${inletMin.toFixed(1)}~${inletMax.toFixed(1)}°C`;
 
-  const isAdmin = currentUser.role === 'admin';
+  const canTopologyWrite = hasPermission(currentUser, 'topology:write');
+  const canDeviceWrite = hasPermission(currentUser, 'device:write');
   const inRoom2D = viewMode === '2d' && subView === 'room';
   const canUndo = historyIdxRef.current > 0;
   const canRedo = historyIdxRef.current < historyRef.current.length - 1;
@@ -560,7 +562,7 @@ export function TopologyPage({ currentUser, locateRequest, onLocateHandled, retu
             </div>
           )}
 
-          {inRoom2D && isAdmin && !editMode && (
+          {inRoom2D && canTopologyWrite && !editMode && (
             <>
               <Button
                 size="sm"
@@ -644,7 +646,7 @@ export function TopologyPage({ currentUser, locateRequest, onLocateHandled, retu
             </Button>
           )}
 
-          {isAdmin && !editMode && (
+          {canDeviceWrite && !editMode && (
             <Button
               size="sm"
               variant="bordered"
@@ -660,7 +662,7 @@ export function TopologyPage({ currentUser, locateRequest, onLocateHandled, retu
         {/* 全局搜索 */}
         <div className="relative w-[430px] max-w-full">
           <Input
-            placeholder="搜索设备名 / IP / 型号 / 资产号 / SN / 使用人 / 标签..."
+            placeholder="搜索设备名 / IP / SN / 标签"
             size="sm"
             value={searchQuery}
             onChange={(e) => handleSearch(e.target.value)}
@@ -779,6 +781,7 @@ export function TopologyPage({ currentUser, locateRequest, onLocateHandled, retu
           <RowView
             row={activeRow}
             userRole={currentUser.role}
+            canEditTopology={canTopologyWrite}
             highlightRackId={highlightRackId}
             onBack={() => {
               setSubView('room');
@@ -792,6 +795,7 @@ export function TopologyPage({ currentUser, locateRequest, onLocateHandled, retu
           <FloorPlan2D
             rows={editMode && draftRows ? draftRows : rows}
             userRole={currentUser.role}
+            canEditTopology={canTopologyWrite}
             editMode={editMode}
             highlightRackId={highlightRackId}
             devicesByRack={devicesByRack}
@@ -819,6 +823,7 @@ export function TopologyPage({ currentUser, locateRequest, onLocateHandled, retu
           }}
           rackId={selectedRackId}
           userRole={currentUser.role}
+          currentUser={currentUser}
           highlightDeviceId={highlightDeviceId}
           highlightPortId={highlightPortId}
           onSelectDeviceId={(id) => setHighlightDeviceId(id)}

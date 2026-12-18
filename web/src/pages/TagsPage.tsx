@@ -15,7 +15,8 @@ import {
 import { Plus, Tag as TagIcon, Trash2, Save } from 'lucide-react';
 import { api } from '../api/client';
 import { ConfirmDialog } from '../components/ConfirmDialog';
-import { Tag, Role } from '../types';
+import { Tag, Role, User } from '../types';
+import { hasPermission } from '../utils/permissions';
 
 const PRESET_COLORS = [
   '#38bdf8', '#34d399', '#fbbf24', '#f87171', '#a78bfa',
@@ -24,9 +25,11 @@ const PRESET_COLORS = [
 
 interface Props {
   userRole: Role;
+  currentUser?: User | null;
 }
 
-export function TagsPage({ userRole }: Props) {
+export function TagsPage({ userRole, currentUser }: Props) {
+  const canWrite = currentUser ? hasPermission(currentUser, 'tag:write') : userRole === 'admin';
   const [tags, setTags] = useState<Tag[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -121,7 +124,7 @@ export function TagsPage({ userRole }: Props) {
             标签用于给设备打业务标识，例如环境、用途、负责人；在机柜 U 位视图中以彩色徽标显示。
           </p>
         </div>
-        {userRole === 'admin' && (
+        {canWrite && (
           <Button size="sm" color="primary" startContent={<Plus className="w-4 h-4" />} onPress={openCreate}>
             新建标签
           </Button>
@@ -165,7 +168,7 @@ export function TagsPage({ userRole }: Props) {
                   <Chip size="sm" variant="flat" className="text-[10px] h-5 bg-slate-800 text-slate-300">
                     {tag.device_count || 0} 台设备
                   </Chip>
-                  {userRole === 'admin' && (
+                  {canWrite && (
                     <>
                       <Button size="sm" variant="light" className="text-xs text-sky-400 h-6 px-2" onPress={() => openEdit(tag)}>
                         编辑
@@ -202,7 +205,6 @@ export function TagsPage({ userRole }: Props) {
               size="sm"
               value={name}
               onValueChange={setName}
-              placeholder="如：生产环境 / 测试环境 / 数据库"
               classNames={{ inputWrapper: 'bg-slate-950 border-slate-700' }}
             />
             <div>

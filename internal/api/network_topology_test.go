@@ -36,8 +36,12 @@ func setupTopologyTestServer(t *testing.T) (*http.ServeMux, *repository.Reposito
 	mux := http.NewServeMux()
 	srv.RegisterRoutes(mux)
 
+	viewerUser, err := repo.CreateUser("viewer", "viewer123", model.RoleViewer)
+	if err != nil {
+		t.Fatalf("CreateUser viewer failed: %v", err)
+	}
 	adminTok, _ := auth.GenerateToken(&model.User{ID: 1, Username: "admin", Role: model.RoleAdmin}, jwtSecret, time.Hour)
-	viewerTok, _ := auth.GenerateToken(&model.User{ID: 2, Username: "viewer", Role: model.RoleViewer}, jwtSecret, time.Hour)
+	viewerTok, _ := auth.GenerateToken(viewerUser, jwtSecret, time.Hour)
 	return mux, repo, adminTok, viewerTok
 }
 

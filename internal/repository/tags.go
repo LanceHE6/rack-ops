@@ -118,23 +118,23 @@ func (r *Repository) attachDeviceTags(devices []*model.Device) {
 	}
 }
 
-// attachDetailTelemetry 补充磁盘清单与逐项温度（JSON 列，按需解析）
+// attachDetailTelemetry 补充磁盘清单、逐项温度与 MCloud 版本
 func (r *Repository) attachDetailTelemetry(devices []*model.Device) {
 	if len(devices) == 0 {
 		return
 	}
 	in := idList(devices)
-	rows, err := r.db.Query(`SELECT device_id, COALESCE(disk_details_json,''), COALESCE(temps_json,'') FROM device_telemetry WHERE device_id IN (` + in + `)`)
+	rows, err := r.db.Query(`SELECT device_id, COALESCE(disk_details_json,''), COALESCE(temps_json,''), COALESCE(mcloud_version,'') FROM device_telemetry WHERE device_id IN (` + in + `)`)
 	if err != nil {
 		return
 	}
 	defer rows.Close()
-	type detail struct{ disks, temps string }
+	type detail struct{ disks, temps, mcloud string }
 	byDevice := map[int64]detail{}
 	for rows.Next() {
 		var devID int64
 		var d detail
-		if err := rows.Scan(&devID, &d.disks, &d.temps); err != nil {
+		if err := rows.Scan(&devID, &d.disks, &d.temps, &d.mcloud); err != nil {
 			continue
 		}
 		byDevice[devID] = d
@@ -159,7 +159,20 @@ func (r *Repository) attachDetailTelemetry(devices []*model.Device) {
 				dev.Telemetry.Temps = list
 			}
 		}
+		if d.mcloud != "" {
+			dev.Telemetry.MCloudVersion = d.mcloud
+		}
 	}
+}
+
+// UpdateDeviceMCloudVersion 单独更新设备的 MCloud 版本（用于环境探测后立即同步到列表徽标）
+func (r *Repository) UpdateDeviceMCloudVersion(deviceID int64, mcloudVersion string) error {
+	_, err := r.db.Exec(`
+		INSERT INTO device_telemetry (device_id, online_status, power_state, health_status, mcloud_version)
+		VALUES (?, 'unknown', 'unknown', 'unknown', ?)
+		ON CONFLICT(device_id) DO UPDATE SET mcloud_version = excluded.mcloud_version`,
+		deviceID, mcloudVersion)
+	return err
 }
 
 func idList(devices []*model.Device) string {

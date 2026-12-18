@@ -152,7 +152,6 @@ export function LinkModal({ isOpen, port, deviceName, onClose, onSaved }: Props)
               <Input
                 size="sm"
                 label="搜索对端设备"
-                placeholder="设备名 / IP / BMC 地址 / 资产号"
                 value={query}
                 onValueChange={doSearch}
                 classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
@@ -224,7 +223,6 @@ export function LinkModal({ isOpen, port, deviceName, onClose, onSaved }: Props)
             <Input
               size="sm"
               label="外部端点"
-              placeholder="如：核心交换机A · GE1 / 配线架A-12口"
               value={externalText}
               onValueChange={setExternalText}
               classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
@@ -247,7 +245,6 @@ export function LinkModal({ isOpen, port, deviceName, onClose, onSaved }: Props)
             <Input
               size="sm"
               label="线缆标签"
-              placeholder="如 L-0031"
               value={cableLabel}
               onValueChange={setCableLabel}
               classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}

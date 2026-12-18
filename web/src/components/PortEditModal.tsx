@@ -128,7 +128,6 @@ export function PortEditModal({ isOpen, deviceId, device, port, nextSeq, onClose
           <Input
             size="sm"
             label="端口名"
-            placeholder="如 GE1 / eth0 / SFP+1"
             value={name}
             isDisabled={isLockedMgmt}
             onValueChange={setName}

@@ -24,10 +24,13 @@ import {
   Sun,
   Moon,
   LogOut,
+  KeyRound,
   User as UserIcon,
 } from 'lucide-react';
 import { User } from './types';
 import { api, getToken, clearToken } from './api/client';
+import { hasPermission, roleLabel } from './utils/permissions';
+import { ChangePasswordModal } from './components/ChangePasswordModal';
 import { LoginPage } from './pages/LoginPage';
 import { TopologyPage, LocateDeviceRequest } from './pages/TopologyPage';
 import { NetworkTopologyPage } from './pages/NetworkTopologyPage';
@@ -60,6 +63,7 @@ export default function App() {
   const [locateRequest, setLocateRequest] = useState<LocateDeviceRequest | null>(null);
   const [initializing, setInitializing] = useState(true);
   const [theme, setThemeState] = useState<'dark' | 'light'>(getTheme());
+  const [pwdModalOpen, setPwdModalOpen] = useState(false);
 
   const switchTab = (next: AppTab) => {
     setActiveTab(next);
@@ -225,20 +229,22 @@ export default function App() {
               告警监控
             </Button>
           </NavbarItem>
-          <NavbarItem isActive={activeTab === 'audit'} className="shrink-0">
-            <Button
-              variant={activeTab === 'audit' ? 'flat' : 'light'}
-              color={activeTab === 'audit' ? 'primary' : 'default'}
-              size="sm"
-              data-testid="nav-tab-audit"
-              startContent={<History className="w-4 h-4" />}
-              onPress={() => switchTab('audit')}
-              className="text-xs shrink-0 px-2.5"
-            >
-              审计追踪
-            </Button>
-          </NavbarItem>
-          {currentUser.role === 'admin' && (
+          {hasPermission(currentUser, 'audit:read') && (
+            <NavbarItem isActive={activeTab === 'audit'} className="shrink-0">
+              <Button
+                variant={activeTab === 'audit' ? 'flat' : 'light'}
+                color={activeTab === 'audit' ? 'primary' : 'default'}
+                size="sm"
+                data-testid="nav-tab-audit"
+                startContent={<History className="w-4 h-4" />}
+                onPress={() => switchTab('audit')}
+                className="text-xs shrink-0 px-2.5"
+              >
+                审计追踪
+              </Button>
+            </NavbarItem>
+          )}
+          {hasPermission(currentUser, 'user:manage') && (
             <NavbarItem isActive={activeTab === 'users'} className="shrink-0">
               <Button
                 variant={activeTab === 'users' ? 'flat' : 'light'}
@@ -283,22 +289,37 @@ export default function App() {
             <DropdownTrigger>
               <Button size="sm" variant="flat" className="gap-2 bg-slate-800 text-slate-200 text-xs">
                 <UserIcon className="w-3.5 h-3.5 text-sky-400" />
-                <span>{currentUser.username}</span>
+                <span>{currentUser.display_name || currentUser.username}</span>
                 <Chip size="sm" variant="bordered" className="text-[10px] h-4 border-slate-600">
-                  {currentUser.role}
+                  {roleLabel(currentUser.role)}
                 </Chip>
               </Button>
             </DropdownTrigger>
             <DropdownMenu aria-label="User Actions" variant="flat">
-              <DropdownItem key="profile" className="h-12 gap-2" textValue="登录身份">
-                <p className="font-semibold text-xs">当前身份</p>
-                <p className="font-semibold text-xs text-sky-400">{currentUser.username} ({currentUser.role})</p>
+              <DropdownItem key="profile" className="h-14 gap-1" textValue="登录身份">
+                <p className="font-semibold text-xs text-slate-300">
+                  {currentUser.display_name ? `${currentUser.display_name} (${currentUser.username})` : currentUser.username}
+                </p>
+                <p className="text-xs text-sky-400">
+                  {roleLabel(currentUser.role)}
+                  {currentUser.department ? ` · ${currentUser.department}` : ''}
+                </p>
+              </DropdownItem>
+              <DropdownItem
+                key="change-password"
+                startContent={<KeyRound className="w-4 h-4 text-sky-400" />}
+                onPress={() => setPwdModalOpen(true)}
+              >
+                修改密码
               </DropdownItem>
               <DropdownItem
                 key="logout"
                 color="danger"
                 startContent={<LogOut className="w-4 h-4" />}
-                onPress={handleLogout}
+                onPress={() => {
+                  api.logout().catch(() => {});
+                  handleLogout();
+                }}
               >
                 退出登录
               </DropdownItem>
@@ -338,6 +359,7 @@ export default function App() {
           <div className={activeTab === 'cabling' ? 'contents' : 'hidden'}>
             <CablingPage
               role={currentUser.role}
+              currentUser={currentUser}
               isActive={activeTab === 'cabling'}
               mutationVersion={mutationVersion}
               onDataMutated={() => setMutationVersion((v) => v + 1)}
@@ -353,6 +375,7 @@ export default function App() {
           <div className={activeTab === 'devices' ? 'contents' : 'hidden'}>
             <DevicesPage
               role={currentUser.role}
+              currentUser={currentUser}
               isActive={activeTab === 'devices'}
               mutationVersion={mutationVersion}
               onDataMutated={() => setMutationVersion((v) => v + 1)}
@@ -366,6 +389,7 @@ export default function App() {
           <div className={activeTab === 'alerts' ? 'contents' : 'hidden'}>
             <AlertsPage
               role={currentUser.role}
+              currentUser={currentUser}
               isActive={activeTab === 'alerts'}
               mutationVersion={mutationVersion}
               onLocateDevice={(deviceId, rackId, mode) =>
@@ -375,10 +399,23 @@ export default function App() {
             />
           </div>
         )}
-        {activeTab === 'audit' && <AuditLogsPage />}
-        {activeTab === 'users' && currentUser.role === 'admin' && <UsersPage />}
-        {activeTab === 'tags' && <TagsPage userRole={currentUser.role} />}
+        {activeTab === 'audit' && hasPermission(currentUser, 'audit:read') && <AuditLogsPage />}
+        {activeTab === 'users' && hasPermission(currentUser, 'user:manage') && (
+          <UsersPage
+            currentUser={currentUser}
+            onCurrentUserUpdated={(u) => setCurrentUser(u)}
+          />
+        )}
+        {activeTab === 'tags' && <TagsPage userRole={currentUser.role} currentUser={currentUser} />}
       </main>
+
+      <ChangePasswordModal
+        isOpen={pwdModalOpen}
+        onClose={() => setPwdModalOpen(false)}
+        onSuccess={(u) => {
+          if (u) setCurrentUser(u);
+        }}
+      />
     </div>
   );
 }

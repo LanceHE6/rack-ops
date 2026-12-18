@@ -52,6 +52,7 @@ interface Props {
   deviceName: string;
   device?: Device | null;
   role: Role;
+  canWrite?: boolean;
   initialPortId?: number | null;
   onChanged: () => void;
   /** 点击对端设备时跳转到 3D 视图并定位该设备 */
@@ -64,6 +65,7 @@ export function PortsPanel({
   deviceName,
   device,
   role,
+  canWrite: canWriteProp,
   initialPortId,
   onChanged,
   onJumpToPeer,
@@ -319,7 +321,7 @@ export function PortsPanel({
             网口 <span className="text-slate-400">{used}/{total} 已用</span>
           </span>
         </div>
-        {role === 'admin' && (
+        {(canWriteProp ?? role === 'admin') && (
           <div className="flex items-center gap-1.5 flex-wrap justify-end">
             <Tooltip
               content={
@@ -439,7 +441,7 @@ export function PortsPanel({
                   <span className="text-[10px] text-slate-500">
                     {g.usedCount}/{g.ports.length} 口
                   </span>
-                  {role === 'admin' && (
+                  {(canWriteProp ?? role === 'admin') && (
                     <Tooltip content={`修改网卡 ${g.key} 信息（型号 / 类型 / 速率 / 介质${layout && !g.isLockedCard ? ' / 槽位' : ''}）`} placement="top" className="text-[11px]">
                       <button
                         onClick={() => setCardEditTarget(g)}
@@ -450,7 +452,7 @@ export function PortsPanel({
                       </button>
                     </Tooltip>
                   )}
-                  {role === 'admin' && (
+                  {(canWriteProp ?? role === 'admin') && (
                     g.isLockedCard ? (
                       <Tooltip content={g.isMgmt ? '默认 MGMT 带外管理网口不可删除' : '默认 BMC 管理网口不可删除'} placement="top" className="text-[11px]">
                         <span className="p-0.5 text-teal-500/70 cursor-not-allowed inline-flex items-center">
@@ -557,7 +559,7 @@ export function PortsPanel({
         <div className="mt-2 rounded border border-slate-700 bg-slate-800/60 p-2 text-[11px] space-y-1">
           <div className="flex items-center justify-between">
             <span className="font-mono text-slate-200">{active.name}</span>
-            {role === 'admin' && (
+            {(canWriteProp ?? role === 'admin') && (
               <div className="flex items-center gap-1.5">
                 {!active.link ? (
                   <Button

@@ -561,6 +561,110 @@ func parseLsblkSize(s string) int {
 	return 0
 }
 
+// parseLSBLKPairLine 解析 `lsblk -P` 单行 KEY="VALUE" 键值对
+func parseLSBLKPairLine(line string) map[string]string {
+	res := map[string]string{}
+	i := 0
+	n := len(line)
+	for i < n {
+		for i < n && (line[i] == ' ' || line[i] == '\t') {
+			i++
+		}
+		if i >= n {
+			break
+		}
+		eq := strings.IndexByte(line[i:], '=')
+		if eq <= 0 {
+			break
+		}
+		key := line[i : i+eq]
+		i += eq + 1
+		if i >= n || line[i] != '"' {
+			break
+		}
+		i++ // skip opening quote
+		var val strings.Builder
+		for i < n && line[i] != '"' {
+			if line[i] == '\\' && i+1 < n {
+				i++
+			}
+			val.WriteByte(line[i])
+			i++
+		}
+		if i < n && line[i] == '"' {
+			i++
+		}
+		res[key] = strings.TrimSpace(val.String())
+	}
+	return res
+}
+
+// isRemoteOrNonLocalDisk 判断 lsblk 块设备是否为多路径 LUN、SAN(FC/iSCSI/NVMe-oF)、USB 或虚拟块设备
+func isRemoteOrNonLocalDisk(name, tran, subsystems string, mpathSlaves map[string]bool) bool {
+	if mpathSlaves[name] {
+		return true
+	}
+	ln := strings.ToLower(name)
+	for _, prefix := range []string{"loop", "ram", "zram", "rbd", "nbd", "drbd", "dm-", "md", "sr", "fd"} {
+		if strings.HasPrefix(ln, prefix) {
+			return true
+		}
+	}
+	lt := strings.ToLower(strings.TrimSpace(tran))
+	switch lt {
+	case "iscsi", "fc", "fcoe", "srp", "usb", "rdma", "nvme-fc", "nvme-tcp", "nvme-rdma":
+		return true
+	}
+	ls := strings.ToLower(strings.TrimSpace(subsystems))
+	for _, remoteSub := range []string{"nvme-fabrics", "iscsi", "fc", "fcoe", "usb", "rbd", "nbd", "srp", "rdma"} {
+		if strings.Contains(ls, remoteSub) {
+			return true
+		}
+	}
+	return false
+}
+
+// parseLocalLSBLKDisks 解析 lsblk -P 与多路径标记输出，仅保留服务器本地物理磁盘
+func parseLocalLSBLKDisks(raw string) []model.DiskDetail {
+	lsblkPart, mpathPart, _ := strings.Cut(raw, "___MPATH___")
+	mpathSlaves := map[string]bool{}
+	for _, line := range strings.Split(mpathPart, "\n") {
+		if n := strings.TrimSpace(line); n != "" {
+			mpathSlaves[n] = true
+		}
+	}
+
+	var disks []model.DiskDetail
+	for _, line := range strings.Split(lsblkPart, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		kv := parseLSBLKPairLine(line)
+		if kv["TYPE"] != "disk" {
+			continue
+		}
+		name := kv["NAME"]
+		if name == "" || isRemoteOrNonLocalDisk(name, kv["TRAN"], kv["SUBSYSTEMS"], mpathSlaves) {
+			continue
+		}
+		media := ""
+		switch kv["ROTA"] {
+		case "0":
+			media = "SSD"
+		case "1":
+			media = "HDD"
+		}
+		disks = append(disks, model.DiskDetail{
+			Name:   name,
+			Model:  kv["MODEL"],
+			SizeGB: parseLsblkSize(kv["SIZE"]),
+			Media:  media,
+		})
+	}
+	return disks
+}
+
 func parseRedfishSystem(client *http.Client, url, user, pass string, t *model.DeviceTelemetry) {
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
@@ -867,53 +971,42 @@ func collectSSH(dev *model.Device, cred *model.DeviceCredential, secret string, 
 }
 
 func collectLinuxSSH(client *ssh.Client, t *model.DeviceTelemetry) {
-	// 物理磁盘明细：lsblk -d -n -o NAME,TYPE,SIZE,MODEL,ROTA
-	session, err := client.NewSession()
-	if err == nil {
-		out, _ := session.Output("lsblk -d -n -o NAME,TYPE,SIZE,MODEL,ROTA 2>/dev/null")
-		session.Close()
-		var disks []model.DiskDetail
-		for _, line := range strings.Split(string(out), "\n") {
-			fields := strings.Fields(line)
-			if len(fields) < 2 || fields[1] != "disk" {
-				continue
+	// 物理磁盘明细：仅当 Redfish 带外未采集到物理盘时，才用 OS 视图兜底，
+	// 且严格过滤多路径 / FC / iSCSI / NVMe-oF 等远端 LUN，只保留服务器本地物理硬盘。
+	if t.DiskCount == 0 {
+		cmd := `lsblk -d -P -o NAME,TYPE,TRAN,SUBSYSTEMS,SIZE,ROTA,MODEL 2>/dev/null; echo "___MPATH___"; ` +
+			`for b in /sys/block/*; do [ -d "$b/holders" ] || continue; n=$(basename "$b"); ` +
+			`for dm in "$b"/holders/dm-*; do [ -r "$dm/dm/uuid" ] || continue; ` +
+			`case "$(cat "$dm/dm/uuid" 2>/dev/null)" in mpath-*) echo "$n"; break ;; esac; done; done`
+		if out, err := runSSHCommandWithTimeout(context.Background(), client, cmd, envCommandTimeout); err == nil || strings.TrimSpace(out) != "" {
+			disks := parseLocalLSBLKDisks(out)
+			if len(disks) > 0 {
+				t.DiskDetails = disks
+				t.DiskCount = len(disks)
+				t.DiskHealthSummary = diskSummary(disks) + "（OS 视图）"
 			}
-			sizeGB := parseLsblkSize(fields[2])
-			mdl := ""
-			if len(fields) > 3 {
-				mdl = strings.Join(fields[3:len(fields)-1], " ")
-			}
-			media := ""
-			if len(fields) >= 3 {
-				switch fields[len(fields)-1] {
-				case "0":
-					media = "SSD"
-				case "1":
-					media = "HDD"
-				}
-			}
-			disks = append(disks, model.DiskDetail{
-				Name:   fields[0],
-				Model:  mdl,
-				SizeGB: sizeGB,
-				Media:  media,
-			})
-		}
-		if len(disks) > 0 {
-			t.DiskDetails = disks
-			t.DiskCount = len(disks)
-			t.DiskHealthSummary = diskSummary(disks) + "（OS 视图）"
 		}
 	}
 
 	// 探测 OS 信息
-	session, err = client.NewSession()
+	session, err := client.NewSession()
 	if err == nil {
 		out, _ := session.Output("cat /etc/os-release 2>/dev/null | grep PRETTY_NAME | cut -d= -f2 | tr -d '\"'")
 		session.Close()
 		osStr := strings.TrimSpace(string(out))
 		if osStr != "" {
 			t.OSInfo = osStr
+		}
+	}
+
+	// 探测 MCloud 版本与 OEM 类型（供服务器列表徽标展示）
+	if out, err := runSSHCommandWithTimeout(context.Background(), client, cmdProbeMCloud, envCommandTimeout); err == nil || (!isTimeoutError(err) && strings.TrimSpace(out) != "") {
+		if v := parseMCloudVersionOutput(out); v != "" {
+			oem := ""
+			if confOut, confErr := runSSHCommandWithTimeout(context.Background(), client, cmdProbeMCloudConf, envCommandTimeout); confErr == nil || (!isTimeoutError(confErr) && strings.TrimSpace(confOut) != "") {
+				oem = parseMCloudOEMOutput(confOut)
+			}
+			t.MCloudVersion = formatMCloudVersion(v, oem)
 		}
 	}
 

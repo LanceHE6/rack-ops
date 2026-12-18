@@ -84,7 +84,6 @@ export function RowConfigModal({ isOpen, onClose, onSuccess, nextSortOrder, onCr
           )}
           <Input
             label="排名称"
-            placeholder="如: C排"
             size="sm"
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -93,7 +92,6 @@ export function RowConfigModal({ isOpen, onClose, onSuccess, nextSortOrder, onCr
           />
           <Input
             label="机柜编号前缀（可选）"
-            placeholder="如: C (生成 C01, C02...)；留空则编号为 01、02..."
             size="sm"
             value={prefix}
             onChange={(e) => setPrefix(e.target.value)}

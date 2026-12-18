@@ -40,8 +40,8 @@ func NewConsoleService(repo *repository.Repository, auditor *audit.Auditor) *Con
 // HandleWebSSH: xterm.js 终端 WebSocket 桥接 Go SSH Client PTY
 func (cs *ConsoleService) HandleWebSSH(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetUserClaims(r)
-	if claims == nil || claims.Role != model.RoleAdmin {
-		http.Error(w, "admin permission required for WebSSH", http.StatusForbidden)
+	if claims == nil || !claims.HasPermission(model.PermConsoleWebSSH) {
+		http.Error(w, "console:webssh permission required for WebSSH", http.StatusForbidden)
 		return
 	}
 

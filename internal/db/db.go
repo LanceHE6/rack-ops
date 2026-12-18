@@ -43,9 +43,14 @@ func createTables(db *sql.DB) error {
 	CREATE TABLE IF NOT EXISTS users (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		username TEXT UNIQUE NOT NULL,
+		display_name TEXT NOT NULL DEFAULT '',
+		department TEXT NOT NULL DEFAULT '',
 		password_hash TEXT NOT NULL,
 		role TEXT NOT NULL DEFAULT 'viewer',
 		enabled INTEGER NOT NULL DEFAULT 1,
+		permissions_json TEXT NOT NULL DEFAULT '',
+		token_version INTEGER NOT NULL DEFAULT 1,
+		last_login_at DATETIME,
 		created_at DATETIME NOT NULL,
 		updated_at DATETIME NOT NULL
 	);
@@ -382,10 +387,28 @@ func migrateSchema(db *sql.DB) error {
 	if err := addColumn("device_telemetry", "temps_json", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
+	if err := addColumn("device_telemetry", "mcloud_version", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
 	if err := addColumn("port_links", "network_plane", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
 	if err := addColumn("port_links", "vlan", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := addColumn("users", "display_name", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := addColumn("users", "department", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := addColumn("users", "permissions_json", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := addColumn("users", "token_version", "INTEGER NOT NULL DEFAULT 1"); err != nil {
+		return err
+	}
+	if err := addColumn("users", "last_login_at", "DATETIME"); err != nil {
 		return err
 	}
 

@@ -661,7 +661,7 @@ export function NetworkTopologyPage({
               size="sm"
               isClearable
               data-testid="topo-search-input"
-              placeholder="搜索设备名 / IP / 机柜 / 端口 / 标签"
+              placeholder="搜索设备名 / IP / 机柜 / 标签"
               value={filter.searchQuery}
               onFocus={() => setSearchOpen(true)}
               onBlur={() => setTimeout(() => setSearchOpen(false), 180)}
@@ -969,7 +969,7 @@ export function NetworkTopologyPage({
               size="sm"
               isClearable
               data-testid="topo-multi-focus-search"
-              placeholder="搜索并勾选需要同屏查看的设备（如某套环境的几台服务器）"
+              placeholder="搜索并勾选设备"
               value={multiFocusQuery}
               onValueChange={setMultiFocusQuery}
               startContent={<Search className="w-3.5 h-3.5 text-slate-400" />}
@@ -1120,7 +1120,7 @@ export function NetworkTopologyPage({
               size="sm"
               aria-label="路径起点"
               data-testid="topo-path-source"
-              placeholder="选择起点节点"
+              placeholder="选择起点"
               selectedKeys={
                 pathSourceKey && selectableVisibleNodes.some((n) => n.key === pathSourceKey)
                   ? [pathSourceKey]
@@ -1156,7 +1156,7 @@ export function NetworkTopologyPage({
               size="sm"
               aria-label="路径终点"
               data-testid="topo-path-target"
-              placeholder="选择终点节点"
+              placeholder="选择终点"
               selectedKeys={
                 pathTargetKey && selectableVisibleNodes.some((n) => n.key === pathTargetKey)
                   ? [pathTargetKey]

@@ -345,10 +345,10 @@ function NetworkTopoCanvasInner({
   const hlNodes = highlightedNodeKeys ?? EMPTY_STRING_SET;
   const hlLinks = highlightedLinkIds ?? EMPTY_NUMBER_SET;
 
-  // 限制平移边界在拓扑包围盒四周合理余量内，防止缩到最小时画布漂移消失
+  // 限制平移边界在拓扑包围盒四周合理余量内，防止画布无限滑动与漂移
   const translateExtent = useMemo<[[number, number], [number, number]]>(() => {
     const b = layout.bounds;
-    const pad = 800;
+    const pad = 260;
     return [
       [b.minX - pad, b.minY - pad],
       [b.maxX + pad, b.maxY + pad],
@@ -549,6 +549,7 @@ function NetworkTopoCanvasInner({
         minZoom={0.3}
         maxZoom={2.5}
         translateExtent={translateExtent}
+        onlyRenderVisibleElements={true}
         proOptions={{ hideAttribution: true }}
         onNodeClick={(_e, node) => {
           if (node.type === 'device') {

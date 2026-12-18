@@ -342,7 +342,7 @@ export function AuditLogsPage() {
           <Input
             size="sm"
             isClearable
-            placeholder="搜索操作人 / 行为 / 目标对象 / 客户端 IP / 变更明细"
+            placeholder="搜索操作人 / 行为 / 目标对象 / IP"
             value={keyword}
             onValueChange={(val) => {
               setKeyword(val);

@@ -151,7 +151,6 @@ export function CardAddModal({
             <Input
               size="sm"
               label="网卡名称"
-              placeholder="如 NIC1 / enp94s0 / GE"
               value={name}
               onValueChange={setName}
               classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
@@ -264,7 +263,6 @@ export function CardAddModal({
           <Input
             size="sm"
             label="备注"
-            placeholder="选填"
             value={note}
             onValueChange={setNote}
             classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}

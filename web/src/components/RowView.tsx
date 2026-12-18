@@ -22,6 +22,7 @@ const RAIL_W = 26; // 左侧 U 编号轨宽
 interface Props {
   row: RoomRow;
   userRole: Role;
+  canEditTopology?: boolean;
   highlightRackId?: number | null;
   onBack: () => void;
   onOpenRack: (rack: Rack, deviceId?: number) => void;
@@ -117,17 +118,35 @@ function RackElevationCard({
     );
   }
 
+  const isCritical = rack.health_state === 'critical';
+  const isWarning = rack.health_state === 'warning';
+  const alarmClass = isCritical
+    ? 'rack-alarm-critical'
+    : isWarning
+    ? 'rack-alarm-warning'
+    : '';
+
   return (
     <div
       data-rack={rack.code}
       data-rack-id={rack.id}
-      className={`shrink-0 w-[248px] rounded-xl border bg-slate-900/80 overflow-hidden transition-all hover:-translate-y-1 hover:shadow-xl hover:shadow-sky-950/50 cursor-pointer ${
-        highlight ? 'border-sky-400 rack-highlight' : 'border-slate-700/80 hover:border-sky-500/60'
+      className={`shrink-0 w-[248px] rounded-xl border bg-slate-900/80 overflow-hidden transition-all hover:-translate-y-1 cursor-pointer ${
+        highlight
+          ? 'border-sky-400 rack-highlight'
+          : alarmClass || 'border-slate-700/80 hover:border-sky-500/60 hover:shadow-xl hover:shadow-sky-950/50'
       }`}
       onClick={() => onOpen(rack)}
     >
       {/* 卡片头 */}
-      <div className="px-3 py-2.5 border-b border-slate-800 bg-gradient-to-r from-slate-800/80 to-slate-900/40">
+      <div
+        className={`px-3 py-2.5 border-b ${
+          isCritical
+            ? 'border-red-500/40 bg-gradient-to-r from-red-950/50 to-slate-900/40'
+            : isWarning
+            ? 'border-amber-500/35 bg-gradient-to-r from-amber-950/40 to-slate-900/40'
+            : 'border-slate-800 bg-gradient-to-r from-slate-800/80 to-slate-900/40'
+        }`}
+      >
         <div className="flex items-center justify-between">
           <span className="font-mono text-base font-bold text-sky-300">{rack.code}</span>
           <div className="flex items-center gap-1.5">
@@ -204,7 +223,8 @@ function RackElevationCard({
   );
 }
 
-export function RowView({ row, userRole, highlightRackId, onBack, onOpenRack, onRefresh, onToast }: Props) {
+export function RowView({ row, userRole, canEditTopology, highlightRackId, onBack, onOpenRack, onRefresh, onToast }: Props) {
+  const canEdit = canEditTopology ?? userRole === 'admin';
   const [deleteTarget, setDeleteTarget] = useState<Rack | null>(null);
   const [deleting, setDeleting] = useState(false);
   const racks = [...(row.racks || [])].sort(
@@ -270,7 +290,7 @@ export function RowView({ row, userRole, highlightRackId, onBack, onOpenRack, on
           {alerts > 0 && (
             <Chip size="sm" variant="flat" color="warning" className="text-[11px]">{alerts} 条告警</Chip>
           )}
-          {userRole === 'admin' && (
+          {canEdit && (
             <Button size="sm" color="primary" variant="flat" className="text-xs" startContent={<Plus className="w-3.5 h-3.5" />} onPress={addRack}>
               添加机柜
             </Button>
@@ -286,13 +306,13 @@ export function RowView({ row, userRole, highlightRackId, onBack, onOpenRack, on
               key={rack.id}
               rack={rack}
               highlight={rack.id === highlightRackId}
-              canDelete={userRole === 'admin'}
+              canDelete={canEdit}
               onOpen={onOpenRack}
               onDelete={requestDeleteRack}
             />
           ))}
           {racks.length === 0 && (
-            <div className="text-sm text-slate-500 py-12">该机排暂无机柜{userRole === 'admin' ? '，点击右上角「添加机柜」开始部署' : ''}</div>
+            <div className="text-sm text-slate-500 py-12">该机排暂无机柜{canEdit ? '，点击右上角「添加机柜」开始部署' : ''}</div>
           )}
         </div>
       </div>

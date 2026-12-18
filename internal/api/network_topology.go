@@ -90,7 +90,7 @@ func (s *Server) handleNetworkTopology(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleNetworkTopologyLayout(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodPut:
-		if !s.requireAdmin(w, r) {
+		if !s.requirePerm(w, r, model.PermTopologyWrite) {
 			return
 		}
 		var req model.NetworkTopologyLayoutSaveRequest
@@ -112,7 +112,7 @@ func (s *Server) handleNetworkTopologyLayout(w http.ResponseWriter, r *http.Requ
 			"saved":   saved,
 		})
 	case http.MethodDelete:
-		if !s.requireAdmin(w, r) {
+		if !s.requirePerm(w, r, model.PermTopologyWrite) {
 			return
 		}
 		layoutMode := strings.TrimSpace(r.URL.Query().Get("layout_mode"))

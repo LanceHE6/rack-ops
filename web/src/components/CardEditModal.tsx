@@ -151,7 +151,6 @@ export function CardEditModal({
           <Input
             size="sm"
             label="网卡型号 / 驱动标签"
-            placeholder="例如 Intel X710-DA2 / Mellanox CX-5"
             value={adapter}
             onValueChange={setAdapter}
             classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}

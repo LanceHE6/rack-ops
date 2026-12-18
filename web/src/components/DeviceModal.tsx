@@ -16,14 +16,14 @@ import {
   AutocompleteItem,
   Switch,
 } from '@heroui/react';
-import { Device, DeviceType, Rack, RoomRow, Tag } from '../types';
+import { Device, DeviceType, Rack, RoomRow, Tag, VerifyConnectionResult } from '../types';
 import {
   SERVER_REAR_LAYOUT_OPTIONS,
   STORAGE_REAR_LAYOUT_OPTIONS,
   resolveServerRearLayout,
 } from '../three/serverLayouts';
 import { api } from '../api/client';
-import { Eye, EyeOff, Grid2x2, Tag as TagIcon } from 'lucide-react';
+import { Eye, EyeOff, Grid2x2, Tag as TagIcon, CheckCircle2, XCircle, PlugZap } from 'lucide-react';
 import { ConfirmDialog } from './ConfirmDialog';
 
 // 按设备类型给出品牌候选，型号候选再按品牌过滤；两者都允许手动输入
@@ -133,8 +133,16 @@ export function DeviceModal({
   const spBTouchedRef = useRef(false);
   const bmcTouchedRef = useRef(false);
 
+  // 连接校验状态（SSH / SP-2 / BMC）
+  const [verifyingTarget, setVerifyingTarget] = useState<'ssh' | 'sp2' | 'bmc' | null>(null);
+  const [verifyResults, setVerifyResults] = useState<
+    Partial<Record<'ssh' | 'sp2' | 'bmc', VerifyConnectionResult>>
+  >({});
+
   useEffect(() => {
     setCrossRackConfirmOpen(false);
+    setVerifyingTarget(null);
+    setVerifyResults({});
     if (editingDevice) {
       setSelectedRackId(editingDevice.rack_id || rackId);
       setStartU(editingDevice.start_u);
@@ -505,7 +513,7 @@ export function DeviceModal({
                   inputValue={vendor}
                   onInputChange={setVendor}
                   isDisabled={!type}
-                  placeholder={type ? '选择或手动输入品牌' : '请先选择设备类型'}
+                  placeholder={type ? '选择或输入品牌' : '请先选择设备类型'}
                   classNames={{ base: 'bg-slate-800/70 rounded-medium' }}
                 >
                   {(item) => {
@@ -522,7 +530,7 @@ export function DeviceModal({
                     items={modelOptions}
                     inputValue={model}
                     onInputChange={setModel}
-                    placeholder={modelOptions.length ? '选择或手动输入型号' : '手动输入型号'}
+                    placeholder={modelOptions.length ? '选择或输入型号' : '输入型号'}
                     classNames={{ base: 'bg-slate-800/70 rounded-medium' }}
                   >
                     {(item) => {
@@ -655,7 +663,6 @@ export function DeviceModal({
 
                 <Input
                   label="设备名称"
-                  placeholder="如: App-Server-01"
                   size="sm"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -665,7 +672,6 @@ export function DeviceModal({
 
                 <Input
                   label="主机名 (Hostname)"
-                  placeholder="如: k8s-worker-01"
                   size="sm"
                   value={hostname}
                   onChange={(e) => setHostname(e.target.value)}
@@ -690,7 +696,6 @@ export function DeviceModal({
 
                 <Input
                   label="使用人 (Owner)"
-                  placeholder="默认为空，可填写负责人"
                   size="sm"
                   value={owner}
                   onChange={(e) => setOwner(e.target.value)}
@@ -746,15 +751,50 @@ export function DeviceModal({
             <Tab key="network" title={type === 'storage' ? '双控 SP 网络与管理配置' : '网络与带外管理配置'}>
               <div className="space-y-4 mt-3">
                 <div className="p-3 rounded-lg border border-slate-800 bg-slate-950/50">
-                  <span className="text-xs font-semibold text-sky-400 block mb-2">
-                    {type === 'storage'
-                      ? 'SP-1（控制器 1）管理 IP 与终端通道'
-                      : '业务 / 管理口 SSH 通道'}
-                  </span>
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <span className="text-xs font-semibold text-sky-400">
+                      {type === 'storage'
+                        ? 'SP-1（控制器 1）管理 IP 与终端通道'
+                        : '业务 / 管理口 SSH 通道'}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="flat"
+                      className="h-6 text-[11px] bg-slate-800 text-sky-300 px-2.5 min-w-0"
+                      isLoading={verifyingTarget === 'ssh'}
+                      isDisabled={verifyingTarget !== null && verifyingTarget !== 'ssh'}
+                      startContent={verifyingTarget !== 'ssh' ? <PlugZap className="w-3 h-3" /> : undefined}
+                      onPress={async () => {
+                        setVerifyingTarget('ssh');
+                        try {
+                          const res = await api.verifyDeviceConnection({
+                            target: 'ssh',
+                            device_id: editingDevice?.id,
+                            ip: mgmtIP.trim(),
+                            port: sshPort,
+                            protocol: terminalProtocol,
+                            user: sshUser.trim(),
+                            auth_type: sshAuthType,
+                            secret: sshSecret,
+                            use_saved_secret: Boolean(editingDevice && !credSecretsLoaded && !sshTouchedRef.current),
+                          });
+                          setVerifyResults((prev) => ({ ...prev, ssh: res }));
+                        } catch (err: any) {
+                          setVerifyResults((prev) => ({
+                            ...prev,
+                            ssh: { ok: false, message: err?.message || '校验请求失败', latency_ms: 0 },
+                          }));
+                        } finally {
+                          setVerifyingTarget(null);
+                        }
+                      }}
+                    >
+                      校验连接
+                    </Button>
+                  </div>
                   <div className="grid grid-cols-2 gap-3">
                     <Input
                       label={type === 'storage' ? 'SP-1 管理 IP' : '管理口 IP'}
-                      placeholder={type === 'storage' ? '172.20.1.11' : '192.168.1.100'}
                       size="sm"
                       value={mgmtIP}
                       onChange={(e) => setMgmtIP(e.target.value)}
@@ -797,7 +837,7 @@ export function DeviceModal({
                       placeholder={
                         editingDevice && !credSecretsLoaded
                           ? '正在加载原密码...'
-                          : '输入密码（留空表示不设置）'
+                          : undefined
                       }
                       size="sm"
                       value={sshSecret}
@@ -819,6 +859,27 @@ export function DeviceModal({
                       classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
                     />
                   </div>
+                  {verifyResults.ssh && (
+                    <div
+                      className={`mt-2 flex items-center gap-1.5 px-2.5 py-1.5 rounded border text-[11px] ${
+                        verifyResults.ssh.ok
+                          ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300'
+                          : 'bg-red-500/10 border-red-500/35 text-red-300'
+                      }`}
+                    >
+                      {verifyResults.ssh.ok ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      ) : (
+                        <XCircle className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span className="flex-1 break-all">{verifyResults.ssh.message}</span>
+                      {verifyResults.ssh.latency_ms > 0 && (
+                        <span className="font-mono text-[10px] opacity-75 shrink-0">
+                          {verifyResults.ssh.latency_ms}ms
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {type === 'storage' && (
@@ -827,18 +888,55 @@ export function DeviceModal({
                       <span className="text-xs font-semibold text-amber-400">
                         SP-2（控制器 2）管理 IP 与终端通道
                       </span>
-                      <Switch
-                        size="sm"
-                        isSelected={spBReuseCreds}
-                        onValueChange={setSpBReuseCreds}
-                      >
-                        <span className="text-[11px] text-slate-300">复用 SP-1 账号与密码</span>
-                      </Switch>
+                      <div className="flex items-center gap-2">
+                        <Switch
+                          size="sm"
+                          isSelected={spBReuseCreds}
+                          onValueChange={setSpBReuseCreds}
+                        >
+                          <span className="text-[11px] text-slate-300">复用 SP-1 账号与密码</span>
+                        </Switch>
+                        <Button
+                          size="sm"
+                          variant="flat"
+                          className="h-6 text-[11px] bg-slate-800 text-amber-300 px-2.5 min-w-0"
+                          isLoading={verifyingTarget === 'sp2'}
+                          isDisabled={verifyingTarget !== null && verifyingTarget !== 'sp2'}
+                          startContent={verifyingTarget !== 'sp2' ? <PlugZap className="w-3 h-3" /> : undefined}
+                          onPress={async () => {
+                            setVerifyingTarget('sp2');
+                            try {
+                              const res = await api.verifyDeviceConnection({
+                                target: 'sp2',
+                                device_id: editingDevice?.id,
+                                ip: spBIP.trim(),
+                                port: spBReuseCreds ? sshPort : spBSSHPort,
+                                protocol: terminalProtocol,
+                                user: (spBReuseCreds ? sshUser : spBSSHUser || sshUser).trim(),
+                                auth_type: sshAuthType,
+                                secret: spBReuseCreds ? sshSecret : spBSSHSecret || sshSecret,
+                                use_saved_secret: Boolean(
+                                  editingDevice && !credSecretsLoaded && !spBTouchedRef.current
+                                ),
+                              });
+                              setVerifyResults((prev) => ({ ...prev, sp2: res }));
+                            } catch (err: any) {
+                              setVerifyResults((prev) => ({
+                                ...prev,
+                                sp2: { ok: false, message: err?.message || '校验请求失败', latency_ms: 0 },
+                              }));
+                            } finally {
+                              setVerifyingTarget(null);
+                            }
+                          }}
+                        >
+                          校验连接
+                        </Button>
+                      </div>
                     </div>
                     <div className="grid grid-cols-2 gap-3">
                       <Input
                         label="SP-2 管理 IP"
-                        placeholder="172.20.1.12"
                         size="sm"
                         value={spBIP}
                         onChange={(e) => setSpBIP(e.target.value)}
@@ -861,7 +959,6 @@ export function DeviceModal({
                           <Input
                             label="SP-2 用户名"
                             size="sm"
-                            placeholder={sshUser || 'root'}
                             value={spBSSHUser}
                             onChange={(e) => setSpBSSHUser(e.target.value)}
                             classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
@@ -872,7 +969,7 @@ export function DeviceModal({
                             placeholder={
                               editingDevice && !credSecretsLoaded
                                 ? '正在加载原密码...'
-                                : '留空则回退复用 SP-1 密码'
+                                : undefined
                             }
                             size="sm"
                             value={spBSSHSecret}
@@ -903,18 +1000,75 @@ export function DeviceModal({
                     <p className="text-[11px] text-slate-500 mt-2">
                       提示：SAN 存储同步网卡/MAC 时会自动同时连接 SP-1 与 SP-2，采集并区分两组控制器网口。
                     </p>
+                    {verifyResults.sp2 && (
+                      <div
+                        className={`mt-2 flex items-center gap-1.5 px-2.5 py-1.5 rounded border text-[11px] ${
+                          verifyResults.sp2.ok
+                            ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300'
+                            : 'bg-red-500/10 border-red-500/35 text-red-300'
+                        }`}
+                      >
+                        {verifyResults.sp2.ok ? (
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        ) : (
+                          <XCircle className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span className="flex-1 break-all">{verifyResults.sp2.message}</span>
+                        {verifyResults.sp2.latency_ms > 0 && (
+                          <span className="font-mono text-[10px] opacity-75 shrink-0">
+                            {verifyResults.sp2.latency_ms}ms
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
 
                 {type !== 'storage' && (
                   <div className="p-3 rounded-lg border border-slate-800 bg-slate-950/50">
-                    <span className="text-xs font-semibold text-amber-400 block mb-2">
-                      BMC / IPMI 带外管理通道
-                    </span>
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <span className="text-xs font-semibold text-amber-400">
+                        BMC / IPMI 带外管理通道
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="flat"
+                        className="h-6 text-[11px] bg-slate-800 text-amber-300 px-2.5 min-w-0"
+                        isLoading={verifyingTarget === 'bmc'}
+                        isDisabled={verifyingTarget !== null && verifyingTarget !== 'bmc'}
+                        startContent={verifyingTarget !== 'bmc' ? <PlugZap className="w-3 h-3" /> : undefined}
+                        onPress={async () => {
+                          setVerifyingTarget('bmc');
+                          try {
+                            const res = await api.verifyDeviceConnection({
+                              target: 'bmc',
+                              device_id: editingDevice?.id,
+                              ip: bmcIP.trim(),
+                              port: bmcPort,
+                              protocol: bmcProtocol,
+                              user: bmcUser.trim(),
+                              secret: bmcPassword,
+                              use_saved_secret: Boolean(
+                                editingDevice && !credSecretsLoaded && !bmcTouchedRef.current
+                              ),
+                            });
+                            setVerifyResults((prev) => ({ ...prev, bmc: res }));
+                          } catch (err: any) {
+                            setVerifyResults((prev) => ({
+                              ...prev,
+                              bmc: { ok: false, message: err?.message || '校验请求失败', latency_ms: 0 },
+                            }));
+                          } finally {
+                            setVerifyingTarget(null);
+                          }
+                        }}
+                      >
+                        校验连接
+                      </Button>
+                    </div>
                     <div className="grid grid-cols-3 gap-3 mb-3">
                       <Input
                         label="BMC / IPMI IP"
-                        placeholder="172.16.1.100"
                         size="sm"
                         value={bmcIP}
                         onChange={(e) => setBmcIP(e.target.value)}
@@ -954,7 +1108,7 @@ export function DeviceModal({
                         placeholder={
                           editingDevice && !credSecretsLoaded
                             ? '正在加载原密码...'
-                            : '输入 BMC 密码（留空表示不设置）'
+                            : undefined
                         }
                         size="sm"
                         value={bmcPassword}
@@ -976,6 +1130,27 @@ export function DeviceModal({
                         classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
                       />
                     </div>
+                    {verifyResults.bmc && (
+                      <div
+                        className={`mt-2 flex items-center gap-1.5 px-2.5 py-1.5 rounded border text-[11px] ${
+                          verifyResults.bmc.ok
+                            ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300'
+                            : 'bg-red-500/10 border-red-500/35 text-red-300'
+                        }`}
+                      >
+                        {verifyResults.bmc.ok ? (
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        ) : (
+                          <XCircle className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span className="flex-1 break-all">{verifyResults.bmc.message}</span>
+                        {verifyResults.bmc.latency_ms > 0 && (
+                          <span className="font-mono text-[10px] opacity-75 shrink-0">
+                            {verifyResults.bmc.latency_ms}ms
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

@@ -23,29 +23,75 @@ func NewRepository(db *sql.DB, secretKey []byte) *Repository {
 	}
 }
 
-// User methods
-func (r *Repository) GetUserByUsername(username string) (*model.User, error) {
-	row := r.db.QueryRow("SELECT id, username, password_hash, role, enabled, created_at, updated_at FROM users WHERE username = ?", username)
+// UserCreateOptions 创建用户扩展参数
+type UserCreateOptions struct {
+	Username          string
+	DisplayName       string
+	Department        string
+	Password          string
+	Role              model.Role
+	CustomPermissions []model.Permission // nil 表示沿用角色默认权限
+}
+
+// UserUpdateOptions 更新用户扩展参数
+type UserUpdateOptions struct {
+	DisplayName          *string
+	Department           *string
+	Role                 model.Role
+	Enabled              bool
+	NewPassword          string
+	UpdateCustomPerms    bool
+	CustomPermissions    []model.Permission // UpdateCustomPerms=true 且为 nil 表示恢复角色默认
+	OperatorUserID       int64              // 当前操作人 ID，用于防止自我禁用或自我降权
+}
+
+const userSelectCols = `id, username, display_name, department, password_hash, role, enabled, permissions_json, token_version, last_login_at, created_at, updated_at`
+
+func scanUser(scanner interface{ Scan(dest ...any) error }) (*model.User, error) {
 	u := &model.User{}
-	err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.Enabled, &u.CreatedAt, &u.UpdatedAt)
-	if err != nil {
+	var permsJSON string
+	var lastLogin sql.NullTime
+	if err := scanner.Scan(
+		&u.ID,
+		&u.Username,
+		&u.DisplayName,
+		&u.Department,
+		&u.PasswordHash,
+		&u.Role,
+		&u.Enabled,
+		&permsJSON,
+		&u.TokenVersion,
+		&lastLogin,
+		&u.CreatedAt,
+		&u.UpdatedAt,
+	); err != nil {
 		return nil, err
 	}
+	if lastLogin.Valid {
+		t := lastLogin.Time
+		u.LastLoginAt = &t
+	}
+	if u.TokenVersion <= 0 {
+		u.TokenVersion = 1
+	}
+	u.CustomPermissions = model.ParsePermissionsJSON(permsJSON)
+	u.HydratePermissions()
 	return u, nil
+}
+
+// User methods
+func (r *Repository) GetUserByUsername(username string) (*model.User, error) {
+	row := r.db.QueryRow("SELECT "+userSelectCols+" FROM users WHERE username = ?", username)
+	return scanUser(row)
 }
 
 func (r *Repository) GetUserByID(id int64) (*model.User, error) {
-	row := r.db.QueryRow("SELECT id, username, password_hash, role, enabled, created_at, updated_at FROM users WHERE id = ?", id)
-	u := &model.User{}
-	err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.Enabled, &u.CreatedAt, &u.UpdatedAt)
-	if err != nil {
-		return nil, err
-	}
-	return u, nil
+	row := r.db.QueryRow("SELECT "+userSelectCols+" FROM users WHERE id = ?", id)
+	return scanUser(row)
 }
 
 func (r *Repository) ListUsers() ([]*model.User, error) {
-	rows, err := r.db.Query("SELECT id, username, role, enabled, created_at, updated_at FROM users ORDER BY id ASC")
+	rows, err := r.db.Query("SELECT " + userSelectCols + " FROM users ORDER BY id ASC")
 	if err != nil {
 		return nil, err
 	}
@@ -53,50 +99,230 @@ func (r *Repository) ListUsers() ([]*model.User, error) {
 
 	var users []*model.User
 	for rows.Next() {
-		u := &model.User{}
-		if err := rows.Scan(&u.ID, &u.Username, &u.Role, &u.Enabled, &u.CreatedAt, &u.UpdatedAt); err != nil {
+		u, err := scanUser(rows)
+		if err != nil {
 			return nil, err
 		}
 		users = append(users, u)
+	}
+	if users == nil {
+		users = []*model.User{}
 	}
 	return users, nil
 }
 
 func (r *Repository) CreateUser(username, password string, role model.Role) (*model.User, error) {
-	hash, err := crypto.HashPassword(password)
+	return r.CreateUserWithOptions(UserCreateOptions{
+		Username: username,
+		Password: password,
+		Role:     role,
+	})
+}
+
+func (r *Repository) CreateUserWithOptions(opts UserCreateOptions) (*model.User, error) {
+	username := strings.TrimSpace(opts.Username)
+	if username == "" {
+		return nil, errors.New("用户名不能为空")
+	}
+	if len(opts.Password) < 6 {
+		return nil, errors.New("密码长度不能少于 6 位")
+	}
+	role := opts.Role
+	if role == "" {
+		role = model.RoleViewer
+	}
+	if !model.IsValidRole(role) {
+		return nil, fmt.Errorf("无效的角色类型: %s", role)
+	}
+	hash, err := crypto.HashPassword(opts.Password)
 	if err != nil {
 		return nil, err
 	}
+	permsJSON := ""
+	if opts.CustomPermissions != nil {
+		permsJSON = model.MarshalPermissionsJSON(opts.CustomPermissions)
+	}
 	now := time.Now()
-	res, err := r.db.Exec("INSERT INTO users (username, password_hash, role, enabled, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?)",
-		username, hash, role, now, now)
+	res, err := r.db.Exec(
+		"INSERT INTO users (username, display_name, department, password_hash, role, enabled, permissions_json, token_version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?, 1, ?, ?)",
+		username, strings.TrimSpace(opts.DisplayName), strings.TrimSpace(opts.Department), hash, role, permsJSON, now, now,
+	)
 	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+			return nil, errors.New("用户名已存在")
+		}
 		return nil, err
 	}
 	id, _ := res.LastInsertId()
-	return &model.User{
-		ID:        id,
-		Username:  username,
-		Role:      role,
-		Enabled:   true,
-		CreatedAt: now,
-		UpdatedAt: now,
-	}, nil
+	return r.GetUserByID(id)
 }
 
 func (r *Repository) UpdateUser(id int64, role model.Role, enabled bool, newPassword string) error {
-	now := time.Now()
-	if newPassword != "" {
-		hash, err := crypto.HashPassword(newPassword)
-		if err != nil {
-			return err
-		}
-		_, err = r.db.Exec("UPDATE users SET role = ?, enabled = ?, password_hash = ?, updated_at = ? WHERE id = ?",
-			role, enabled, hash, now, id)
-		return err
+	_, err := r.UpdateUserWithOptions(id, UserUpdateOptions{
+		Role:        role,
+		Enabled:     enabled,
+		NewPassword: newPassword,
+	})
+	return err
+}
+
+func (r *Repository) UpdateUserWithOptions(id int64, opts UserUpdateOptions) (*model.User, error) {
+	existing, err := r.GetUserByID(id)
+	if err != nil {
+		return nil, errors.New("用户不存在")
 	}
-	_, err := r.db.Exec("UPDATE users SET role = ?, enabled = ?, updated_at = ? WHERE id = ?",
-		role, enabled, now, id)
+	role := opts.Role
+	if role == "" {
+		role = existing.Role
+	}
+	if !model.IsValidRole(role) {
+		return nil, fmt.Errorf("无效的角色类型: %s", role)
+	}
+	if opts.NewPassword != "" && len(opts.NewPassword) < 6 {
+		return nil, errors.New("新密码长度不能少于 6 位")
+	}
+
+	// 保护规则 1：默认 admin 账号不可禁用、不可降级
+	if existing.Username == "admin" {
+		if !opts.Enabled {
+			return nil, errors.New("默认系统管理员账号 admin 不能被禁用")
+		}
+		if role != model.RoleAdmin {
+			return nil, errors.New("默认系统管理员账号 admin 不能修改角色")
+		}
+	}
+
+	// 保护规则 2：防止操作人禁用自己或移除自己的用户管理权限
+	if opts.OperatorUserID > 0 && opts.OperatorUserID == id {
+		if !opts.Enabled {
+			return nil, errors.New("不能禁用当前登录账号")
+		}
+		if role != model.RoleAdmin && (!opts.UpdateCustomPerms || !containsPerm(opts.CustomPermissions, model.PermUserManage)) {
+			// 允许继续拥有 user:manage 的情况下才可变更；否则拒绝自锁
+			nextCandidate := *existing
+			nextCandidate.Role = role
+			if opts.UpdateCustomPerms {
+				nextCandidate.CustomPermissions = opts.CustomPermissions
+			}
+			if !nextCandidate.HasPermission(model.PermUserManage) {
+				return nil, errors.New("不能移除当前登录账号的用户管理权限")
+			}
+		}
+	}
+
+	// 保护规则 3：至少保留一名启用状态的系统管理员
+	wasEnabledAdmin := existing.Role == model.RoleAdmin && existing.Enabled
+	willBeEnabledAdmin := role == model.RoleAdmin && opts.Enabled
+	if wasEnabledAdmin && !willBeEnabledAdmin {
+		var count int
+		if err := r.db.QueryRow("SELECT COUNT(*) FROM users WHERE role = 'admin' AND enabled = 1").Scan(&count); err != nil {
+			return nil, err
+		}
+		if count <= 1 {
+			return nil, errors.New("至少需保留一名启用状态的系统管理员")
+		}
+	}
+
+	displayName := existing.DisplayName
+	if opts.DisplayName != nil {
+		displayName = strings.TrimSpace(*opts.DisplayName)
+	}
+	department := existing.Department
+	if opts.Department != nil {
+		department = strings.TrimSpace(*opts.Department)
+	}
+
+	permsJSON := model.MarshalPermissionsJSON(existing.CustomPermissions)
+	permsChanged := false
+	if opts.UpdateCustomPerms {
+		nextJSON := ""
+		if existing.Username != "admin" && opts.CustomPermissions != nil {
+			nextJSON = model.MarshalPermissionsJSON(opts.CustomPermissions)
+		}
+		if nextJSON != permsJSON {
+			permsChanged = true
+			permsJSON = nextJSON
+		}
+	}
+
+	// 改密、禁用、变更角色或变更自定义权限时自动递增 token_version 使旧会话失效
+	bumpTokenVersion := opts.NewPassword != "" || !opts.Enabled || role != existing.Role || permsChanged
+	nextTokenVersion := existing.TokenVersion
+	if bumpTokenVersion {
+		nextTokenVersion++
+	}
+
+	now := time.Now()
+	if opts.NewPassword != "" {
+		hash, err := crypto.HashPassword(opts.NewPassword)
+		if err != nil {
+			return nil, err
+		}
+		_, err = r.db.Exec(
+			"UPDATE users SET display_name = ?, department = ?, role = ?, enabled = ?, permissions_json = ?, password_hash = ?, token_version = ?, updated_at = ? WHERE id = ?",
+			displayName, department, role, opts.Enabled, permsJSON, hash, nextTokenVersion, now, id,
+		)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		_, err = r.db.Exec(
+			"UPDATE users SET display_name = ?, department = ?, role = ?, enabled = ?, permissions_json = ?, token_version = ?, updated_at = ? WHERE id = ?",
+			displayName, department, role, opts.Enabled, permsJSON, nextTokenVersion, now, id,
+		)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return r.GetUserByID(id)
+}
+
+func containsPerm(perms []model.Permission, target model.Permission) bool {
+	for _, p := range perms {
+		if p == target {
+			return true
+		}
+	}
+	return false
+}
+
+// ChangeUserPassword 用户自助改密，同时递增 token_version 使其他设备旧会话失效
+func (r *Repository) ChangeUserPassword(id int64, newPassword string) (*model.User, error) {
+	if len(newPassword) < 6 {
+		return nil, errors.New("新密码长度不能少于 6 位")
+	}
+	hash, err := crypto.HashPassword(newPassword)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	_, err = r.db.Exec(
+		"UPDATE users SET password_hash = ?, token_version = token_version + 1, updated_at = ? WHERE id = ?",
+		hash, now, id,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return r.GetUserByID(id)
+}
+
+// ForceLogoutUser 递增 token_version 强制使目标用户所有现有会话立即失效
+func (r *Repository) ForceLogoutUser(id int64) (*model.User, error) {
+	now := time.Now()
+	res, err := r.db.Exec("UPDATE users SET token_version = token_version + 1, updated_at = ? WHERE id = ?", now, id)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, errors.New("用户不存在")
+	}
+	return r.GetUserByID(id)
+}
+
+// TouchUserLastLogin 更新用户最后登录时间
+func (r *Repository) TouchUserLastLogin(id int64) error {
+	now := time.Now()
+	_, err := r.db.Exec("UPDATE users SET last_login_at = ? WHERE id = ?", now, id)
 	return err
 }
 
@@ -850,8 +1076,8 @@ func (r *Repository) UpdateTelemetry(t *model.DeviceTelemetry) error {
 			device_id, online_status, power_state, health_status, max_temp_c, inlet_temp_c,
 			cpu_model, cpu_count, memory_gb, disk_count, disk_health_summary,
 			firmware_version, os_info, raw_sensors_json, last_collected_at, last_error,
-			disk_details_json, temps_json
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			disk_details_json, temps_json, mcloud_version
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(device_id) DO UPDATE SET
 			online_status = excluded.online_status,
 			power_state = excluded.power_state,
@@ -869,11 +1095,12 @@ func (r *Repository) UpdateTelemetry(t *model.DeviceTelemetry) error {
 			last_collected_at = excluded.last_collected_at,
 			last_error = excluded.last_error,
 			disk_details_json = excluded.disk_details_json,
-			temps_json = excluded.temps_json`,
+			temps_json = excluded.temps_json,
+			mcloud_version = CASE WHEN excluded.mcloud_version <> '' THEN excluded.mcloud_version ELSE device_telemetry.mcloud_version END`,
 		t.DeviceID, t.OnlineStatus, t.PowerState, t.HealthStatus, t.MaxTempC, t.InletTempC,
 		t.CPUModel, t.CPUCount, t.MemoryGB, t.DiskCount, t.DiskHealthSummary,
 		t.FirmwareVersion, t.OSInfo, t.RawSensorsJSON, now, t.LastError,
-		disksJSON, tempsJSON)
+		disksJSON, tempsJSON, t.MCloudVersion)
 	return err
 }
 

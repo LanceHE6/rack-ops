@@ -8,18 +8,26 @@ import (
 type Role string
 
 const (
-	RoleAdmin  Role = "admin"
-	RoleViewer Role = "viewer"
+	RoleAdmin    Role = "admin"
+	RoleOperator Role = "operator"
+	RoleViewer   Role = "viewer"
 )
 
 type User struct {
-	ID           int64     `json:"id"`
-	Username     string    `json:"username"`
-	PasswordHash string    `json:"-"`
-	Role         Role      `json:"role"`
-	Enabled      bool      `json:"enabled"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	ID                   int64        `json:"id"`
+	Username             string       `json:"username"`
+	DisplayName          string       `json:"display_name"`
+	Department           string       `json:"department"`
+	PasswordHash         string       `json:"-"`
+	Role                 Role         `json:"role"`
+	Enabled              bool         `json:"enabled"`
+	TokenVersion         int64        `json:"-"`
+	CustomPermissions    []Permission `json:"custom_permissions,omitempty"`
+	Permissions          []Permission `json:"permissions"`
+	HasCustomPermissions bool         `json:"has_custom_permissions"`
+	LastLoginAt          *time.Time   `json:"last_login_at,omitempty"`
+	CreatedAt            time.Time    `json:"created_at"`
+	UpdatedAt            time.Time    `json:"updated_at"`
 }
 
 type RoomRow struct {
@@ -167,9 +175,22 @@ type DeviceTelemetry struct {
 	DiskHealthSummary string        `json:"disk_health_summary"`
 	FirmwareVersion   string        `json:"firmware_version"`
 	OSInfo            string        `json:"os_info"`
+	MCloudVersion     string        `json:"mcloud_version,omitempty"`
 	RawSensorsJSON    string        `json:"raw_sensors_json,omitempty"`
 	LastCollectedAt   *time.Time    `json:"last_collected_at"`
 	LastError         string        `json:"last_error"`
+}
+
+// DeviceEnvironment 服务器基础软件与系统环境信息（详情页按需探测）
+type DeviceEnvironment struct {
+	DeviceID        int64      `json:"device_id"`
+	Architecture    string     `json:"architecture"`     // x86 / arm / N/A
+	OSVersion       string     `json:"os_version"`       // 系统版本 / N/A
+	DeployerVersion string     `json:"deployer_version"` // /etc/version / N/A
+	MCloudVersion   string     `json:"mcloud_version"`   // mcloud-bin status / N/A
+	MDBSVersion     string     `json:"mdbs_version"`     // rpm -q --qf '%{VERSION}\n' mdbs / N/A
+	ProbeNote       string     `json:"probe_note,omitempty"`
+	ProbedAt        *time.Time `json:"probed_at,omitempty"`
 }
 
 // DiskDetail 单块物理磁盘信息（优先来自 BMC 的存储控制器视图）

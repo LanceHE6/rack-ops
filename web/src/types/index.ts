@@ -1,11 +1,48 @@
-export type Role = 'admin' | 'viewer';
+export type Role = 'admin' | 'operator' | 'viewer';
+
+export type Permission =
+  | 'topology:write'
+  | 'device:write'
+  | 'device:credential'
+  | 'cabling:write'
+  | 'alert:manage'
+  | 'console:webssh'
+  | 'tag:write'
+  | 'audit:read'
+  | 'user:manage';
+
+export interface PermissionMeta {
+  code: Permission;
+  name: string;
+  group: string;
+  description: string;
+}
+
+export interface RoleMeta {
+  role: Role;
+  name: string;
+  description: string;
+  permissions: Permission[];
+}
+
+export interface RBACMeta {
+  roles: RoleMeta[];
+  permissions: PermissionMeta[];
+}
 
 export interface User {
   id: number;
   username: string;
+  display_name?: string;
+  department?: string;
   role: Role;
   enabled: boolean;
+  custom_permissions?: Permission[];
+  permissions?: Permission[];
+  has_custom_permissions?: boolean;
+  last_login_at?: string | null;
   created_at: string;
+  updated_at?: string;
 }
 
 export interface RoomRow {
@@ -108,8 +145,38 @@ export interface DeviceTelemetry {
   disk_health_summary: string;
   firmware_version: string;
   os_info: string;
+  mcloud_version?: string;
   last_collected_at?: string;
   last_error: string;
+}
+
+export interface VerifyConnectionRequest {
+  target: 'ssh' | 'sp2' | 'bmc';
+  device_id?: number;
+  ip: string;
+  port?: number;
+  protocol?: string;
+  user?: string;
+  auth_type?: string;
+  secret?: string;
+  use_saved_secret?: boolean;
+}
+
+export interface VerifyConnectionResult {
+  ok: boolean;
+  message: string;
+  latency_ms: number;
+}
+
+export interface DeviceEnvironment {
+  device_id: number;
+  architecture: string;
+  os_version: string;
+  deployer_version: string;
+  mcloud_version: string;
+  mdbs_version: string;
+  probe_note?: string;
+  probed_at?: string;
 }
 
 export interface DiskDetail {

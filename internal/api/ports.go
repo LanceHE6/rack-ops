@@ -22,7 +22,7 @@ func (s *Server) handleDevicePorts(w http.ResponseWriter, r *http.Request, devic
 		}
 		writeJSON(w, http.StatusOK, ports)
 	case http.MethodPost:
-		if !s.requireAdmin(w, r) {
+		if !s.requirePerm(w, r, model.PermCablingWrite) {
 			return
 		}
 		var req struct {
@@ -80,7 +80,7 @@ func (s *Server) handleDevicePorts(w http.ResponseWriter, r *http.Request, devic
 		writeJSON(w, http.StatusCreated, created)
 	case http.MethodPut:
 		// 批量更新已有网卡属性（或仅分配物理卡槽）
-		if !s.requireAdmin(w, r) {
+		if !s.requirePerm(w, r, model.PermCablingWrite) {
 			return
 		}
 		var req struct {
@@ -121,7 +121,7 @@ func (s *Server) handleDevicePorts(w http.ResponseWriter, r *http.Request, devic
 		writeJSON(w, http.StatusOK, map[string]any{"updated": n})
 	case http.MethodDelete:
 		// 删除整张网卡（按端口 id 批量）
-		if !s.requireAdmin(w, r) {
+		if !s.requirePerm(w, r, model.PermCablingWrite) {
 			return
 		}
 		var req struct {
@@ -153,7 +153,7 @@ func (s *Server) handlePortDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodPut:
-		if !s.requireAdmin(w, r) {
+		if !s.requirePerm(w, r, model.PermCablingWrite) {
 			return
 		}
 		var req struct {
@@ -180,7 +180,7 @@ func (s *Server) handlePortDetail(w http.ResponseWriter, r *http.Request) {
 		s.auditor.Log(r, "port_update", "port", portID, req.Name, req, "success")
 		writeJSON(w, http.StatusOK, map[string]string{"message": "端口已更新"})
 	case http.MethodDelete:
-		if !s.requireAdmin(w, r) {
+		if !s.requirePerm(w, r, model.PermCablingWrite) {
 			return
 		}
 		if err := s.repo.DeletePort(portID); err != nil {
@@ -297,7 +297,7 @@ func (s *Server) handleLinks(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, links)
 	case http.MethodPost:
-		if !s.requireAdmin(w, r) {
+		if !s.requirePerm(w, r, model.PermCablingWrite) {
 			return
 		}
 		var req linkReq
@@ -334,7 +334,7 @@ func (s *Server) handleLinkDetail(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, link)
 	case http.MethodPut:
-		if !s.requireAdmin(w, r) {
+		if !s.requirePerm(w, r, model.PermCablingWrite) {
 			return
 		}
 		var req linkReq
@@ -352,7 +352,7 @@ func (s *Server) handleLinkDetail(w http.ResponseWriter, r *http.Request) {
 		s.auditor.Log(r, "link_update", "link", linkID, "", req, "success")
 		writeJSON(w, http.StatusOK, map[string]string{"message": "链路已更新"})
 	case http.MethodDelete:
-		if !s.requireAdmin(w, r) {
+		if !s.requirePerm(w, r, model.PermCablingWrite) {
 			return
 		}
 		if err := s.repo.DeleteLink(linkID); err != nil {
@@ -372,7 +372,7 @@ func (s *Server) handleDiscoverLinks(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	if !s.requireAdmin(w, r) {
+	if !s.requirePerm(w, r, model.PermCablingWrite) {
 		return
 	}
 	var req struct {
@@ -401,7 +401,7 @@ func (s *Server) handleApplyDiscoveredLinks(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	if !s.requireAdmin(w, r) {
+	if !s.requirePerm(w, r, model.PermCablingWrite) {
 		return
 	}
 	var req struct {
@@ -436,7 +436,7 @@ func (s *Server) handleSyncPorts(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	if !s.requireAdmin(w, r) {
+	if !s.requirePerm(w, r, model.PermCablingWrite) {
 		return
 	}
 	var req struct {

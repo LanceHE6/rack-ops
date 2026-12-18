@@ -30,6 +30,7 @@ const FLOOR_MARGIN = 1.6;
 interface Props {
   rows: RoomRow[];
   userRole: Role;
+  canEditTopology?: boolean;
   editMode: boolean;
   highlightRackId: number | null;
   devicesByRack: Record<number, Device[]>;
@@ -135,6 +136,7 @@ import { useTheme } from '../useTheme';
 export function FloorPlan2D({
   rows,
   userRole,
+  canEditTopology,
   editMode,
   highlightRackId,
   devicesByRack,
@@ -169,6 +171,47 @@ export function FloorPlan2D({
   const bounds = computeFloorBounds(localRows);
   const worldW = (bounds.maxX - bounds.minX) * UNIT;
   const worldH = (bounds.maxY - bounds.minY) * UNIT;
+
+  // 限制画布平移与缩放后的偏移范围，防止无限滑动导致内容脱离视口
+  const clampOffset = (next: { x: number; y: number }, s: number, useRows?: RoomRow[]) => {
+    const el = containerRef.current;
+    if (!el) return next;
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 40 || rect.height < 40) return next;
+    const floor = computeFloorBounds(useRows || localRowsRef.current);
+    const w = (floor.maxX - floor.minX) * UNIT * s;
+    const h = (floor.maxY - floor.minY) * UNIT * s;
+    const pad = 120;
+    const minX = Math.min(rect.width - w - pad, pad);
+    const maxX = Math.max(rect.width - w - pad, pad);
+    const minY = Math.min(rect.height - h - pad, pad);
+    const maxY = Math.max(rect.height - h - pad, pad);
+    return {
+      x: clamp(next.x, minX, maxX),
+      y: clamp(next.y, minY, maxY),
+    };
+  };
+
+  const applyZoom = (factor: number) => {
+    const el = containerRef.current;
+    const old = scaleRef.current;
+    const next = clamp(old * factor, 0.3, 2.6);
+    if (!el) {
+      setScale(next);
+      return;
+    }
+    const rect = el.getBoundingClientRect();
+    const cx = rect.width / 2;
+    const cy = rect.height / 2;
+    const off = offsetRef.current;
+    setScale(next);
+    setOffset(
+      clampOffset(
+        { x: cx - ((cx - off.x) / old) * next, y: cy - ((cy - off.y) / old) * next },
+        next
+      )
+    );
+  };
 
   const fitView = (useRows?: RoomRow[]) => {
     const el = containerRef.current;
@@ -213,6 +256,8 @@ export function FloorPlan2D({
       if (!fittedRef.current && localRowsRef.current.length > 0 && el.getBoundingClientRect().height > 80) {
         fittedRef.current = true;
         fitView();
+      } else if (fittedRef.current) {
+        setOffset((prev) => clampOffset(prev, scaleRef.current));
       }
     });
     ro.observe(el);
@@ -233,7 +278,12 @@ export function FloorPlan2D({
       const next = clamp(old * (e.deltaY < 0 ? 1.12 : 0.89), 0.3, 2.6);
       const off = offsetRef.current;
       setScale(next);
-      setOffset({ x: cx - ((cx - off.x) / old) * next, y: cy - ((cy - off.y) / old) * next });
+      setOffset(
+        clampOffset(
+          { x: cx - ((cx - off.x) / old) * next, y: cy - ((cy - off.y) / old) * next },
+          next
+        )
+      );
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
@@ -249,7 +299,7 @@ export function FloorPlan2D({
       const dyScreen = e.clientY - s.startClientY;
       if (Math.hypot(dxScreen, dyScreen) > 4) s.moved = true;
       if (s.kind === 'pan') {
-        setOffset({ x: s.origX + dxScreen, y: s.origY + dyScreen });
+        setOffset(clampOffset({ x: s.origX + dxScreen, y: s.origY + dyScreen }, scaleRef.current));
         return;
       }
       const dx = dxScreen / scaleRef.current / UNIT;
@@ -573,6 +623,13 @@ export function FloorPlan2D({
                     ? '全部已采集设备健康'
                     : '无采集数据（设备未上报遥测）';
                 const healthTitle = `${healthStateText}${offlineCount > 0 ? ` · ${offlineCount} 台离线` : ''}`;
+                const isCritical = rack.health_state === 'critical';
+                const isWarning = rack.health_state === 'warning';
+                const alarmClass = isCritical
+                  ? 'rack-alarm-critical'
+                  : isWarning
+                  ? 'rack-alarm-warning'
+                  : '';
                 return (
                   <div
                     key={rack.id}
@@ -597,20 +654,31 @@ export function FloorPlan2D({
                     {/* 卡片在格内留出空隙，相邻机柜之间可见网格线，不再紧贴 */}
                     <div
                       className={`absolute rounded-lg border overflow-hidden transition-shadow ${
-                        isHighlight ? 'rack-highlight border-sky-400' : light ? 'border-slate-300' : 'border-slate-600/70'
-                      } ${editMode ? 'hover:border-amber-400/70' : 'hover:border-sky-400/80'} ${
-                        rack.id < 0 ? 'ring-1 ring-amber-400/40' : ''
-                      }`}
+                        isHighlight
+                          ? 'rack-highlight border-sky-400'
+                          : alarmClass || (light ? 'border-slate-300' : 'border-slate-600/70')
+                      } ${
+                        !alarmClass && (editMode ? 'hover:border-amber-400/70' : 'hover:border-sky-400/80')
+                      } ${rack.id < 0 ? 'ring-1 ring-amber-400/40' : ''}`}
                       style={{
                         position: 'absolute',
                         inset: RACK_INSET,
                         background: light
                           ? 'linear-gradient(160deg, #ffffff 0%, #f5f8fd 60%, #e9eff8 100%)'
                           : 'linear-gradient(160deg, #1a2537 0%, #101827 60%, #0c1322 100%)',
-                        boxShadow: isHighlight ? undefined : light ? '0 6px 18px rgba(15,23,42,0.12)' : '0 6px 18px rgba(0,0,0,0.45)',
+                        boxShadow:
+                          isHighlight || alarmClass
+                            ? undefined
+                            : light
+                            ? '0 6px 18px rgba(15,23,42,0.12)'
+                            : '0 6px 18px rgba(0,0,0,0.45)',
                       }}
                     >
-                      <div className="absolute inset-x-2 top-1.5 h-1 rounded-full bg-slate-600/40" />
+                      <div
+                        className={`absolute inset-x-2 top-1.5 h-1 rounded-full ${
+                          isCritical ? 'bg-red-500/90' : isWarning ? 'bg-amber-400/90' : 'bg-slate-600/40'
+                        }`}
+                      />
                       <div className="relative h-full flex flex-col justify-between p-2 pr-4 pt-3">
                         <div className="flex items-start justify-between gap-1">
                           <span className="font-mono text-sm font-bold text-sky-300">{rack.code}</span>
@@ -745,7 +813,7 @@ export function FloorPlan2D({
         )}
       </div>
 
-      {editMode && userRole === 'admin' && (
+      {editMode && (canEditTopology ?? userRole === 'admin') && (
         <div className="absolute top-3 right-4">
           <Button size="sm" color="primary" variant="flat" startContent={<Plus className="w-4 h-4" />} onPress={onAddRow} className="text-xs">
             新增机排
@@ -771,11 +839,11 @@ export function FloorPlan2D({
       </div>
 
       <div className="absolute bottom-3 right-4 flex items-center gap-1 px-2 py-1.5 rounded-lg bg-slate-900/90 border border-slate-700">
-        <Button size="sm" isIconOnly variant="light" className="text-slate-300 min-w-7 w-7 h-7" onPress={() => setScale((s) => clamp(s * 0.89, 0.3, 2.6))}>
+        <Button size="sm" isIconOnly variant="light" className="text-slate-300 min-w-7 w-7 h-7" onPress={() => applyZoom(0.89)}>
           <ZoomOut className="w-3.5 h-3.5" />
         </Button>
-        <span className="text-[10px] font-mono text-slate-400 w-10 text-center">{Math.round(scale * 100)}%</span>
-        <Button size="sm" isIconOnly variant="light" className="text-slate-300 min-w-7 w-7 h-7" onPress={() => setScale((s) => clamp(s * 1.12, 0.3, 2.6))}>
+        <span className="text-[11px] font-mono text-slate-400 w-10 text-center">{Math.round(scale * 100)}%</span>
+        <Button size="sm" isIconOnly variant="light" className="text-slate-300 min-w-7 w-7 h-7" onPress={() => applyZoom(1.12)}>
           <ZoomIn className="w-3.5 h-3.5" />
         </Button>
         <Button size="sm" isIconOnly variant="light" className="text-sky-300 min-w-7 w-7 h-7" onPress={() => fitView()}>

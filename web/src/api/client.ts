@@ -1,4 +1,4 @@
-import { User, RoomRow, Rack, Device, AuditLog, LayoutApplyPayload, Tag, DevicePort, CablingLinkRow,
+import { User, RBACMeta, Permission, Role, RoomRow, Rack, Device, DeviceEnvironment, VerifyConnectionRequest, VerifyConnectionResult, AuditLog, LayoutApplyPayload, Tag, DevicePort, CablingLinkRow,
   DiscoverLinksResponse,
   ApplyDiscoveredResult,
   IgnoredAlert,
@@ -35,7 +35,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   }
 
   const res = await fetch(path, { ...options, headers });
-  if (res.status === 401) {
+  if (res.status === 401 && path !== '/api/v1/auth/login') {
     clearToken();
     if (!window.location.pathname.includes('/login')) {
       window.location.href = '/login';
@@ -57,9 +57,14 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  logout: () =>
+    request<{ message: string }>('/api/v1/auth/logout', {
+      method: 'POST',
+    }),
   getMe: () => request<User>('/api/v1/auth/me'),
+  getRBACMeta: () => request<RBACMeta>('/api/v1/rbac/meta'),
   changePassword: (body: { old_password: string; new_password: string }) =>
-    request<{ message: string }>('/api/v1/auth/change-password', {
+    request<{ message: string; token?: string; user?: User }>('/api/v1/auth/change-password', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
@@ -258,6 +263,8 @@ export const api = {
 
   getAllDevices: () => request<Device[]>('/api/v1/devices'),
   getDevice: (id: number) => request<Device>(`/api/v1/devices/${id}`),
+  getDeviceEnvironment: (id: number, signal?: AbortSignal) =>
+    request<DeviceEnvironment>(`/api/v1/devices/${id}/environment`, { signal }),
   getDeviceCredential: (id: number) =>
     request<{ bmc_password: string; ssh_secret: string; sp_b_ssh_secret?: string }>(
       `/api/v1/devices/${id}/credential`
@@ -306,6 +313,11 @@ export const api = {
     request<{ message: string }>(`/api/v1/devices/collect${deviceId ? `?device_id=${deviceId}` : ''}`, {
       method: 'POST',
     }),
+  verifyDeviceConnection: (body: VerifyConnectionRequest) =>
+    request<VerifyConnectionResult>('/api/v1/devices/verify-connection', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 
   // Audit Logs
   getAuditLogs: (
@@ -342,15 +354,37 @@ export const api = {
 
   // Users
   getUsers: () => request<User[]>('/api/v1/users'),
-  createUser: (body: { username: string; password: string; role: string }) =>
+  createUser: (body: {
+    username: string;
+    display_name?: string;
+    department?: string;
+    password: string;
+    role: Role;
+    custom_permissions?: Permission[] | null;
+  }) =>
     request<User>('/api/v1/users', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  updateUser: (id: number, body: { role: string; enabled: boolean; new_password?: string }) =>
-    request<{ message: string }>(`/api/v1/users/${id}`, {
+  updateUser: (
+    id: number,
+    body: {
+      display_name?: string;
+      department?: string;
+      role: Role;
+      enabled: boolean;
+      new_password?: string;
+      update_custom_permissions?: boolean;
+      custom_permissions?: Permission[] | null;
+    }
+  ) =>
+    request<{ message: string; user?: User }>(`/api/v1/users/${id}`, {
       method: 'PUT',
       body: JSON.stringify(body),
+    }),
+  forceLogoutUser: (id: number) =>
+    request<{ message: string; user?: User }>(`/api/v1/users/${id}/force-logout`, {
+      method: 'POST',
     }),
   deleteUser: (id: number) =>
     request<{ message: string }>(`/api/v1/users/${id}`, {

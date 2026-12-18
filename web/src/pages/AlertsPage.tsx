@@ -34,7 +34,8 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { api } from '../api/client';
-import { CablingLinkRow, Device, DiskDetail, IgnoredAlert, ResolvedAlert, Role, TempReading } from '../types';
+import { CablingLinkRow, Device, DiskDetail, IgnoredAlert, ResolvedAlert, Role, TempReading, User } from '../types';
+import { hasPermission } from '../utils/permissions';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { useFullScreenLoading } from '../components/FullScreenLoading';
 import {
@@ -50,6 +51,7 @@ import {
 
 interface Props {
   role?: Role;
+  currentUser?: User | null;
   onLocateDevice: (deviceId: number, rackId: number, mode: 'drawer' | '3d') => void;
   onOpenCabling: () => void;
   isActive?: boolean;
@@ -281,6 +283,7 @@ function deriveLinkAlert(l: CablingLinkRow): AlertItem {
 
 export function AlertsPage({
   role,
+  currentUser,
   onLocateDevice,
   onOpenCabling,
   isActive = true,
@@ -738,7 +741,7 @@ export function AlertsPage({
         <Input
           size="sm"
           isClearable
-          placeholder="搜索设备名 / IP / 机柜 / 告警原因 / 端口"
+          placeholder="搜索设备名 / IP / 机柜 / 告警原因"
           value={keyword}
           onValueChange={setKeyword}
           startContent={<Search className="w-3.5 h-3.5 text-slate-400" />}
@@ -868,9 +871,12 @@ export function AlertsPage({
                       {item.tempText}
                     </TableCell>
                     <TableCell className="py-2.5 px-3">
-                      <ul className="space-y-0.5 text-slate-200">
+                      <ul className="space-y-1.5">
                         {item.reasons.map((r, idx) => (
-                          <li key={idx} className="leading-relaxed break-words">
+                          <li
+                            key={idx}
+                            className="rk-alert-reason-card rounded-md px-2.5 py-1.5 leading-relaxed break-words"
+                          >
                             {r}
                           </li>
                         ))}
@@ -896,7 +902,7 @@ export function AlertsPage({
                       onClick={(e) => e.stopPropagation()}
                     >
                       <div className="inline-flex items-center gap-1">
-                        {role === 'admin' && viewScope === 'active' && (
+                        {(currentUser ? hasPermission(currentUser, 'alert:manage') : role === 'admin') && viewScope === 'active' && (
                           <Button
                             size="sm"
                             variant="flat"
@@ -909,7 +915,7 @@ export function AlertsPage({
                             标记恢复
                           </Button>
                         )}
-                        {role === 'admin' && viewScope === 'active' && item.severity === 'warning' && (
+                        {(currentUser ? hasPermission(currentUser, 'alert:manage') : role === 'admin') && viewScope === 'active' && item.severity === 'warning' && (
                           <Button
                             size="sm"
                             variant="flat"
@@ -922,7 +928,7 @@ export function AlertsPage({
                             忽略
                           </Button>
                         )}
-                        {role === 'admin' && viewScope === 'resolved' && (
+                        {(currentUser ? hasPermission(currentUser, 'alert:manage') : role === 'admin') && viewScope === 'resolved' && (
                           <Button
                             size="sm"
                             variant="flat"
@@ -935,7 +941,7 @@ export function AlertsPage({
                             重新激活
                           </Button>
                         )}
-                        {role === 'admin' && viewScope === 'ignored' && (
+                        {(currentUser ? hasPermission(currentUser, 'alert:manage') : role === 'admin') && viewScope === 'ignored' && (
                           <Button
                             size="sm"
                             variant="flat"
@@ -1026,9 +1032,12 @@ export function AlertsPage({
                     <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
                     告警原因与诊断
                   </div>
-                  <ul className="space-y-1 text-slate-200 list-disc pl-4">
+                  <ul className="space-y-1.5">
                     {detailAlert.reasons.map((r, idx) => (
-                      <li key={idx} className="leading-relaxed break-words">
+                      <li
+                        key={idx}
+                        className="rk-alert-reason-card rounded-md px-2.5 py-1.5 leading-relaxed break-words"
+                      >
                         {r}
                       </li>
                     ))}
@@ -1299,7 +1308,7 @@ export function AlertsPage({
               </ModalBody>
 
               <ModalFooter>
-                {role === 'admin' && !(resolvedMap.get(detailAlert.id)?.fingerprint === detailAlert.fingerprint) && (
+                {(currentUser ? hasPermission(currentUser, 'alert:manage') : role === 'admin') && !(resolvedMap.get(detailAlert.id)?.fingerprint === detailAlert.fingerprint) && (
                   <Button
                     variant="flat"
                     color="success"
@@ -1310,7 +1319,7 @@ export function AlertsPage({
                     标记恢复
                   </Button>
                 )}
-                {role === 'admin' && resolvedMap.get(detailAlert.id)?.fingerprint === detailAlert.fingerprint && (
+                {(currentUser ? hasPermission(currentUser, 'alert:manage') : role === 'admin') && resolvedMap.get(detailAlert.id)?.fingerprint === detailAlert.fingerprint && (
                   <Button
                     variant="flat"
                     isLoading={actingId === detailAlert.id}
@@ -1320,7 +1329,7 @@ export function AlertsPage({
                     重新激活
                   </Button>
                 )}
-                {role === 'admin' && detailAlert.severity === 'warning' && !ignoredMap.has(detailAlert.id) && (
+                {(currentUser ? hasPermission(currentUser, 'alert:manage') : role === 'admin') && detailAlert.severity === 'warning' && !ignoredMap.has(detailAlert.id) && (
                   <Button
                     variant="flat"
                     color="warning"
@@ -1331,7 +1340,7 @@ export function AlertsPage({
                     忽略一般告警
                   </Button>
                 )}
-                {role === 'admin' && detailAlert.severity === 'warning' && ignoredMap.has(detailAlert.id) && (
+                {(currentUser ? hasPermission(currentUser, 'alert:manage') : role === 'admin') && detailAlert.severity === 'warning' && ignoredMap.has(detailAlert.id) && (
                   <Button
                     variant="flat"
                     color="warning"
@@ -1342,7 +1351,7 @@ export function AlertsPage({
                     取消忽略
                   </Button>
                 )}
-                {role === 'admin' && detailAlert.severity === 'critical' && (
+                {(currentUser ? hasPermission(currentUser, 'alert:manage') : role === 'admin') && detailAlert.severity === 'critical' && (
                   <span className="text-[11px] text-rose-400/80 mr-auto">严重告警不可忽略（已修复可点击标记恢复）</span>
                 )}
                 <Button variant="flat" onPress={() => setDetailAlert(null)}>

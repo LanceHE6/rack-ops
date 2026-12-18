@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -29,11 +30,12 @@ type undoEntry struct {
 }
 
 type Server struct {
-	repo      *repository.Repository
-	auditor   *audit.Auditor
-	engine    *collector.Engine
-	console   *console.ConsoleService
-	jwtSecret []byte
+	repo         *repository.Repository
+	auditor      *audit.Auditor
+	engine       *collector.Engine
+	console      *console.ConsoleService
+	jwtSecret    []byte
+	loginLimiter *auth.LoginRateLimiter
 
 	undoMu    sync.Mutex
 	undoStore map[string]undoEntry
@@ -41,12 +43,13 @@ type Server struct {
 
 func NewServer(repo *repository.Repository, auditor *audit.Auditor, engine *collector.Engine, cs *console.ConsoleService, jwtSecret []byte) *Server {
 	return &Server{
-		repo:      repo,
-		auditor:   auditor,
-		engine:    engine,
-		console:   cs,
-		jwtSecret: jwtSecret,
-		undoStore: make(map[string]undoEntry),
+		repo:         repo,
+		auditor:      auditor,
+		engine:       engine,
+		console:      cs,
+		jwtSecret:    jwtSecret,
+		loginLimiter: auth.NewLoginRateLimiter(5, 15*time.Minute, 5*time.Minute),
+		undoStore:    make(map[string]undoEntry),
 	}
 }
 
@@ -80,24 +83,30 @@ func (s *Server) takeUndo(token, kind string) (undoEntry, bool) {
 	return e, true
 }
 
-func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
+func (s *Server) requirePerm(w http.ResponseWriter, r *http.Request, perm model.Permission) bool {
 	claims := auth.GetUserClaims(r)
-	if claims == nil || claims.Role != model.RoleAdmin {
-		writeError(w, http.StatusForbidden, "需要管理员权限")
+	if claims == nil || !claims.HasPermission(perm) {
+		writeError(w, http.StatusForbidden, "权限不足：需要 "+string(perm)+" 权限")
 		return false
 	}
 	return true
 }
 
+func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
+	return s.requirePerm(w, r, model.PermUserManage)
+}
+
 func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	// 公开路由
 	mux.HandleFunc("/api/v1/auth/login", s.handleLogin)
+	mux.HandleFunc("/api/v1/auth/logout", s.handleLogout)
 
-	// 需要鉴权的路由包裹
-	authWrapper := auth.AuthMiddleware(s.jwtSecret)
+	// 需要鉴权的路由包裹（绑定 UserLoader 实时校验启用状态、会话版本与最新权限）
+	authWrapper := auth.AuthMiddleware(s.jwtSecret, s.repo.GetUserByID)
 
 	mux.Handle("/api/v1/auth/me", authWrapper(http.HandlerFunc(s.handleMe)))
 	mux.Handle("/api/v1/auth/change-password", authWrapper(http.HandlerFunc(s.handleChangePassword)))
+	mux.Handle("/api/v1/rbac/meta", authWrapper(http.HandlerFunc(s.handleRBACMeta)))
 
 	// 拓扑相关
 	mux.Handle("/api/v1/topology/rows", authWrapper(http.HandlerFunc(s.handleRows)))
@@ -125,6 +134,7 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("/api/v1/devices/", authWrapper(http.HandlerFunc(s.handleDeviceDetail)))
 	mux.Handle("/api/v1/devices/search", authWrapper(http.HandlerFunc(s.handleSearchDevices)))
 	mux.Handle("/api/v1/devices/collect", authWrapper(http.HandlerFunc(s.handleTriggerCollect)))
+	mux.Handle("/api/v1/devices/verify-connection", authWrapper(http.HandlerFunc(s.handleVerifyDeviceConnection)))
 
 	// 控制台 WebSocket（WebSSH）
 	mux.Handle("/api/v1/console/webssh", authWrapper(http.HandlerFunc(s.console.HandleWebSSH)))
@@ -135,18 +145,20 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("/api/v1/alerts/ignored", authWrapper(http.HandlerFunc(s.handleListIgnoredAlerts)))
 	mux.Handle("/api/v1/alerts/resolved", authWrapper(http.HandlerFunc(s.handleListResolvedAlerts)))
 
-	// 审计日志
-	mux.Handle("/api/v1/audit-logs", authWrapper(http.HandlerFunc(s.handleListAuditLogs)))
+	// 审计日志（需要 audit:read）
+	mux.Handle("/api/v1/audit-logs", authWrapper(auth.RequirePermission(model.PermAuditRead)(http.HandlerFunc(s.handleListAuditLogs))))
 
-	// 用户管理 (仅管理员)
-	adminWrapper := auth.RequireRole(model.RoleAdmin)
-	mux.Handle("/api/v1/users", authWrapper(adminWrapper(http.HandlerFunc(s.handleUsers))))
-	mux.Handle("/api/v1/users/", authWrapper(adminWrapper(http.HandlerFunc(s.handleUserDetail))))
-	mux.Handle("/api/v1/tags/", authWrapper(adminWrapper(http.HandlerFunc(s.handleTagDetail))))
-	mux.Handle("/api/v1/alerts/ignore", authWrapper(adminWrapper(http.HandlerFunc(s.handleIgnoreAlert))))
-	mux.Handle("/api/v1/alerts/ignore/", authWrapper(adminWrapper(http.HandlerFunc(s.handleRestoreAlert))))
-	mux.Handle("/api/v1/alerts/resolve", authWrapper(adminWrapper(http.HandlerFunc(s.handleResolveAlert))))
-	mux.Handle("/api/v1/alerts/resolve/", authWrapper(adminWrapper(http.HandlerFunc(s.handleUnresolveAlert))))
+	// 用户与权限管理、标签与告警处置（细粒度权限校验）
+	userManageWrapper := auth.RequirePermission(model.PermUserManage)
+	tagWriteWrapper := auth.RequirePermission(model.PermTagWrite)
+	alertManageWrapper := auth.RequirePermission(model.PermAlertManage)
+	mux.Handle("/api/v1/users", authWrapper(userManageWrapper(http.HandlerFunc(s.handleUsers))))
+	mux.Handle("/api/v1/users/", authWrapper(userManageWrapper(http.HandlerFunc(s.handleUserDetail))))
+	mux.Handle("/api/v1/tags/", authWrapper(tagWriteWrapper(http.HandlerFunc(s.handleTagDetail))))
+	mux.Handle("/api/v1/alerts/ignore", authWrapper(alertManageWrapper(http.HandlerFunc(s.handleIgnoreAlert))))
+	mux.Handle("/api/v1/alerts/ignore/", authWrapper(alertManageWrapper(http.HandlerFunc(s.handleRestoreAlert))))
+	mux.Handle("/api/v1/alerts/resolve", authWrapper(alertManageWrapper(http.HandlerFunc(s.handleResolveAlert))))
+	mux.Handle("/api/v1/alerts/resolve/", authWrapper(alertManageWrapper(http.HandlerFunc(s.handleUnresolveAlert))))
 }
 
 // 统一 JSON 返回工具
@@ -158,6 +170,42 @@ func writeJSON(w http.ResponseWriter, status int, data any) {
 
 func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{"error": message})
+}
+
+func extractClientIP(r *http.Request) string {
+	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+		if idx := strings.Index(xff, ","); idx > 0 {
+			return strings.TrimSpace(xff[:idx])
+		}
+		return xff
+	}
+	if idx := strings.LastIndex(r.RemoteAddr, ":"); idx > 0 {
+		return r.RemoteAddr[:idx]
+	}
+	return r.RemoteAddr
+}
+
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     "rackops_token",
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   -1,
+	})
+	writeJSON(w, http.StatusOK, map[string]string{"message": "logged out"})
+}
+
+func (s *Server) handleRBACMeta(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"roles":       model.AllRolesMeta(),
+		"permissions": model.AllPermissionsMeta(),
+	})
 }
 
 // Auth Handlers
@@ -174,17 +222,38 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
+	username := strings.TrimSpace(req.Username)
+	limitKey := extractClientIP(r) + ":" + strings.ToLower(username)
+	if s.loginLimiter != nil {
+		if allowed, retryAfter := s.loginLimiter.Check(limitKey); !allowed {
+			secs := int(retryAfter.Seconds()) + 1
+			writeError(w, http.StatusTooManyRequests, fmt.Sprintf("登录失败次数过多，请 %d 秒后重试", secs))
+			return
+		}
+	}
 
-	user, err := s.repo.GetUserByUsername(req.Username)
+	user, err := s.repo.GetUserByUsername(username)
 	if err != nil || !crypto.CheckPassword(req.Password, user.PasswordHash) {
-		s.auditor.Log(r, "login", "user", 0, req.Username, map[string]string{"reason": "wrong credentials"}, "failure")
+		if s.loginLimiter != nil {
+			s.loginLimiter.RecordFailure(limitKey)
+		}
+		s.auditor.Log(r, "login", "user", 0, username, map[string]string{"reason": "wrong credentials"}, "failure")
 		writeError(w, http.StatusUnauthorized, "用户名或密码错误")
 		return
 	}
 	if !user.Enabled {
+		s.auditor.Log(r, "login", "user", user.ID, user.Username, map[string]string{"reason": "account disabled"}, "failure")
 		writeError(w, http.StatusForbidden, "账号已被禁用")
 		return
 	}
+
+	if s.loginLimiter != nil {
+		s.loginLimiter.Reset(limitKey)
+	}
+	_ = s.repo.TouchUserLastLogin(user.ID)
+	now := time.Now()
+	user.LastLoginAt = &now
+	user.HydratePermissions()
 
 	token, err := auth.GenerateToken(user, s.jwtSecret, 24*time.Hour)
 	if err != nil {
@@ -236,14 +305,46 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid body")
 		return
 	}
-	user, _ := s.repo.GetUserByID(claims.UserID)
+	user, err := s.repo.GetUserByID(claims.UserID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "用户不存在")
+		return
+	}
 	if !crypto.CheckPassword(req.OldPassword, user.PasswordHash) {
 		writeError(w, http.StatusBadRequest, "旧密码错误")
 		return
 	}
-	_ = s.repo.UpdateUser(user.ID, user.Role, user.Enabled, req.NewPassword)
+	if len(req.NewPassword) < 6 {
+		writeError(w, http.StatusBadRequest, "新密码长度不能少于 6 位")
+		return
+	}
+	if req.OldPassword == req.NewPassword {
+		writeError(w, http.StatusBadRequest, "新密码不能与旧密码相同")
+		return
+	}
+	updated, err := s.repo.ChangeUserPassword(user.ID, req.NewPassword)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	// 改密后递增了 token_version，为当前端签发新 Token 实现无缝续期，其他设备旧会话自动失效
+	newToken, err := auth.GenerateToken(updated, s.jwtSecret, 24*time.Hour)
+	if err == nil {
+		http.SetCookie(w, &http.Cookie{
+			Name:     "rackops_token",
+			Value:    newToken,
+			Path:     "/",
+			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+			MaxAge:   86400,
+		})
+	}
 	s.auditor.Log(r, "change_password", "user", user.ID, user.Username, nil, "success")
-	writeJSON(w, http.StatusOK, map[string]string{"message": "密码修改成功"})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"message": "密码修改成功",
+		"token":   newToken,
+		"user":    updated,
+	})
 }
 
 // Topology Handlers
@@ -257,9 +358,7 @@ func (s *Server) handleRows(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, rows)
 	case http.MethodPost:
-		claims := auth.GetUserClaims(r)
-		if claims.Role != model.RoleAdmin {
-			writeError(w, http.StatusForbidden, "admin required")
+		if !s.requirePerm(w, r, model.PermTopologyWrite) {
 			return
 		}
 		var req struct {
@@ -299,7 +398,7 @@ func (s *Server) handleLayoutApply(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	if !s.requireAdmin(w, r) {
+	if !s.requirePerm(w, r, model.PermTopologyWrite) {
 		return
 	}
 	var req repository.LayoutApply
@@ -362,7 +461,7 @@ func (s *Server) handleRowDetail(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, row)
 	case http.MethodPut:
-		if !s.requireAdmin(w, r) {
+		if !s.requirePerm(w, r, model.PermTopologyWrite) {
 			return
 		}
 		var req struct {
@@ -390,7 +489,7 @@ func (s *Server) handleRowDetail(w http.ResponseWriter, r *http.Request) {
 		s.auditor.Log(r, "row_update", "row", rowID, req.Name, req, "success")
 		writeJSON(w, http.StatusOK, map[string]string{"message": "updated"})
 	case http.MethodDelete:
-		if !s.requireAdmin(w, r) {
+		if !s.requirePerm(w, r, model.PermTopologyWrite) {
 			return
 		}
 		snap, err := s.repo.SnapshotRow(rowID)
@@ -419,7 +518,7 @@ func (s *Server) handleRowPosition(w http.ResponseWriter, r *http.Request, rowID
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	if !s.requireAdmin(w, r) {
+	if !s.requirePerm(w, r, model.PermTopologyWrite) {
 		return
 	}
 	var req struct {
@@ -443,7 +542,7 @@ func (s *Server) handleRowRacks(w http.ResponseWriter, r *http.Request, rowID in
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	if !s.requireAdmin(w, r) {
+	if !s.requirePerm(w, r, model.PermTopologyWrite) {
 		return
 	}
 	var req struct {
@@ -464,7 +563,7 @@ func (s *Server) handleRowRestore(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	if !s.requireAdmin(w, r) {
+	if !s.requirePerm(w, r, model.PermTopologyWrite) {
 		return
 	}
 	var req struct {
@@ -519,7 +618,7 @@ func (s *Server) handleRackDetail(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, rack)
 	case http.MethodPut:
-		if !s.requireAdmin(w, r) {
+		if !s.requirePerm(w, r, model.PermTopologyWrite) {
 			return
 		}
 		var req struct {
@@ -538,7 +637,7 @@ func (s *Server) handleRackDetail(w http.ResponseWriter, r *http.Request) {
 		s.auditor.Log(r, "rack_update", "rack", rackID, req.Name, req, "success")
 		writeJSON(w, http.StatusOK, map[string]string{"message": "updated"})
 	case http.MethodDelete:
-		if !s.requireAdmin(w, r) {
+		if !s.requirePerm(w, r, model.PermTopologyWrite) {
 			return
 		}
 		snap, err := s.repo.SnapshotRack(rackID)
@@ -567,7 +666,7 @@ func (s *Server) handleRackPosition(w http.ResponseWriter, r *http.Request, rack
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	if !s.requireAdmin(w, r) {
+	if !s.requirePerm(w, r, model.PermTopologyWrite) {
 		return
 	}
 	var req struct {
@@ -591,7 +690,7 @@ func (s *Server) handleRackRestore(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	if !s.requireAdmin(w, r) {
+	if !s.requirePerm(w, r, model.PermTopologyWrite) {
 		return
 	}
 	var req struct {
@@ -626,9 +725,7 @@ func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, devices)
 	case http.MethodPost:
-		claims := auth.GetUserClaims(r)
-		if claims.Role != model.RoleAdmin {
-			writeError(w, http.StatusForbidden, "admin required")
+		if !s.requirePerm(w, r, model.PermDeviceWrite) {
 			return
 		}
 		var req struct {
@@ -758,9 +855,7 @@ func (s *Server) handleTags(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, tags)
 	case http.MethodPost:
-		claims := auth.GetUserClaims(r)
-		if claims.Role != model.RoleAdmin {
-			writeError(w, http.StatusForbidden, "admin required")
+		if !s.requirePerm(w, r, model.PermTagWrite) {
 			return
 		}
 		var req struct {
@@ -831,6 +926,35 @@ func (s *Server) handleDeviceDetail(w http.ResponseWriter, r *http.Request) {
 		s.handleDevicePorts(w, r, deviceID)
 		return
 	}
+	// /devices/{id}/environment (服务器环境信息按需探测)
+	if len(parts) > 1 && parts[1] == "environment" {
+		if r.Method != http.MethodGet {
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		if s.engine == nil {
+			if _, err := s.repo.GetDeviceByID(deviceID); err != nil {
+				writeError(w, http.StatusNotFound, "device not found")
+				return
+			}
+			writeJSON(w, http.StatusOK, &model.DeviceEnvironment{
+				DeviceID:        deviceID,
+				Architecture:    collector.EnvNA,
+				OSVersion:       collector.EnvNA,
+				DeployerVersion: collector.EnvNA,
+				MCloudVersion:   collector.EnvNA,
+				MDBSVersion:     collector.EnvNA,
+			})
+			return
+		}
+		env, err := s.engine.ProbeDeviceEnvironment(r.Context(), deviceID)
+		if err != nil {
+			writeError(w, http.StatusNotFound, "device not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, env)
+		return
+	}
 	// /devices/{id}/move
 	if len(parts) > 1 && parts[1] == "move" {
 		s.handleDeviceMove(w, r, deviceID)
@@ -842,7 +966,7 @@ func (s *Server) handleDeviceDetail(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
-		if !s.requireAdmin(w, r) {
+		if !s.requirePerm(w, r, model.PermDeviceCredential) {
 			return
 		}
 		if _, err := s.repo.GetDeviceByID(deviceID); err != nil {
@@ -879,9 +1003,7 @@ func (s *Server) handleDeviceDetail(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, dev)
 	case http.MethodPut:
-		claims := auth.GetUserClaims(r)
-		if claims.Role != model.RoleAdmin {
-			writeError(w, http.StatusForbidden, "admin required")
+		if !s.requirePerm(w, r, model.PermDeviceWrite) {
 			return
 		}
 		var req struct {
@@ -992,9 +1114,7 @@ func (s *Server) handleDeviceDetail(w http.ResponseWriter, r *http.Request) {
 		}(deviceID)
 		writeJSON(w, http.StatusOK, map[string]string{"message": "updated"})
 	case http.MethodDelete:
-		claims := auth.GetUserClaims(r)
-		if claims.Role != model.RoleAdmin {
-			writeError(w, http.StatusForbidden, "admin required")
+		if !s.requirePerm(w, r, model.PermDeviceWrite) {
 			return
 		}
 		dev, _ := s.repo.GetDeviceByID(deviceID)
@@ -1018,7 +1138,7 @@ func (s *Server) handleDeviceMove(w http.ResponseWriter, r *http.Request, device
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	if !s.requireAdmin(w, r) {
+	if !s.requirePerm(w, r, model.PermDeviceWrite) {
 		return
 	}
 	var req struct {
@@ -1069,9 +1189,7 @@ func (s *Server) handleTriggerCollect(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	claims := auth.GetUserClaims(r)
-	if claims.Role != model.RoleAdmin {
-		writeError(w, http.StatusForbidden, "admin required")
+	if !s.requirePerm(w, r, model.PermDeviceWrite) {
 		return
 	}
 
@@ -1091,6 +1209,27 @@ func (s *Server) handleTriggerCollect(w http.ResponseWriter, r *http.Request) {
 	go s.engine.CollectAll()
 	s.auditor.Log(r, "collect_refresh", "system", 0, "all_devices", nil, "success")
 	writeJSON(w, http.StatusOK, map[string]string{"message": "full room collect triggered"})
+}
+
+func (s *Server) handleVerifyDeviceConnection(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if !s.requirePerm(w, r, model.PermDeviceWrite) {
+		return
+	}
+	var req collector.VerifyConnectionRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid body: "+err.Error())
+		return
+	}
+	if s.engine == nil {
+		writeJSON(w, http.StatusOK, collector.VerifyConnectionResult{OK: false, Message: "采集引擎未初始化"})
+		return
+	}
+	res := s.engine.VerifyConnection(r.Context(), req)
+	writeJSON(w, http.StatusOK, res)
 }
 
 // Audit Log Handlers
@@ -1192,20 +1331,36 @@ func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, users)
 	case http.MethodPost:
 		var req struct {
-			Username string     `json:"username"`
-			Password string     `json:"password"`
-			Role     model.Role `json:"role"`
+			Username          string             `json:"username"`
+			DisplayName       string             `json:"display_name"`
+			Department        string             `json:"department"`
+			Password          string             `json:"password"`
+			Role              model.Role         `json:"role"`
+			CustomPermissions []model.Permission `json:"custom_permissions"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid body")
 			return
 		}
-		user, err := s.repo.CreateUser(req.Username, req.Password, req.Role)
+		user, err := s.repo.CreateUserWithOptions(repository.UserCreateOptions{
+			Username:          req.Username,
+			DisplayName:       req.DisplayName,
+			Department:        req.Department,
+			Password:          req.Password,
+			Role:              req.Role,
+			CustomPermissions: req.CustomPermissions,
+		})
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		s.auditor.Log(r, "user_create", "user", user.ID, user.Username, nil, "success")
+		s.auditor.Log(r, "user_create", "user", user.ID, user.Username, map[string]any{
+			"role":                  user.Role,
+			"display_name":          user.DisplayName,
+			"department":            user.Department,
+			"has_custom_permissions": user.HasCustomPermissions,
+			"permissions":           user.Permissions,
+		}, "success")
 		writeJSON(w, http.StatusCreated, user)
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -1213,36 +1368,104 @@ func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUserDetail(w http.ResponseWriter, r *http.Request) {
-	idStr := strings.TrimPrefix(r.URL.Path, "/api/v1/users/")
-	userID, err := strconv.ParseInt(idStr, 10, 64)
+	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/users/"), "/")
+	parts := strings.Split(rest, "/")
+	if len(parts) == 0 || parts[0] == "" {
+		writeError(w, http.StatusBadRequest, "invalid user id")
+		return
+	}
+	userID, err := strconv.ParseInt(parts[0], 10, 64)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid user id")
+		return
+	}
+	claims := auth.GetUserClaims(r)
+
+	// POST /api/v1/users/{id}/force-logout
+	if len(parts) == 2 && parts[1] == "force-logout" {
+		if r.Method != http.MethodPost {
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		updated, err := s.repo.ForceLogoutUser(userID)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.auditor.Log(r, "user_force_logout", "user", updated.ID, updated.Username, nil, "success")
+		writeJSON(w, http.StatusOK, map[string]any{
+			"message": "已强制该账号下线",
+			"user":    updated,
+		})
+		return
+	}
+
+	if len(parts) != 1 {
+		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
 
 	switch r.Method {
 	case http.MethodPut:
 		var req struct {
-			Role        model.Role `json:"role"`
-			Enabled     bool       `json:"enabled"`
-			NewPassword string     `json:"new_password"`
+			DisplayName             *string            `json:"display_name"`
+			Department              *string            `json:"department"`
+			Role                    model.Role         `json:"role"`
+			Enabled                 bool               `json:"enabled"`
+			NewPassword             string             `json:"new_password"`
+			UpdateCustomPermissions bool               `json:"update_custom_permissions"`
+			CustomPermissions       []model.Permission `json:"custom_permissions"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid body")
 			return
 		}
-		if err := s.repo.UpdateUser(userID, req.Role, req.Enabled, req.NewPassword); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+		operatorID := int64(0)
+		if claims != nil {
+			operatorID = claims.UserID
+		}
+		updated, err := s.repo.UpdateUserWithOptions(userID, repository.UserUpdateOptions{
+			DisplayName:       req.DisplayName,
+			Department:        req.Department,
+			Role:              req.Role,
+			Enabled:           req.Enabled,
+			NewPassword:       req.NewPassword,
+			UpdateCustomPerms: req.UpdateCustomPermissions,
+			CustomPermissions: req.CustomPermissions,
+			OperatorUserID:    operatorID,
+		})
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		s.auditor.Log(r, "user_update", "user", userID, "", req, "success")
-		writeJSON(w, http.StatusOK, map[string]string{"message": "updated"})
+		// 审计脱敏：绝不记录明文密码
+		s.auditor.Log(r, "user_update", "user", updated.ID, updated.Username, map[string]any{
+			"display_name":           updated.DisplayName,
+			"department":             updated.Department,
+			"role":                   updated.Role,
+			"enabled":                updated.Enabled,
+			"has_custom_permissions": updated.HasCustomPermissions,
+			"permissions":            updated.Permissions,
+			"password_changed":       req.NewPassword != "",
+		}, "success")
+		writeJSON(w, http.StatusOK, map[string]any{
+			"message": "updated",
+			"user":    updated,
+		})
 	case http.MethodDelete:
+		if claims != nil && claims.UserID == userID {
+			writeError(w, http.StatusBadRequest, "不能删除当前登录账号")
+			return
+		}
+		targetName := ""
+		if existing, err := s.repo.GetUserByID(userID); err == nil && existing != nil {
+			targetName = existing.Username
+		}
 		if err := s.repo.DeleteUser(userID); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		s.auditor.Log(r, "user_delete", "user", userID, "", nil, "success")
+		s.auditor.Log(r, "user_delete", "user", userID, targetName, nil, "success")
 		writeJSON(w, http.StatusOK, map[string]string{"message": "deleted"})
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
