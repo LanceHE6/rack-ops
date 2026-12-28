@@ -47,11 +47,24 @@ interface Props {
   returnLabel?: string;
   onReturnBack?: () => void;
   onDataMutated?: () => void;
+  tourPrepNonce?: number;
+  onTourPrepHandled?: () => void;
+  onEditModeChange?: (editing: boolean) => void;
 }
 
 const cloneRows = (rows: RoomRow[]): RoomRow[] => JSON.parse(JSON.stringify(rows));
 
-export function TopologyPage({ currentUser, locateRequest, onLocateHandled, returnLabel, onReturnBack, onDataMutated }: Props) {
+export function TopologyPage({
+  currentUser,
+  locateRequest,
+  onLocateHandled,
+  returnLabel,
+  onReturnBack,
+  onDataMutated,
+  tourPrepNonce,
+  onTourPrepHandled,
+  onEditModeChange,
+}: Props) {
   const [rows, setRows] = useState<RoomRow[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);
   const [loading, setLoading] = useState(false);
@@ -175,6 +188,35 @@ export function TopologyPage({ currentUser, locateRequest, onLocateHandled, retu
     }
     onLocateHandled?.();
   }, [locateRequest, onLocateHandled, showToast]);
+
+  useEffect(() => {
+    if (!tourPrepNonce) return;
+    setEditMode(false);
+    setDraftRows(null);
+    historyRef.current = [];
+    historyIdxRef.current = -1;
+    setHistoryVersion(0);
+    setDiscardOpen(false);
+    setRowModalOpen(false);
+    setDrawerReturnActive(false);
+    setDrawerOpen(false);
+    setViewMode('2d');
+    setSubView('room');
+    setActiveRow(null);
+    setSearchQuery('');
+    setSearchResults([]);
+    onTourPrepHandled?.();
+  }, [tourPrepNonce, onTourPrepHandled]);
+
+  useEffect(() => {
+    onEditModeChange?.(editMode);
+  }, [editMode, onEditModeChange]);
+
+  useEffect(() => {
+    return () => {
+      onEditModeChange?.(false);
+    };
+  }, [onEditModeChange]);
 
   const devicesByRack = useMemo(() => {
     const map: Record<number, Device[]> = {};
@@ -326,6 +368,9 @@ export function TopologyPage({ currentUser, locateRequest, onLocateHandled, retu
     }
     exitEdit();
     await refreshAll();
+    if (!isEmpty) {
+      onDataMutated?.();
+    }
     setLoading(false);
     showToast(isEmpty ? '无改动' : '布局修改已保存');
   };
@@ -401,7 +446,10 @@ export function TopologyPage({ currentUser, locateRequest, onLocateHandled, retu
     try {
       await api.triggerCollect();
       showToast('已触发全机房状态采集任务');
-      setTimeout(refreshAll, 3000);
+      setTimeout(async () => {
+        await refreshAll();
+        onDataMutated?.();
+      }, 3000);
     } catch (err: any) {
       showToast(`触发采集失败: ${err.message}`);
     }
@@ -505,38 +553,40 @@ export function TopologyPage({ currentUser, locateRequest, onLocateHandled, retu
               {returnLabel}
             </Button>
           )}
-          <Tabs
-            selectedKey={viewMode}
-            onSelectionChange={(k) => {
-              setViewMode(k as '2d' | '3d');
-              if (editMode) exitEdit();
-              setDrawerReturnActive(false);
-              setDrawerOpen(false);
-            }}
-            color="primary"
-            size="sm"
-            variant="solid"
-            classNames={{ tabList: 'bg-slate-800 border border-slate-700', cursor: 'bg-sky-600' }}
-          >
-            <Tab
-              key="2d"
-              title={
-                <div className="flex items-center gap-1.5 px-1">
-                  <LayoutGrid className="w-3.5 h-3.5" />
-                  <span>2D 平面图</span>
-                </div>
-              }
-            />
-            <Tab
-              key="3d"
-              title={
-                <div className="flex items-center gap-1.5 px-1">
-                  <Box className="w-3.5 h-3.5" />
-                  <span>3D 全景</span>
-                </div>
-              }
-            />
-          </Tabs>
+          <div data-tour="view-switch" className="inline-flex">
+            <Tabs
+              selectedKey={viewMode}
+              onSelectionChange={(k) => {
+                setViewMode(k as '2d' | '3d');
+                if (editMode) exitEdit();
+                setDrawerReturnActive(false);
+                setDrawerOpen(false);
+              }}
+              color="primary"
+              size="sm"
+              variant="solid"
+              classNames={{ tabList: 'bg-slate-800 border border-slate-700', cursor: 'bg-sky-600' }}
+            >
+              <Tab
+                key="2d"
+                title={
+                  <div className="flex items-center gap-1.5 px-1">
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                    <span>2D 平面图</span>
+                  </div>
+                }
+              />
+              <Tab
+                key="3d"
+                title={
+                  <div className="flex items-center gap-1.5 px-1">
+                    <Box className="w-3.5 h-3.5" />
+                    <span>3D 全景</span>
+                  </div>
+                }
+              />
+            </Tabs>
+          </div>
 
           {viewMode === '3d' && (
             <div className="flex items-center gap-2">
@@ -563,7 +613,7 @@ export function TopologyPage({ currentUser, locateRequest, onLocateHandled, retu
           )}
 
           {inRoom2D && canTopologyWrite && !editMode && (
-            <>
+            <div data-tour="layout-edit" className="flex items-center gap-2.5">
               <Button
                 size="sm"
                 variant="bordered"
@@ -583,7 +633,7 @@ export function TopologyPage({ currentUser, locateRequest, onLocateHandled, retu
               >
                 新建机排
               </Button>
-            </>
+            </div>
           )}
 
 
@@ -650,6 +700,7 @@ export function TopologyPage({ currentUser, locateRequest, onLocateHandled, retu
             <Button
               size="sm"
               variant="bordered"
+              data-tour="global-collect"
               className="text-xs border-slate-700 text-sky-400"
               startContent={<Activity className="w-3.5 h-3.5" />}
               onPress={handleGlobalCollect}
@@ -660,7 +711,7 @@ export function TopologyPage({ currentUser, locateRequest, onLocateHandled, retu
         </div>
 
         {/* 全局搜索 */}
-        <div className="relative w-[430px] max-w-full">
+        <div className="relative w-[430px] max-w-full" data-tour="global-search">
           <Input
             placeholder="搜索设备名 / IP / SN / 标签"
             size="sm"
@@ -788,7 +839,10 @@ export function TopologyPage({ currentUser, locateRequest, onLocateHandled, retu
               setActiveRow(null);
             }}
             onOpenRack={openRack}
-            onRefresh={refreshAll}
+            onRefresh={async () => {
+              await refreshAll();
+              onDataMutated?.();
+            }}
             onToast={showToast}
           />
         ) : (
@@ -844,7 +898,14 @@ export function TopologyPage({ currentUser, locateRequest, onLocateHandled, retu
         <RowConfigModal
           isOpen={rowModalOpen}
           onClose={() => setRowModalOpen(false)}
-          onSuccess={editMode ? () => {} : refreshAll}
+          onSuccess={
+            editMode
+              ? () => {}
+              : async () => {
+                  await refreshAll();
+                  onDataMutated?.();
+                }
+          }
           nextSortOrder={rows.length + 1}
           onCreate={editMode ? async (data) => addDraftRow(data) : undefined}
         />

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Navbar,
   NavbarBrand,
@@ -26,11 +26,27 @@ import {
   LogOut,
   KeyRound,
   User as UserIcon,
+  BookOpen,
 } from 'lucide-react';
 import { User } from './types';
 import { api, getToken, clearToken } from './api/client';
 import { hasPermission, roleLabel } from './utils/permissions';
 import { ChangePasswordModal } from './components/ChangePasswordModal';
+import { ConfirmDialog } from './components/ConfirmDialog';
+import {
+  ADMIN_ACCOUNT_SECURITY_STEP_ID,
+  GuideProgressMetrics,
+  GuideStorageState,
+  computeGuideMetrics,
+  getChecklistItems,
+  getDefaultGuideState,
+  getTourSteps,
+  loadGuideState,
+  saveGuideState,
+} from './components/onboarding/guideConfig';
+import { WelcomeGuideModal } from './components/onboarding/WelcomeGuideModal';
+import { OnboardingGuideDrawer } from './components/onboarding/OnboardingGuideDrawer';
+import { SpotlightTour } from './components/onboarding/SpotlightTour';
 import { LoginPage } from './pages/LoginPage';
 import { TopologyPage, LocateDeviceRequest } from './pages/TopologyPage';
 import { NetworkTopologyPage } from './pages/NetworkTopologyPage';
@@ -64,6 +80,220 @@ export default function App() {
   const [initializing, setInitializing] = useState(true);
   const [theme, setThemeState] = useState<'dark' | 'light'>(getTheme());
   const [pwdModalOpen, setPwdModalOpen] = useState(false);
+
+  // 应用内操作向导状态（按用户 ID 持久化）
+  const currentUserRef = useRef<User | null>(null);
+  currentUserRef.current = currentUser;
+  const [guideState, setGuideState] = useState<GuideStorageState>(getDefaultGuideState);
+  const [welcomeOpen, setWelcomeOpen] = useState(false);
+  const [guideDrawerOpen, setGuideDrawerOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
+  const [tourPrepNonce, setTourPrepNonce] = useState(0);
+  const [topologyEditMode, setTopologyEditMode] = useState(false);
+  const [tourEditConfirmOpen, setTourEditConfirmOpen] = useState(false);
+  const [guideMetrics, setGuideMetrics] = useState<GuideProgressMetrics | null>(null);
+  const [guideMetricsLoading, setGuideMetricsLoading] = useState(false);
+  const [guideMetricsError, setGuideMetricsError] = useState<string | null>(null);
+  const tourTimerRef = useRef<number | null>(null);
+  const metricsReqSeqRef = useRef(0);
+
+  const updateGuideState = useCallback(
+    (updater: (prev: GuideStorageState) => GuideStorageState) => {
+      setGuideState((prev) => {
+        const next = updater(prev);
+        if (currentUserRef.current) {
+          saveGuideState(currentUserRef.current.id, next);
+        }
+        return next;
+      });
+    },
+    []
+  );
+
+  const toggleGuideManualDone = useCallback(
+    (stepId: string) => {
+      updateGuideState((prev) => {
+        const exists = prev.manualDoneIds.includes(stepId);
+        return {
+          ...prev,
+          manualDoneIds: exists
+            ? prev.manualDoneIds.filter((id) => id !== stepId)
+            : [...prev.manualDoneIds, stepId],
+        };
+      });
+    },
+    [updateGuideState]
+  );
+
+  const markGuideStepDone = useCallback(
+    (stepId: string) => {
+      updateGuideState((prev) => {
+        if (prev.manualDoneIds.includes(stepId)) return prev;
+        return {
+          ...prev,
+          manualDoneIds: [...prev.manualDoneIds, stepId],
+        };
+      });
+    },
+    [updateGuideState]
+  );
+
+  const fetchGuideMetrics = useCallback(async () => {
+    const user = currentUserRef.current;
+    if (!user) return;
+    const reqUserId = user.id;
+    const seq = ++metricsReqSeqRef.current;
+    const canManageUsers = hasPermission(user, 'user:manage');
+
+    setGuideMetricsLoading(true);
+    setGuideMetricsError(null);
+    try {
+      const [rows, devices, links, users] = await Promise.all([
+        api.getRows(),
+        api.getAllDevices(),
+        api.listLinks({}),
+        canManageUsers ? api.getUsers() : Promise.resolve(null),
+      ]);
+      if (currentUserRef.current?.id !== reqUserId || metricsReqSeqRef.current !== seq) return;
+      setGuideMetrics(computeGuideMetrics(rows, devices, links, users));
+    } catch (err: any) {
+      if (currentUserRef.current?.id !== reqUserId || metricsReqSeqRef.current !== seq) return;
+      setGuideMetricsError(err?.message || '网络异常');
+    } finally {
+      if (currentUserRef.current?.id === reqUserId && metricsReqSeqRef.current === seq) {
+        setGuideMetricsLoading(false);
+      }
+    }
+  }, []);
+
+  const currentUserId = currentUser?.id ?? null;
+
+  // 账号登录 / 退出 / 切换时，按新用户 ID 重置本地向导状态与首次登录弹窗判定
+  useEffect(() => {
+    metricsReqSeqRef.current += 1;
+    if (tourTimerRef.current !== null) {
+      window.clearTimeout(tourTimerRef.current);
+      tourTimerRef.current = null;
+    }
+
+    if (currentUserId === null) {
+      setGuideState(getDefaultGuideState());
+      setWelcomeOpen(false);
+      setGuideDrawerOpen(false);
+      setTourOpen(false);
+      setTourPrepNonce(0);
+      setTopologyEditMode(false);
+      setTourEditConfirmOpen(false);
+      setLocateRequest(null);
+      setGuideMetrics(null);
+      setGuideMetricsError(null);
+      setGuideMetricsLoading(false);
+      setActiveTab('topology');
+      setReturnStack([]);
+      return;
+    }
+
+    const saved = loadGuideState(currentUserId);
+    setGuideState(saved);
+    setWelcomeOpen(!saved.welcomeDismissed);
+    setGuideDrawerOpen(false);
+    setTourOpen(false);
+    setTourPrepNonce(0);
+    setTopologyEditMode(false);
+    setTourEditConfirmOpen(false);
+    setGuideMetrics(null);
+    setGuideMetricsError(null);
+    fetchGuideMetrics();
+  }, [currentUserId, fetchGuideMetrics]);
+
+  // 页面发生数据变更时刷新向导进度（保持顶栏角标准确）
+  useEffect(() => {
+    if (mutationVersion > 0 && currentUserRef.current) {
+      fetchGuideMetrics();
+    }
+  }, [mutationVersion, fetchGuideMetrics]);
+
+  useEffect(() => {
+    return () => {
+      if (tourTimerRef.current !== null) {
+        window.clearTimeout(tourTimerRef.current);
+      }
+    };
+  }, []);
+
+  const runTourNow = useCallback(() => {
+    if (tourTimerRef.current !== null) {
+      window.clearTimeout(tourTimerRef.current);
+      tourTimerRef.current = null;
+    }
+    setWelcomeOpen(false);
+    setGuideDrawerOpen(false);
+    setTourEditConfirmOpen(false);
+    setTourOpen(false);
+    setLocateRequest(null);
+    setActiveTab('topology');
+    setReturnStack([]);
+    setTourPrepNonce(Date.now());
+    tourTimerRef.current = window.setTimeout(() => {
+      tourTimerRef.current = null;
+      setTourOpen(true);
+    }, 160);
+  }, []);
+
+  const startTour = useCallback(() => {
+    if (activeTab === 'topology' && topologyEditMode) {
+      setWelcomeOpen(false);
+      setGuideDrawerOpen(false);
+      setTourEditConfirmOpen(true);
+      return;
+    }
+    runTourNow();
+  }, [activeTab, topologyEditMode, runTourNow]);
+
+  const handleTourPrepHandled = useCallback(() => {
+    setTourPrepNonce(0);
+  }, []);
+
+  const handleWelcomeStartTour = useCallback(() => {
+    updateGuideState((prev) => ({ ...prev, welcomeDismissed: true }));
+    startTour();
+  }, [updateGuideState, startTour]);
+
+  const handleWelcomeOpenDrawer = useCallback(() => {
+    updateGuideState((prev) => ({ ...prev, welcomeDismissed: true }));
+    setWelcomeOpen(false);
+    setGuideDrawerOpen(true);
+  }, [updateGuideState]);
+
+  const handleWelcomeDismiss = useCallback(
+    (dontShowAgain: boolean) => {
+      if (dontShowAgain) {
+        updateGuideState((prev) => ({ ...prev, welcomeDismissed: true }));
+      }
+      setWelcomeOpen(false);
+    },
+    [updateGuideState]
+  );
+
+  const handleTourComplete = useCallback(() => {
+    updateGuideState((prev) => ({ ...prev, tourCompleted: true }));
+    setTourOpen(false);
+  }, [updateGuideState]);
+
+  const remainingChecklistCount = useMemo(() => {
+    if (!currentUser) return 0;
+    const items = getChecklistItems(currentUser, guideMetrics, guideState);
+    const hasAutoDetected = items.some((item) => item.autoDetected);
+    if (hasAutoDetected && guideMetrics === null) {
+      return 0;
+    }
+    return items.filter((item) => !item.completed).length;
+  }, [currentUser, guideMetrics, guideState]);
+
+  const tourSteps = useMemo(() => {
+    if (!currentUser) return [];
+    return getTourSteps(currentUser);
+  }, [currentUser]);
 
   const switchTab = (next: AppTab) => {
     setActiveTab(next);
@@ -163,7 +393,11 @@ export default function App() {
           </div>
         </NavbarBrand>
 
-        <NavbarContent className="hidden sm:flex gap-1.5 lg:gap-2.5 overflow-x-auto" justify="center">
+        <NavbarContent
+          data-tour="nav-tabs"
+          className="hidden sm:flex gap-1.5 lg:gap-2.5 overflow-x-auto"
+          justify="center"
+        >
           <NavbarItem isActive={activeTab === 'topology'} className="shrink-0">
             <Button
               variant={activeTab === 'topology' ? 'flat' : 'light'}
@@ -278,6 +512,22 @@ export default function App() {
           <Button
             size="sm"
             variant="flat"
+            data-tour="guide-trigger"
+            className="bg-slate-800 text-slate-200 text-xs gap-1.5 px-2.5 h-8 shrink-0"
+            title="打开操作向导"
+            startContent={<BookOpen className="w-3.5 h-3.5 text-sky-400" />}
+            onPress={() => setGuideDrawerOpen(true)}
+          >
+            <span className="hidden md:inline">操作向导</span>
+            {remainingChecklistCount > 0 && (
+              <span className="inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-sky-500 text-[10px] font-semibold leading-none text-white">
+                {remainingChecklistCount}
+              </span>
+            )}
+          </Button>
+          <Button
+            size="sm"
+            variant="flat"
             isIconOnly
             className="bg-slate-800 text-slate-200 min-w-8 w-8 h-8"
             title={theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'}
@@ -338,6 +588,9 @@ export default function App() {
             returnLabel={currentReturnLabel}
             onReturnBack={currentReturnTab ? handleReturnBack : undefined}
             onDataMutated={() => setMutationVersion((v) => v + 1)}
+            tourPrepNonce={tourPrepNonce}
+            onTourPrepHandled={handleTourPrepHandled}
+            onEditModeChange={setTopologyEditMode}
           />
         )}
         {(activeTab === 'nettopo' || returnStack.includes('nettopo')) && (
@@ -414,7 +667,53 @@ export default function App() {
         onClose={() => setPwdModalOpen(false)}
         onSuccess={(u) => {
           if (u) setCurrentUser(u);
+          if (currentUserRef.current?.role === 'admin') {
+            markGuideStepDone(ADMIN_ACCOUNT_SECURITY_STEP_ID);
+          }
         }}
+      />
+
+      <WelcomeGuideModal
+        isOpen={welcomeOpen}
+        currentUser={currentUser}
+        onStartTour={handleWelcomeStartTour}
+        onOpenDrawer={handleWelcomeOpenDrawer}
+        onDismiss={handleWelcomeDismiss}
+      />
+
+      <OnboardingGuideDrawer
+        isOpen={guideDrawerOpen}
+        disableEsc={pwdModalOpen || tourEditConfirmOpen}
+        currentUser={currentUser}
+        guideState={guideState}
+        metrics={guideMetrics}
+        metricsLoading={guideMetricsLoading}
+        metricsError={guideMetricsError}
+        onClose={() => setGuideDrawerOpen(false)}
+        onRefreshMetrics={fetchGuideMetrics}
+        onToggleManualDone={toggleGuideManualDone}
+        onSwitchTab={switchTab}
+        onOpenChangePassword={() => setPwdModalOpen(true)}
+        onStartTour={startTour}
+      />
+
+      <ConfirmDialog
+        isOpen={tourEditConfirmOpen}
+        title="当前处于 2D 布局编辑模式"
+        message={
+          '您当前处于 2D 布局编辑状态，可能包含尚未保存的机排/机柜草稿。\n运行首页界面导览需要退出编辑模式并切回 2D 浏览视图。\n\n请选择放弃未保存草稿并开始导览，或取消返回先点击「保存修改」。'
+        }
+        confirmLabel="放弃草稿并开始导览"
+        confirmColor="warning"
+        onConfirm={runTourNow}
+        onClose={() => setTourEditConfirmOpen(false)}
+      />
+
+      <SpotlightTour
+        isOpen={tourOpen}
+        steps={tourSteps}
+        onComplete={handleTourComplete}
+        onClose={() => setTourOpen(false)}
       />
     </div>
   );

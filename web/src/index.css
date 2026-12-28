@@ -432,3 +432,51 @@ html[data-theme='light'] .rk-alert-reason-card {
   border-color: #fca5a5;
   color: #991b1b;
 }
+
+/* ---- 应用内操作向导（抽屉遮罩、入场动画与气泡导览幕布，兼容深浅主题） ---- */
+:root {
+  --rk-tour-scrim: rgba(2, 6, 23, 0.72);
+}
+html[data-theme='light'] {
+  --rk-tour-scrim: rgba(15, 23, 42, 0.48);
+}
+.rk-guide-backdrop {
+  background-color: rgba(2, 6, 23, 0.62);
+  backdrop-filter: blur(2px);
+}
+html[data-theme='light'] .rk-guide-backdrop {
+  background-color: rgba(15, 23, 42, 0.32);
+}
+@keyframes rk-drawer-slide-in {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+.rk-drawer-in {
+  animation: rk-drawer-slide-in 0.2s ease-out;
+}
+.rk-guide-hover:hover {
+  background-color: rgba(51, 65, 85, 0.42);
+}
+html[data-theme='light'] .rk-guide-hover:hover {
+  background-color: #f1f5f9;
+}
+.rk-guide-icon-btn {
+  color: #94a3b8;
+}
+.rk-guide-icon-btn:hover {
+  color: #f1f5f9;
+  background-color: rgba(30, 41, 59, 0.8);
+}
+html[data-theme='light'] .rk-guide-icon-btn {
+  color: #64748b;
+}
+html[data-theme='light'] .rk-guide-icon-btn:hover {
+  color: #0f172a;
+  background-color: #f1f5f9;
+}
