@@ -209,28 +209,38 @@ export function OnboardingGuideDrawer({
 
             <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
               <div className="flex items-center gap-1.5 flex-wrap">
-                {item.actions.filter(isActionAvailable).map((act) => (
-                  <Button
-                    key={`${item.id}-${act.label}`}
-                    size="sm"
-                    variant="flat"
-                    color="primary"
-                    className="h-7 text-[11px] px-2.5"
-                    startContent={
-                      act.type === 'open_change_password' ? (
-                        <KeyRound className="w-3 h-3" />
-                      ) : act.type === 'start_tour' ? (
-                        <Compass className="w-3 h-3" />
-                      ) : undefined
-                    }
-                    endContent={
-                      act.type === 'switch_tab' ? <ArrowRight className="w-3 h-3" /> : undefined
-                    }
-                    onPress={() => handleAction(act)}
-                  >
-                    {act.label}
-                  </Button>
-                ))}
+                {item.actions.filter(isActionAvailable).map((act) => {
+                  const tourStepCount =
+                    act.type === 'start_tour'
+                      ? getTourScenario(currentUser, act.tourId).steps.length
+                      : 0;
+                  const btnLabel =
+                    act.type === 'start_tour' && tourStepCount > 0
+                      ? `${tourStepCount} 步${act.label}`
+                      : act.label;
+                  return (
+                    <Button
+                      key={`${item.id}-${act.label}`}
+                      size="sm"
+                      variant="flat"
+                      color="primary"
+                      className="h-7 text-[11px] px-2.5"
+                      startContent={
+                        act.type === 'open_change_password' ? (
+                          <KeyRound className="w-3 h-3" />
+                        ) : act.type === 'start_tour' ? (
+                          <Compass className="w-3 h-3" />
+                        ) : undefined
+                      }
+                      endContent={
+                        act.type === 'switch_tab' ? <ArrowRight className="w-3 h-3" /> : undefined
+                      }
+                      onPress={() => handleAction(act)}
+                    >
+                      {btnLabel}
+                    </Button>
+                  );
+                })}
               </div>
 
               {item.canManualToggle && (
@@ -395,7 +405,8 @@ export function OnboardingGuideDrawer({
                 已按您当前账号权限展示 {moduleGuides.length} 个可用功能模块的核心用途与现场避坑提示：
               </div>
               {moduleGuides.map((mod) => {
-                const hasModTour = getTourScenario(currentUser, mod.tourId).steps.length > 0;
+                const modStepCount = getTourScenario(currentUser, mod.tourId).steps.length;
+                const hasModTour = modStepCount > 0;
                 return (
                 <div
                   key={mod.id}
@@ -424,7 +435,7 @@ export function OnboardingGuideDrawer({
                         }
                       }}
                     >
-                      {hasModTour ? mod.actionLabel : `前往${mod.title}`}
+                      {hasModTour ? `${modStepCount} 步${mod.actionLabel}` : `前往${mod.title}`}
                     </Button>
                   </div>
                   <p className="text-[11px] text-slate-400 leading-relaxed">{mod.purpose}</p>

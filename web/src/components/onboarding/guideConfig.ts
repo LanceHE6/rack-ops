@@ -91,13 +91,33 @@ export interface GuideFaqItem {
 
 export type TourInteractionMode = 'info' | 'click-next' | 'click-finish';
 
+export type TourStepAction =
+  | 'topology:2d'
+  | 'topology:2d-force'
+  | 'topology:enter-edit'
+  | 'topology:exit-edit-if-clean'
+  | 'topology:open-first-rack'
+  | 'topology:close-drawer'
+  | 'topology:close-drawer-if-clean'
+  | 'cabling:open-discover'
+  | 'cabling:close-discover'
+  | 'cabling:close-discover-if-clean'
+  | 'users:open-create'
+  | 'users:close-create'
+  | 'users:close-create-if-clean';
+
+export interface TourCommand {
+  action: TourStepAction;
+  nonce: number;
+}
+
 export interface TourStepConfig {
   id: string;
   target: string;
   title: string;
   description: string;
   tab?: GuideAppTab;
-  requireTopology2D?: boolean;
+  stepAction?: TourStepAction;
   placement?: 'bottom' | 'top' | 'left' | 'right';
   permission?: Permission;
   interactionMode?: TourInteractionMode;
@@ -204,16 +224,16 @@ export function getWelcomeConfig(user: User): WelcomeConfig {
   if (user.role === 'admin') {
     return {
       role: 'admin',
-      title: '系统管理员 · 交互式跨页上手向导',
-      subtitle: '自动跳转目标页面 + 高亮气泡手把手带你完成 5 步落地',
+      title: '系统管理员 · 沉浸式实操向导',
+      subtitle: '自动跳转页面并深入功能内部，一步步带你完成全流程操作',
       description:
-        '您拥有 RackOps 全部管理权限。启动交互式引导后，系统会自动带您穿梭机房拓扑、网口接线、网络拓扑、设备总览与告警监控，高亮区域均支持直接真实点击操作。',
+        '您拥有 RackOps 全部管理权限。点击引导后，系统不仅会跨页跳转，还会带你进入 2D 编辑布局态、机柜 U 位抽屉、LLDP 自动发现弹窗与新增成员表单，手把手演示每一步怎么点。',
       steps: [
-        { title: '账号安全与成员协作', desc: '高亮引导修改默认密码、查阅权限矩阵并新建同事账号。' },
-        { title: '搭建真实机房布局', desc: '直达 2D 工具栏引导新建机排、清理演示机排并保存布局。' },
-        { title: '录入真实机房设备', desc: '引导点击机柜抽屉两步录入设备，配合连通性校验与搜索定位。' },
-        { title: '完成首次硬件采集', desc: '高亮触发「一键采集」，并自动跳告警监控核查结果。' },
-        { title: '同步网口与自动接线', desc: '跨页串联 LLDP/MAC 自动发现连线 → 网络拓扑自动出图。' },
+        { title: '账号安全与 RBAC 分权', desc: '改密、查阅权限矩阵并打开新增成员弹窗演示角色与高敏权限配置。' },
+        { title: '编辑机房布局完整流程', desc: '进入 2D 编辑态依次演示新增机排、删演示排、加/拖/删机柜与保存。' },
+        { title: '机柜抽屉录入与管理设备', desc: '打开机柜抽屉演示 U 位视图、添加设备、编辑机柜、遥测终端与搜索。' },
+        { title: '硬件采集与告警闭环', desc: '触发全机房一键采集，并跨页前往告警监控核查异常原因。' },
+        { title: '网口自动发现与网络拓扑', desc: '打开 LLDP/MAC 发现弹窗演示补采与审核，再跳网络拓扑导出出图。' },
       ],
     };
   }
@@ -221,27 +241,27 @@ export function getWelcomeConfig(user: User): WelcomeConfig {
   if (user.role === 'operator') {
     return {
       role: 'operator',
-      title: '运维工程师 · 交互式跨页上手向导',
-      subtitle: '自动跳转高频运维页面 + 可点击高亮气泡快速熟悉工作流',
+      title: '运维工程师 · 沉浸式实操向导',
+      subtitle: '自动深入高频运维界面，手把手走通完整作业流程',
       description:
-        '您具备机房拓扑、设备维护、网口接线、告警处置与远程终端权限。开启引导后系统会自动跳转各核心页面并高亮关键操作入口，点高亮按钮即可立即上手。',
+        '您具备机房拓扑、设备维护、网口接线、告警处置与远程终端权限。开启向导后系统会直接带您进入机柜抽屉、LLDP 发现弹窗与告警视图，支持亲手点击高亮按钮或点「下一步」跟着演示走通全流程。',
       steps: [
-        { title: '2D / 3D 视图与全局搜索', desc: '高亮体验平面图/3D 切换与关键词秒级定位资产。' },
-        { title: 'U 位管理与状态采集', desc: '直达机柜抽屉 U 位管理与全机房一键采集入口。' },
-        { title: '网口同步与自动发现', desc: '跨页演示 LLDP/MAC 自动发现连线与网络拓扑出图。' },
-        { title: '告警闭环与远程终端', desc: '高亮告警状态页签筛选、刷新核验与机柜终端排障入口。' },
+        { title: '2D / 3D 视图与全局搜索', desc: '演示平面图/3D 切换与关键词秒级定位机柜和设备。' },
+        { title: '机柜抽屉 U 位与设备管理', desc: '打开机柜抽屉依次演示 U 位拖拽、添加设备、硬件遥测与远程终端。' },
+        { title: '网口自动发现与网络拓扑', desc: '打开自动发现弹窗演示补采 MAC 与预览审核，再跳网络拓扑出图。' },
+        { title: '告警闭环与现场排障', desc: '演示告警状态页签筛选、刷新核验与机柜终端直连。' },
       ],
     };
   }
 
   return {
     role: 'viewer',
-    title: '只读查看者 · 交互式跨页上手向导',
-    subtitle: '自动跳转核心浏览页面 + 高亮气泡带你熟悉定位与导出',
+    title: '只读查看者 · 沉浸式浏览向导',
+    subtitle: '自动进入机柜视图、网络拓扑与设备总览，一步步熟悉查阅与导出',
     description:
-      '您可以随时巡览 2D / 3D 机房视图、检索资产位置、查看网络拓扑并导出设备台账。启动交互式引导即可自动跨页高亮每个常用功能入口。',
+      '您可以随时巡览 2D / 3D 机房视图、打开机柜查看 U 位与硬件状态、查阅网络拓扑并导出设备台账。启动引导后系统会带您逐步体验每个查阅流程。',
     steps: [
-      { title: '2D 平面图与 3D 全景交互', desc: '高亮 2D/3D 切换与机房画布，掌握旋转/平移与右键看跳线。' },
+      { title: '2D / 3D 与机柜 U 位视图', desc: '演示切换 2D/3D 并打开机柜抽屉查看只读 U 位、3D 透视与遥测详情。' },
       { title: '全局搜索一键定位', desc: '高亮全局搜索框，按设备名/IP/型号/SN/使用人/标签秒定位。' },
       { title: '网络拓扑与表格导出', desc: '自动跳转网络拓扑导出 SVG/PNG，再跳设备总览导出 Excel。' },
     ],
@@ -279,10 +299,10 @@ export function getChecklistItems(
       {
         id: ADMIN_ACCOUNT_SECURITY_STEP_ID,
         step: 1,
-        title: '账号安全与成员协作',
-        summary: '修改默认管理员密码，并按团队分工创建运维工程师或只读账号。',
+        title: '账号安全与 RBAC 成员分权',
+        summary: '修改默认管理员密码，并进入新增成员弹窗按角色与高敏权限创建同事账号。',
         tips: [
-          '点击「气泡引导」将依次高亮右上角账号菜单、成员管理权限矩阵与新建成员按钮。',
+          '启动引导将依次带你查看改密入口、权限矩阵，并打开「新建成员」弹窗讲解角色与高敏权限点。',
           '也可点击「直接改密」立即修改密码，修改成功后本步骤自动标为完成。',
         ],
         completed: manualSet.has(ADMIN_ACCOUNT_SECURITY_STEP_ID),
@@ -291,7 +311,7 @@ export function getChecklistItems(
         metricBadge: userBadge,
         tourId: 'checklist-admin-security',
         actions: [
-          { label: '气泡引导', type: 'start_tour', tourId: 'checklist-admin-security' },
+          { label: '实操引导', type: 'start_tour', tourId: 'checklist-admin-security' },
           { label: '直接改密', type: 'open_change_password' },
         ],
       },
@@ -299,9 +319,9 @@ export function getChecklistItems(
         id: 'admin-room-layout',
         step: 2,
         title: '搭建真实机房布局（清理演示数据）',
-        summary: '手动清理带 [demo] 标记的演示机排并规划真实机排与机柜。',
+        summary: '进入 2D 编辑布局完整体验新增机排、删演示排、加/拖/删机柜与保存修改。',
         tips: [
-          '进入 2D「编辑布局」手动删除/修改演示机排，再「新建机排」规划真实机柜，改完务必点「保存修改」。',
+          '点击引导将直接带你进入 2D 编辑态，一步步演示新增机排、删除演示排、添加机柜、拖动/删除机柜、撤销重做与保存。',
           '系统自动检测：剩余演示设备为 0 且真实机柜数大于 0 时自动完成。',
         ],
         completed: Boolean(metrics && metrics.demoDeviceCount === 0 && metrics.totalRacks > 0),
@@ -309,15 +329,15 @@ export function getChecklistItems(
         canManualToggle: false,
         metricBadge: layoutBadge,
         tourId: 'checklist-admin-layout',
-        actions: [{ label: '气泡引导', type: 'start_tour', tourId: 'checklist-admin-layout' }],
+        actions: [{ label: '实操引导', type: 'start_tour', tourId: 'checklist-admin-layout' }],
       },
       {
         id: 'admin-real-devices',
         step: 3,
-        title: '录入真实机房设备',
-        summary: '在真实机柜中按 U 位录入服务器、交换机、存储等核心资产。',
+        title: '在机柜中录入与管理设备',
+        summary: '打开机柜 U 位详情抽屉，走通添加设备、编辑机柜、硬件遥测、远程终端与全局搜索。',
         tips: [
-          '在机柜抽屉使用两步录入法先选空 U 位再填 IP 与凭据，保存前先点击「连通性校验」。',
+          '点击引导会帮你打开机柜抽屉，逐步演示 U 位/3D 视图、两步添加设备、编辑机柜、设备详情面板与全局秒搜。',
           '系统自动检测：录入至少 1 台非演示真实设备后自动完成。',
         ],
         completed: Boolean(metrics && metrics.realDeviceCount > 0),
@@ -325,13 +345,13 @@ export function getChecklistItems(
         canManualToggle: false,
         metricBadge: realDeviceBadge,
         tourId: 'checklist-admin-devices',
-        actions: [{ label: '气泡引导', type: 'start_tour', tourId: 'checklist-admin-devices' }],
+        actions: [{ label: '实操引导', type: 'start_tour', tourId: 'checklist-admin-devices' }],
       },
       {
         id: 'admin-first-collect',
         step: 4,
         title: '完成首次硬件状态采集',
-        summary: '对真实设备执行首次采集，点亮在线状态、温度与硬件健康监控。',
+        summary: '对真实设备执行首次采集，并前往告警监控核查采集结果与异常原因。',
         tips: [
           '点击「一键采集」立即轮询全部真实设备（带 [demo] 演示设备会被自动跳过），异常可在告警监控核查。',
           '系统自动检测：至少 1 台真实设备成功产出采集时间戳后自动完成。',
@@ -341,15 +361,15 @@ export function getChecklistItems(
         canManualToggle: false,
         metricBadge: collectBadge,
         tourId: 'checklist-admin-collect',
-        actions: [{ label: '气泡引导', type: 'start_tour', tourId: 'checklist-admin-collect' }],
+        actions: [{ label: '实操引导', type: 'start_tour', tourId: 'checklist-admin-collect' }],
       },
       {
         id: 'admin-ports-links',
         step: 5,
-        title: '同步网口与自动发现接线',
-        summary: '拉取物理网口与 MAC 地址，自动发现设备连线并生成网络拓扑图。',
+        title: '网口自动发现与网络拓扑生成',
+        summary: '打开 LLDP/MAC 自动发现弹窗演示补采与预览审核，再跨页查看并导出网络拓扑。',
         tips: [
-          '推荐顺序：交换机配 SSH/Telnet → 网口接线「自动发现连线 (LLDP/MAC)」内先同步网口再自动发现 → 网络拓扑自动出图。',
+          '点击引导会带你打开自动发现窗口演示「补采缺失 MAC 并重扫」与候选连线审核，再自动跳网络拓扑演示布局与导出。',
           '系统自动检测：存在至少 1 条不涉及演示设备的真实连线后自动完成。',
         ],
         completed: Boolean(metrics && metrics.realLinkCount > 0),
@@ -357,7 +377,7 @@ export function getChecklistItems(
         canManualToggle: false,
         metricBadge: linkBadge,
         tourId: 'checklist-admin-cabling',
-        actions: [{ label: '气泡引导', type: 'start_tour', tourId: 'checklist-admin-cabling' }],
+        actions: [{ label: '实操引导', type: 'start_tour', tourId: 'checklist-admin-cabling' }],
       },
     ];
   }
@@ -382,15 +402,15 @@ export function getChecklistItems(
         autoDetected: false,
         canManualToggle: true,
         tourId: 'checklist-op-views',
-        actions: [{ label: '气泡引导', type: 'start_tour', tourId: 'checklist-op-views' }],
+        actions: [{ label: '实操引导', type: 'start_tour', tourId: 'checklist-op-views' }],
       },
       {
         id: 'op-device-collect',
         step: 2,
-        title: '掌握设备 U 位管理与状态采集',
-        summary: '完成设备上下架、U 位拖拽调整、跨机柜迁移与硬件遥测采集。',
+        title: '掌握机柜 U 位管理、设备录入与详情控制台',
+        summary: '打开机柜抽屉一步步熟悉 U 位视图、添加设备、编辑机柜、硬件遥测与远程终端。',
         tips: [
-          '在机柜抽屉内按住设备左侧 U 位标签可拖拽调位，或通过「迁移」跨机柜调整位置并选择是否保留连线。',
+          '点击引导自动打开机柜抽屉，依次带你熟悉 U 位拖拽移位、两步添加设备与设备详情面板。',
           '修改设备 IP 或凭据后先点「连通性校验」，确认无误再触发「一键采集」。',
         ],
         completed: manualSet.has('op-device-collect'),
@@ -398,15 +418,15 @@ export function getChecklistItems(
         canManualToggle: true,
         metricBadge: devBadge,
         tourId: 'checklist-op-device-collect',
-        actions: [{ label: '气泡引导', type: 'start_tour', tourId: 'checklist-op-device-collect' }],
+        actions: [{ label: '实操引导', type: 'start_tour', tourId: 'checklist-op-device-collect' }],
       },
       {
         id: 'op-cabling-nettopo',
         step: 3,
-        title: '掌握网口同步、LLDP 自动发现与网络拓扑',
-        summary: '按标准流程同步网口与 MAC，自动发现接线并在网络拓扑中核对。',
+        title: '掌握网口自动发现与网络拓扑出图',
+        summary: '打开 LLDP/MAC 自动发现弹窗演示补采与审核，再跨页到网络拓扑核对并导出。',
         tips: [
-          '操作顺序：交换机配 SSH → 网口接线同步网口与 LLDP/MAC 自动发现 → 到「网络拓扑」检查互联图。',
+          '操作顺序：交换机配 SSH → 网口接线打开自动发现补采 MAC 与预览应用 → 到「网络拓扑」检查互联图。',
           '网口详情中的对端链接可一键跳转 3D 视图并高亮该条跳线两端。',
         ],
         completed: manualSet.has('op-cabling-nettopo'),
@@ -414,22 +434,22 @@ export function getChecklistItems(
         canManualToggle: true,
         metricBadge: linkBadge,
         tourId: 'checklist-op-cabling',
-        actions: [{ label: '气泡引导', type: 'start_tour', tourId: 'checklist-op-cabling' }],
+        actions: [{ label: '实操引导', type: 'start_tour', tourId: 'checklist-op-cabling' }],
       },
       {
         id: 'op-alerts-console',
         step: 4,
         title: '掌握告警处置与 WebSSH / Telnet 远程终端',
-        summary: '快速定位告警根因并执行忽略/恢复处置，必要时直连终端排查。',
+        summary: '快速定位告警根因并执行忽略/恢复处置，必要时进入机柜详情直连终端排查。',
         tips: [
           '在「告警监控」按活跃/已恢复/已忽略页签和等级、类型筛选异常，处理完可即时刷新核验。',
-          '打开机柜设备详情点击终端入口即可在浏览器内发起 WebSSH / Telnet 会话。',
+          '引导最后会带你打开机柜抽屉定位右侧设备详情中的 WebSSH / Telnet 远程终端入口。',
         ],
         completed: manualSet.has('op-alerts-console'),
         autoDetected: false,
         canManualToggle: true,
         tourId: 'checklist-op-alerts',
-        actions: [{ label: '气泡引导', type: 'start_tour', tourId: 'checklist-op-alerts' }],
+        actions: [{ label: '实操引导', type: 'start_tour', tourId: 'checklist-op-alerts' }],
       },
     ];
   }
@@ -438,17 +458,17 @@ export function getChecklistItems(
     {
       id: 'viewer-views-3d',
       step: 1,
-      title: '熟悉 2D 平面图、机排视角与 3D 全景交互',
-      summary: '掌握三种视角切换及 3D 交互手势，直观查看机柜与线缆布局。',
+      title: '熟悉 2D / 3D 视图与机柜只读 U 位抽屉',
+      summary: '体验 2D/3D 切换并打开机柜详情抽屉，查看 U 位分布、3D 透视与设备硬件遥测。',
       tips: [
-        '2D 平面图点击机排名称进入机排视角，点击机柜打开 U 位与设备详情抽屉。',
-        '3D 全景操作：左键拖动旋转、右键拖动平移、滚轮缩放、左键点设备看详情、右键点设备显示该设备跳线。',
+        '点击引导将带你切换视角并打开机柜抽屉，逐项认识只读 U 位图、设备遥测与全局搜索。',
+        '3D 全景操作：左键拖动旋转、右键拖动平移、滚轮缩放、左键点设备看详情、右键点设备显示跳线。',
       ],
       completed: manualSet.has('viewer-views-3d'),
       autoDetected: false,
       canManualToggle: true,
       tourId: 'checklist-viewer-views',
-      actions: [{ label: '气泡引导', type: 'start_tour', tourId: 'checklist-viewer-views' }],
+      actions: [{ label: '实操引导', type: 'start_tour', tourId: 'checklist-viewer-views' }],
     },
     {
       id: 'viewer-global-search',
@@ -463,7 +483,7 @@ export function getChecklistItems(
       autoDetected: false,
       canManualToggle: true,
       tourId: 'checklist-viewer-search',
-      actions: [{ label: '气泡引导', type: 'start_tour', tourId: 'checklist-viewer-search' }],
+      actions: [{ label: '实操引导', type: 'start_tour', tourId: 'checklist-viewer-search' }],
     },
     {
       id: 'viewer-topo-export',
@@ -478,7 +498,7 @@ export function getChecklistItems(
       autoDetected: false,
       canManualToggle: true,
       tourId: 'checklist-viewer-topo-export',
-      actions: [{ label: '气泡引导', type: 'start_tour', tourId: 'checklist-viewer-topo-export' }],
+      actions: [{ label: '实操引导', type: 'start_tour', tourId: 'checklist-viewer-topo-export' }],
     },
   ];
 }
@@ -489,13 +509,12 @@ const ALL_MODULE_GUIDES: ModuleGuideItem[] = [
     title: '机房拓扑透视',
     purpose: '通过 2D 机房平面图、机排正视图和 3D 全景模型管理机柜布局、U 位资产与硬件运行态势。',
     tips: [
-      '2D「编辑布局」采用草稿模式，支持 Ctrl+Z / Ctrl+Y 撤销重做，改动后必须点击「保存修改」才会持久化。',
-      '点击机排标签进入机排正视图，点击机柜打开详情抽屉；拖住设备行首 U 位标签可直接上下调位。',
-      '3D 全景下左键旋转、右键平移、滚轮缩放；默认不画全量跳线，右键点击设备即可高亮其全部连线。',
-      '顶栏「一键采集」会轮询全部真实设备，备注带 [demo] 的演示设备会被自动跳过。',
+      '2D「编辑布局」支持拖拽机排/机柜、添加/删除机柜、Ctrl+Z/Y 撤销重做，改完必须点「保存修改」落库。',
+      '点击机柜打开 U 位抽屉可添加设备、拖拽调 U 位、查看带外温度与磁盘健康并直连 WebSSH/BMC。',
+      '3D 全景下左键旋转、右键平移、滚轮缩放；右键点击设备可高亮其全部跳线。',
     ],
     tourId: 'module-topology',
-    actionLabel: '进入并开启气泡引导',
+    actionLabel: '实操引导',
   },
   {
     id: 'nettopo',
@@ -507,19 +526,19 @@ const ALL_MODULE_GUIDES: ModuleGuideItem[] = [
       '支持按机排、机柜、设备类型、网段与标签筛选，点击任意节点可反向定位机柜抽屉或 3D 视图。',
     ],
     tourId: 'module-nettopo',
-    actionLabel: '进入并开启气泡引导',
+    actionLabel: '实操引导',
   },
   {
     id: 'cabling',
     title: '网口接线',
     purpose: '统一管理服务器、交换机、存储的物理端口、MAC 地址与线缆连接，提供 LLDP/MAC 自动发现。',
     tips: [
-      '标准顺序：交换机配 SSH/Telnet → 点击「自动发现连线 (LLDP/MAC)」同步网口并发现连线 → 核对写入。',
+      '标准顺序：交换机配 SSH/Telnet → 打开「自动发现连线 (LLDP/MAC)」补采 MAC 并预览审核 → 批量写入。',
       '支持按状态、网口类型、速率与外部端点快速筛选，并可一键导出 CSV 清单。',
       '列表中的定位按钮可直接跳转到 3D 视图并聚焦该条跳线及两端设备。',
     ],
     tourId: 'module-cabling',
-    actionLabel: '进入并开启气泡引导',
+    actionLabel: '实操引导',
   },
   {
     id: 'devices',
@@ -531,7 +550,7 @@ const ALL_MODULE_GUIDES: ModuleGuideItem[] = [
       '点击任意行中的定位按钮可直接跳转对应机柜抽屉或 3D 视图。',
     ],
     tourId: 'module-devices',
-    actionLabel: '进入并开启气泡引导',
+    actionLabel: '实操引导',
   },
   {
     id: 'alerts',
@@ -543,7 +562,7 @@ const ALL_MODULE_GUIDES: ModuleGuideItem[] = [
       '采集类报错建议跳转设备详情使用「连通性校验」排查 SSH / BMC。',
     ],
     tourId: 'module-alerts',
-    actionLabel: '进入并开启气泡引导',
+    actionLabel: '实操引导',
   },
   {
     id: 'audit',
@@ -551,12 +570,12 @@ const ALL_MODULE_GUIDES: ModuleGuideItem[] = [
     permission: 'audit:read',
     purpose: '全量记录用户登录登出、拓扑变更、资产增删、高敏凭据读取与权限修改操作。',
     tips: [
-      '支持按操作人/关键词、动作类型、目标类型、结果状态与时间区间组合过滤。',
+      '支持按操作人/IP 关键词、动作类型、目标类型、结果状态与时间区间组合过滤。',
       '读取设备明文凭据、重置成员密码、强制下线等敏感操作均带有来源 IP 与详情留痕。',
       '排查误操作或变更回溯时，可展开对应记录核对变更摘要。',
     ],
     tourId: 'module-audit',
-    actionLabel: '进入并开启气泡引导',
+    actionLabel: '实操引导',
   },
   {
     id: 'users',
@@ -565,11 +584,11 @@ const ALL_MODULE_GUIDES: ModuleGuideItem[] = [
     purpose: '维护团队成员账号生命周期、角色授权、细粒度权限微调、密码重置与强制下线。',
     tips: [
       '点击「权限矩阵」可一眼核对系统管理员、运维工程师、只读查看者三大角色的模块权限边界。',
-      '点击「新建成员」创建账号时可叠加细粒度自定义权限覆盖。',
+      '点击「新建成员」打开表单可选择预设角色并按需叠加细粒度自定义权限（注意高敏凭据权限）。',
       '回收权限或成员离职时，禁用账号并点击「强制下线」可令旧登录令牌立即失效。',
     ],
     tourId: 'module-users',
-    actionLabel: '进入并开启气泡引导',
+    actionLabel: '实操引导',
   },
   {
     id: 'tags',
@@ -581,7 +600,7 @@ const ALL_MODULE_GUIDES: ModuleGuideItem[] = [
       '为设备打标后，可在机房全局搜索、网络拓扑与设备总览中按标签快速聚焦目标资产。',
     ],
     tourId: 'module-tags',
-    actionLabel: '进入并开启气泡引导',
+    actionLabel: '实操引导',
   },
 ];
 
@@ -609,11 +628,11 @@ export function getGuideFaqs(user: User): GuideFaqItem[] {
       question: '网络拓扑图为空，或缺少部分设备的连线怎么办？',
       answers: [
         '网络拓扑根据「网口接线」数据生成，仅录入设备但尚未建立接线关系时不会出现连线。',
-        '请按顺序操作：① 先给交换机配置好 SSH/Telnet 凭据；② 在「网口接线」点击「自动发现连线 (LLDP/MAC)」先同步网口与 MAC，再发现并确认写入连线。',
+        '请按顺序操作：① 先给交换机配置好 SSH/Telnet 凭据；② 在「网口接线」点击「自动发现连线 (LLDP/MAC)」先补采缺失 MAC 并重扫，再预览确认写入连线。',
         '若目标交换机未开启 LLDP 或部分口连向机房外设备，可在网口接线页手工补充连线，并检查网络拓扑页是否启用了过严的筛选条件。',
       ],
       relatedAction: {
-        label: canCablingWrite ? '启动网口发现引导' : '查看网口与网络拓扑引导',
+        label: canCablingWrite ? '启动网口发现实操引导' : '查看网口与网络拓扑引导',
         type: 'start_tour',
         tourId: 'checklist-admin-cabling',
       },
@@ -635,7 +654,7 @@ export function getGuideFaqs(user: User): GuideFaqItem[] {
         '完成所有调整后，必须点击工具栏中的「保存修改」按钮将布局提交落库；未保存前刷新页面或切换视图会丢弃草稿。',
       ],
       relatedAction: canTopologyWrite
-        ? { label: '启动布局编辑引导', type: 'start_tour', tourId: 'checklist-admin-layout' }
+        ? { label: '启动编辑布局完整引导', type: 'start_tour', tourId: 'checklist-admin-layout' }
         : undefined,
     },
     {
@@ -643,10 +662,10 @@ export function getGuideFaqs(user: User): GuideFaqItem[] {
       question: '如何手动清理系统自带的演示机房数据？',
       answers: [
         '为避免误删已录入的真实资产，平台不提供一键清空按钮，推荐通过 2D 布局编辑安全清理。',
-        '进入「机房拓扑」2D 平面图 → 点击工具栏「编辑布局」→ 手动删除带 [demo] 演示设备的机排或机柜（或改名后逐台删除演示设备）→ 新建您的真实机排 → 点击「保存修改」生效。',
+        '进入「机房拓扑」2D 平面图 → 点击工具栏「编辑布局」→ 点击演示机排橙色标签右侧红色 × 删除整排（或单独删机柜）→ 新增您的真实机排 → 点击「保存修改」生效。',
       ],
       relatedAction: canTopologyWrite
-        ? { label: '启动布局清理引导', type: 'start_tour', tourId: 'checklist-admin-layout' }
+        ? { label: '启动布局清理实操引导', type: 'start_tour', tourId: 'checklist-admin-layout' }
         : undefined,
     },
     {
@@ -665,50 +684,298 @@ function filterByPermission(user: User, steps: TourStepConfig[]): TourStepConfig
   return steps.filter((step) => !step.permission || hasPermission(user, step.permission));
 }
 
-function buildCablingAndNettopoSteps(): TourStepConfig[] {
+/** 流程 A：编辑机房布局完整实操流程 */
+function buildLayoutEditFlowSteps(): TourStepConfig[] {
   return [
     {
-      id: 'cabling-discover',
-      tab: 'cabling',
-      permission: 'cabling:write',
-      target: '[data-tour="cabling-discover"]',
-      title: '同步网口与 LLDP/MAC 自动发现',
+      id: 'layout-step-enter',
+      tab: 'topology',
+      stepAction: 'topology:2d',
+      permission: 'topology:write',
+      target: '[data-tour="layout-enter-edit"]',
+      title: '点击进入 2D 编辑布局',
       description:
-        '给交换机配好 SSH/Telnet 凭据后点击这里：弹窗内支持先一键同步主机与交换机网口/MAC，再运行 LLDP/MAC 自动发现并核对写入连线。',
+        '点击「编辑布局」进入 2D 布局编辑态，可调整机排位置、添加或删除机柜、以及清理自带演示机排。',
       placement: 'bottom',
-      interactionMode: 'click-finish',
-      actionHint: '可直接点击高亮按钮打开自动发现弹窗，或点「下一步」继续预览',
+      interactionMode: 'click-next',
+      actionHint: '可直接点击高亮的「编辑布局」进入，或点「下一步」自动进入编辑界面',
     },
     {
-      id: 'cabling-export',
-      tab: 'cabling',
-      target: '[data-tour="cabling-export"]',
-      title: '导出网口接线清单 CSV',
-      description: '完成接线核对后，可随时将当前筛选出的全部接线记录导出为 CSV 表格用于机房理线。',
+      id: 'layout-step-add-row',
+      tab: 'topology',
+      stepAction: 'topology:enter-edit',
+      permission: 'topology:write',
+      target: '[data-tour="edit-add-row"]',
+      title: '在编辑态新增机排',
+      description:
+        '需要新增一排机柜时点击右上角「新增机排」，可设置排名称、编号前缀（如 C）、机柜数量、默认 U 高与正面朝向。',
       placement: 'bottom',
       interactionMode: 'info',
     },
     {
-      id: 'nettopo-layout',
-      tab: 'nettopo',
-      target: '[data-tour="nettopo-layout"]',
-      title: '查看自动生成的网络拓扑',
+      id: 'layout-step-row-label',
+      tab: 'topology',
+      stepAction: 'topology:enter-edit',
+      permission: 'topology:write',
+      target: '[data-tour="edit-row-label"]',
+      title: '移动整排 / 删除整排（清理演示机排）',
       description:
-        '接线写入后这里会自动出图；可一键切换「拓扑视图 / 机柜分组」与「直线 / 折线」，点选设备节点还能反向跳回机柜。',
+        '按住橙色机排标签拖拽可整排按网格吸附移动；点击标签右侧红色 × 可删除整排——清理自带演示机排就点这里！',
       placement: 'bottom',
       interactionMode: 'info',
-      actionHint: '可直接点击切换视图/线型体验，再点「下一步」',
     },
     {
-      id: 'nettopo-export',
-      tab: 'nettopo',
-      target: '[data-tour="nettopo-export"]',
-      title: '导出高清拓扑图 (SVG / PNG)',
-      description: '支持将当前网络拓扑一键导出为矢量 SVG 或高清 PNG 图片，便于汇报与文档存档。',
+      id: 'layout-step-add-rack',
+      tab: 'topology',
+      stepAction: 'topology:enter-edit',
+      permission: 'topology:write',
+      target: '[data-tour="edit-add-rack"]',
+      title: '如何添加机柜',
+      description:
+        '点击任意机排末尾的绿色虚线「+ 添加机柜」框，即可在该排尾部快速追加一台 42U 机柜（本地草稿，随时可撤销）。',
+      placement: 'bottom',
+      interactionMode: 'info',
+      actionHint: '你现在就可以点击试试追加机柜，或直接点「下一步」继续看',
+    },
+    {
+      id: 'layout-step-drag-rack',
+      tab: 'topology',
+      stepAction: 'topology:enter-edit',
+      permission: 'topology:write',
+      target: '[data-tour="edit-rack-card"]',
+      title: '如何拖动单个机柜',
+      description: '按住任意机柜卡片拖动，可在机排内（甚至跨排）按整格吸附灵活调整机柜位置。',
+      placement: 'bottom',
+      interactionMode: 'info',
+    },
+    {
+      id: 'layout-step-delete-rack',
+      tab: 'topology',
+      stepAction: 'topology:enter-edit',
+      permission: 'topology:write',
+      target: '[data-tour="edit-delete-rack"]',
+      title: '如何删除单个机柜',
+      description: '点击机柜卡片右上角红色 × 并在确认框中确认，即可从当前布局草稿中移除该机柜（保存后生效）。',
+      placement: 'bottom',
+      interactionMode: 'info',
+    },
+    {
+      id: 'layout-step-undo-redo',
+      tab: 'topology',
+      stepAction: 'topology:enter-edit',
+      permission: 'topology:write',
+      target: '[data-tour="edit-undo-redo"]',
+      title: '撤销 / 重做防误操作',
+      description: '编辑期间删错机柜或拖歪位置不用慌，随时点击「撤销 / 重做」（或按 Ctrl+Z / Ctrl+Y）快速回退。',
+      placement: 'bottom',
+      interactionMode: 'info',
+    },
+    {
+      id: 'layout-step-save-discard',
+      tab: 'topology',
+      stepAction: 'topology:enter-edit',
+      permission: 'topology:write',
+      target: '[data-tour="edit-save-discard"]',
+      title: '保存修改或放弃修改（最关键！）',
+      description:
+        '所有编辑仅暂存在本地草稿中，务必点击蓝色「保存修改」一次性落库生效；若本次只是跟着向导体验，点「放弃修改」或直接点「完成」即可安全退出。',
       placement: 'bottom',
       interactionMode: 'info',
     },
   ];
+}
+
+/** 流程 B：机柜抽屉内录入与管理设备完整实操流程 */
+function buildRackDeviceFlowSteps(): TourStepConfig[] {
+  return [
+    {
+      id: 'device-step-open-rack',
+      tab: 'topology',
+      stepAction: 'topology:2d',
+      target: '[data-tour="first-rack-card"]',
+      title: '点击机柜打开 U 位管理抽屉',
+      description: '在 2D 机房平面图中单击任意机柜卡片，即可滑出该机柜的 42U 标尺与设备详情抽屉。',
+      placement: 'bottom',
+      interactionMode: 'click-next',
+      actionHint: '可直接点击高亮机柜打开，或点「下一步」自动帮你打开第一个机柜',
+    },
+    {
+      id: 'device-step-rack-view-tabs',
+      tab: 'topology',
+      stepAction: 'topology:open-first-rack',
+      target: '[data-tour="rack-view-tabs"]',
+      title: '认识「U 位视图 / 3D 透视」与拖拽移位',
+      description:
+        '左侧展示 42U 标尺与设备堆叠，可随时切到机柜 3D 透视；管理员/运维员按住设备行首 U 标签可上下拖拽直接换 U 位（冲突自动拦截）。',
+      placement: 'bottom',
+      interactionMode: 'info',
+      actionHint: '可直接点击切换 U位视图 / 3D透视 体验，再点「下一步」',
+    },
+    {
+      id: 'device-step-add-device',
+      tab: 'topology',
+      stepAction: 'topology:open-first-rack',
+      permission: 'device:write',
+      target: '[data-tour="rack-add-device"]',
+      title: '点击「添加设备」两步录入资产与凭据',
+      description:
+        '点击「添加设备」采用两步录入法：① 选设备 U 高度并在机柜条上点选空 U 位（冲突实时标红）；② 填管理 IP、BMC IP 与 SSH/Redfish 凭据，建议先点「连通性校验」再保存。',
+      placement: 'bottom',
+      interactionMode: 'info',
+    },
+    {
+      id: 'device-step-edit-rack',
+      tab: 'topology',
+      stepAction: 'topology:open-first-rack',
+      permission: 'topology:write',
+      target: '[data-tour="rack-edit-btn"]',
+      title: '编辑机柜属性（名称 / 总 U 数）',
+      description: '点击「编辑机柜」可修改机柜名称、总容量 U 数（如 42U / 47U）以及机柜说明备注。',
+      placement: 'bottom',
+      interactionMode: 'info',
+    },
+    {
+      id: 'device-step-detail-panel',
+      tab: 'topology',
+      stepAction: 'topology:open-first-rack',
+      target: '[data-tour="rack-device-detail"]',
+      title: '查看设备详情、硬件遥测、远程终端与网口',
+      description:
+        '点击左侧任意设备后，右侧可查看温度/电源/磁盘遥测、按需探测 OS 环境、一键打开 WebSSH/Telnet 终端或直达 BMC，并可管理物理网卡与跳线。',
+      placement: 'left',
+      interactionMode: 'info',
+    },
+    {
+      id: 'device-step-global-search',
+      tab: 'topology',
+      stepAction: 'topology:close-drawer',
+      target: '[data-tour="global-search"]',
+      title: '回到机房视图全局秒搜定位',
+      description:
+        '设备录入后，随时在全局搜索输入名称、IP、型号、序列号、使用人或标签即可定位；2D 直接打开机柜，3D 直接高亮设备块。',
+      placement: 'bottom',
+      interactionMode: 'info',
+    },
+  ];
+}
+
+/** 流程 C：网口自动发现与网络拓扑生成完整实操流程 */
+function buildCablingAndNettopoSteps(): TourStepConfig[] {
+  return [
+    {
+      id: 'cabling-step-discover-btn',
+      tab: 'cabling',
+      stepAction: 'cabling:close-discover',
+      permission: 'cabling:write',
+      target: '[data-tour="cabling-discover"]',
+      title: '点击「自动发现连线 (LLDP/MAC)」',
+      description:
+        '给交换机和服务器配好 SSH/BMC 凭据后，点击这里打开只读自动发现窗口（绝不会修改现网交换机配置）。',
+      placement: 'bottom',
+      interactionMode: 'click-next',
+      actionHint: '可直接点击高亮按钮打开，或点「下一步」自动帮你打开自动发现窗口',
+    },
+    {
+      id: 'cabling-step-discover-header',
+      tab: 'cabling',
+      stepAction: 'cabling:open-discover',
+      permission: 'cabling:write',
+      target: '[data-tour="discover-header-actions"]',
+      title: '检查主机 MAC 就绪度与补采/重扫',
+      description:
+        '若上方提示部分主机缺业务网卡或 BMC MAC，先点这里「补采缺失 MAC 并重扫」，系统会并发同步端口 MAC 后重新只读抓取交换机 LLDP 与 MAC 表。',
+      placement: 'bottom',
+      interactionMode: 'info',
+    },
+    {
+      id: 'cabling-step-discover-body',
+      tab: 'cabling',
+      stepAction: 'cabling:open-discover',
+      permission: 'cabling:write',
+      target: '[data-tour="discover-body"]',
+      title: '预览审核候选连线并确认应用',
+      description:
+        '这里按「可新增 / 冲突（勾选将覆盖）/ 已一致」分类展示匹配到的物理连线。逐条勾选核对无误后，点右下角「确认生成网线」批量落库。',
+      placement: 'top',
+      interactionMode: 'info',
+    },
+    {
+      id: 'cabling-step-nettopo-layout',
+      tab: 'nettopo',
+      target: '[data-tour="nettopo-layout"]',
+      title: '跨页前往「网络拓扑」切换布局视角',
+      description:
+        '连线落库后自动在此生成网络拓扑图，可一键切换「拓扑视图 / 机柜分组」与「直线 / 折线」，点击任意节点还能反向定位到 3D 机柜跳线。',
+      placement: 'bottom',
+      interactionMode: 'info',
+      actionHint: '可直接点击切换拓扑视图/机柜分组或直线/折线体验',
+    },
+    {
+      id: 'cabling-step-nettopo-export',
+      tab: 'nettopo',
+      target: '[data-tour="nettopo-export"]',
+      title: '导出高清拓扑图（SVG / PNG）',
+      description: '支持一键导出矢量 SVG 或高清 PNG 拓扑图，方便写入机房交付文档与汇报材料。',
+      placement: 'bottom',
+      interactionMode: 'info',
+    },
+  ];
+}
+
+/** 流程 D：账号安全与 RBAC 成员分权完整实操流程 */
+function buildUsersRbacSteps(includePasswordStep: boolean): TourStepConfig[] {
+  const steps: TourStepConfig[] = [];
+  if (includePasswordStep) {
+    steps.push({
+      id: 'security-step-user-menu',
+      target: '[data-tour="user-menu"]',
+      title: '修改默认管理员密码',
+      description:
+        '首次部署默认账号为 admin / admin123，请点击右上角个人菜单选择「修改密码」立即更换强密码。',
+      placement: 'bottom',
+      interactionMode: 'info',
+      actionHint: '可直接点击右上角账号按钮展开菜单，或点「下一步」前往成员管理',
+    });
+  }
+  steps.push(
+    {
+      id: 'security-step-users-matrix',
+      tab: 'users',
+      stepAction: 'users:close-create',
+      permission: 'user:manage',
+      target: '[data-tour="users-matrix"]',
+      title: '查看 RBAC 角色与权限矩阵',
+      description:
+        '点击「权限矩阵」可总览系统管理员、运维工程师、只读查看者 3 种预设角色的默认权限边界。',
+      placement: 'bottom',
+      interactionMode: 'info',
+    },
+    {
+      id: 'security-step-users-create',
+      tab: 'users',
+      stepAction: 'users:close-create',
+      permission: 'user:manage',
+      target: '[data-tour="users-create"]',
+      title: '点击「新建成员」创建同事账号',
+      description: '点击「新建成员」进入账号创建弹窗，为团队同事分配独立账号与岗位权限。',
+      placement: 'bottom',
+      interactionMode: 'click-next',
+      actionHint: '可直接点击高亮的「新建成员」，或点「下一步」自动帮你打开创建弹窗',
+    },
+    {
+      id: 'security-step-user-form-role',
+      tab: 'users',
+      stepAction: 'users:open-create',
+      permission: 'user:manage',
+      target: '[data-tour="user-form-role"]',
+      title: '在弹窗中配置角色与高敏权限点',
+      description:
+        '选择预设角色后可开启「自定义权限」按需勾选细粒度权限点；注意「设备凭据访问（查看明文 SSH/BMC 密码）」为高敏权限，仅建议授给核心管理员，填完点「确认创建」即可生效。',
+      placement: 'top',
+      interactionMode: 'info',
+    }
+  );
+  return steps;
 }
 
 export function getTourScenario(user: User, tourId: string = FULL_WALKTHROUGH_TOUR_ID): GuideTourScenario {
@@ -720,129 +987,29 @@ export function getTourScenario(user: User, tourId: string = FULL_WALKTHROUGH_TO
 
   switch (tourId) {
     case 'checklist-admin-security':
-      return build(tourId, '上手引导 · 账号安全与成员协作', [
-        {
-          id: 'security-user-menu',
-          target: '[data-tour="user-menu"]',
-          title: '点击右上角账号菜单修改密码',
-          description:
-            '点开右上角账号下拉菜单选择「修改密码」更新默认管理员密码；修改成功后上手清单第 1 步会自动标绿。',
-          placement: 'bottom',
-          interactionMode: 'info',
-          actionHint: '可直接点击右上角账号按钮展开菜单，或点「下一步」前往成员管理',
-        },
-        {
-          id: 'security-users-matrix',
-          tab: 'users',
-          permission: 'user:manage',
-          target: '[data-tour="users-matrix"]',
-          title: '查阅角色与高敏权限矩阵',
-          description:
-            '点击「权限矩阵」可清晰核对系统管理员、运维工程师、只读查看者的模块权限以及高敏凭据访问边界。',
-          placement: 'bottom',
-          interactionMode: 'click-finish',
-          actionHint: '可直接点击「权限矩阵」打开查看，或点「下一步」看新建成员入口',
-        },
-        {
-          id: 'security-users-create',
-          tab: 'users',
-          permission: 'user:manage',
-          target: '[data-tour="users-create"]',
-          title: '新建团队成员账号',
-          description: '点击「新建成员」为同事创建运维或只读账号，支持按需分配细粒度自定义权限。',
-          placement: 'bottom',
-          interactionMode: 'click-finish',
-          actionHint: '直接点击高亮的「新建成员」即可开始创建同事账号',
-        },
-      ]);
+      return build(tourId, '实操引导 · 账号安全与 RBAC 分权', buildUsersRbacSteps(true));
 
     case 'checklist-admin-layout':
-      return build(tourId, '上手引导 · 搭建真实机房布局', [
-        {
-          id: 'layout-new-row',
-          tab: 'topology',
-          requireTopology2D: true,
-          permission: 'topology:write',
-          target: '[data-tour="layout-new-row"]',
-          title: '新建真实机排与机柜',
-          description: '点击「新建机排」配置机排名称、机柜编号前缀、机柜数量、默认 U 高与正面朝向。',
-          placement: 'bottom',
-          interactionMode: 'click-finish',
-          actionHint: '可直接点击「新建机排」立即创建，或点「下一步」查看如何清理演示机排',
-        },
-        {
-          id: 'layout-enter-edit',
-          tab: 'topology',
-          requireTopology2D: true,
-          permission: 'topology:write',
-          target: '[data-tour="layout-enter-edit"]',
-          title: '进入 2D 编辑布局（清理演示机排）',
-          description:
-            '点击「编辑布局」后可拖动机排/机柜位置，也可手动删除带 [demo] 设备的演示机排。调整完毕后务必点击「保存修改」才会落库！',
-          placement: 'bottom',
-          interactionMode: 'click-finish',
-          actionHint: '直接点击高亮的「编辑布局」即可进入布局编辑模式',
-        },
-      ]);
+      return build(tourId, '实操引导 · 2D 编辑机房布局完整流程', buildLayoutEditFlowSteps());
 
     case 'checklist-admin-devices':
-      return build(tourId, '上手引导 · 录入真实机房设备', [
-        {
-          id: 'devices-topology-canvas',
-          tab: 'topology',
-          requireTopology2D: true,
-          target: '[data-tour="topology-canvas"]',
-          title: '点击机柜卡片打开 U 位抽屉',
-          description:
-            '在 2D 平面图中点击任意真实机柜打开 U 位抽屉，点击空 U 位新增设备并填写管理 IP / BMC IP 与凭据，保存前建议点击「连通性校验」。',
-          placement: 'top',
-          interactionMode: 'info',
-          actionHint: '可直接点击高亮机房图中的机柜体验，或点「下一步」继续预览搜索与导出',
-        },
-        {
-          id: 'devices-global-search',
-          tab: 'topology',
-          target: '[data-tour="global-search"]',
-          title: '全局搜索快速定位已录入设备',
-          description: '设备上架后，可随时按设备名、IP、型号、SN、使用人或标签秒级定位机柜与 U 位。',
-          placement: 'bottom',
-          interactionMode: 'info',
-        },
-        {
-          id: 'devices-list-filters',
-          tab: 'devices',
-          target: '[data-tour="devices-filters"]',
-          title: '在设备总览按多维度检索资产',
-          description: '支持按关键词、机排、设备类型、在线状态和业务标签组合筛选全机房设备。',
-          placement: 'bottom',
-          interactionMode: 'info',
-        },
-        {
-          id: 'devices-list-export',
-          tab: 'devices',
-          target: '[data-tour="devices-export"]',
-          title: '导出 Excel (.xlsx) 资产台账',
-          description: '点击「导出 Excel (.xlsx)」一键下载当前筛选结果用于盘点或汇报。',
-          placement: 'bottom',
-          interactionMode: 'click-finish',
-          actionHint: '直接点击即可导出表格，或点「完成」结束引导',
-        },
-      ]);
+    case 'checklist-op-device-collect':
+      return build(tourId, '实操引导 · 机柜抽屉录入与管理设备', buildRackDeviceFlowSteps());
 
     case 'checklist-admin-collect':
-      return build(tourId, '上手引导 · 完成首次硬件状态采集', [
+      return build(tourId, '实操引导 · 硬件状态采集与告警闭环', [
         {
           id: 'collect-trigger',
           tab: 'topology',
-          requireTopology2D: true,
+          stepAction: 'topology:2d',
           permission: 'device:write',
           target: '[data-tour="global-collect"]',
           title: '触发全机房一键采集',
           description:
             '系统默认每 5 分钟自动轮询真实设备，也可点击「一键采集」立即刷新在线状态、电源、温度与硬件健康（带 [demo] 演示设备会自动跳过）。',
           placement: 'bottom',
-          interactionMode: 'click-finish',
-          actionHint: '可直接点击「一键采集」立即触发，或点「下一步」查看告警核查入口',
+          interactionMode: 'click-next',
+          actionHint: '可直接点击「一键采集」触发采集，或点「下一步」前往告警监控核查结果',
         },
         {
           id: 'collect-alerts-check',
@@ -850,22 +1017,32 @@ export function getTourScenario(user: User, tourId: string = FULL_WALKTHROUGH_TO
           target: '[data-tour="alerts-tabs"]',
           title: '在告警监控核查采集与异常状态',
           description:
-            '若设备出现凭据错误、网络不可达、高温或硬件告警，这里会集中呈现具体报错原因，便于快速定位修复。',
+            '若设备出现凭据错误、网络不可达、高温或硬件告警，这里会按严重等级和故障类型聚合展示具体报错原因。',
           placement: 'bottom',
           interactionMode: 'info',
+        },
+        {
+          id: 'collect-alerts-refresh',
+          tab: 'alerts',
+          target: '[data-tour="alerts-refresh"]',
+          title: '刷新核验最新采集告警',
+          description: '等待采集完成或修复故障后，点击「刷新」立即确认异常是否已消除。',
+          placement: 'bottom',
+          interactionMode: 'click-next',
+          actionHint: '可直接点击「刷新」体验，或点「完成」结束引导',
         },
       ]);
 
     case 'checklist-admin-cabling':
     case 'checklist-op-cabling':
-      return build(tourId, '上手引导 · 同步网口与自动发现接线', buildCablingAndNettopoSteps());
+      return build(tourId, '实操引导 · 网口自动发现与网络拓扑', buildCablingAndNettopoSteps());
 
     case 'checklist-op-views':
-      return build(tourId, '上手引导 · 2D / 3D 视图与全局搜索', [
+      return build(tourId, '实操引导 · 2D / 3D 视图与全局搜索', [
         {
           id: 'op-view-switch',
           tab: 'topology',
-          requireTopology2D: true,
+          stepAction: 'topology:2d',
           target: '[data-tour="view-switch"]',
           title: '切换 2D 平面图与 3D 全景',
           description:
@@ -885,36 +1062,8 @@ export function getTourScenario(user: User, tourId: string = FULL_WALKTHROUGH_TO
         },
       ]);
 
-    case 'checklist-op-device-collect':
-      return build(tourId, '上手引导 · 设备 U 位管理与状态采集', [
-        {
-          id: 'op-topology-canvas',
-          tab: 'topology',
-          requireTopology2D: true,
-          target: '[data-tour="topology-canvas"]',
-          title: '打开机柜抽屉管理设备与 U 位',
-          description:
-            '点击任意机柜打开 U 位抽屉，可新增/编辑设备、拖拽行首 U 位编号调位、跨机柜迁移以及执行连通性校验。',
-          placement: 'top',
-          interactionMode: 'info',
-          actionHint: '可直接点击下方机柜卡片体验 U 位抽屉，或点「下一步」看全机房采集',
-        },
-        {
-          id: 'op-global-collect',
-          tab: 'topology',
-          requireTopology2D: true,
-          permission: 'device:write',
-          target: '[data-tour="global-collect"]',
-          title: '一键采集全机房硬件状态',
-          description: '设备上下架或更新凭据后，点击「一键采集」立即刷新全机房最新遥测状态。',
-          placement: 'bottom',
-          interactionMode: 'click-finish',
-          actionHint: '直接点击可立即触发采集，或点「完成」结束引导',
-        },
-      ]);
-
     case 'checklist-op-alerts':
-      return build(tourId, '上手引导 · 告警处置与远程终端', [
+      return build(tourId, '实操引导 · 告警处置与远程终端', [
         {
           id: 'op-alerts-tabs',
           tab: 'alerts',
@@ -933,27 +1082,37 @@ export function getTourScenario(user: User, tourId: string = FULL_WALKTHROUGH_TO
           description: '处理完现场故障或重新采集后，点击「刷新」核实告警是否已恢复消除。',
           placement: 'bottom',
           interactionMode: 'click-next',
-          actionHint: '可直接点击高亮的「刷新」按钮，或点「下一步」查看远程终端入口',
+          actionHint: '可直接点击高亮的「刷新」按钮，或点「下一步」查看机柜远程终端入口',
         },
         {
-          id: 'op-alerts-console',
+          id: 'op-alerts-open-rack',
           tab: 'topology',
-          requireTopology2D: true,
-          target: '[data-tour="topology-canvas"]',
-          title: '从机柜设备详情拉起 WebSSH / Telnet',
-          description: '点击目标设备所在机柜卡片，在设备详情中即可一键打开浏览器内 WebSSH / Telnet 远程终端。',
-          placement: 'top',
+          stepAction: 'topology:2d',
+          target: '[data-tour="first-rack-card"]',
+          title: '进入机柜打开设备详情',
+          description: '定位到告警设备所在机柜并单击打开 U 位抽屉，即可发起远程排障。',
+          placement: 'bottom',
+          interactionMode: 'click-next',
+          actionHint: '可直接点击机柜卡片，或点「下一步」自动帮你打开机柜抽屉',
+        },
+        {
+          id: 'op-alerts-detail-console',
+          tab: 'topology',
+          stepAction: 'topology:open-first-rack',
+          target: '[data-tour="rack-device-detail"]',
+          title: '在设备详情拉起 WebSSH / Telnet 终端',
+          description: '点选左侧任意设备后，在右侧设备详情面板点击终端按钮即可直接在浏览器内打开 WebSSH / Telnet 会话。',
+          placement: 'left',
           interactionMode: 'info',
-          actionHint: '可直接点击对应机柜查看终端入口，或点「完成」结束引导',
         },
       ]);
 
     case 'checklist-viewer-views':
-      return build(tourId, '上手引导 · 2D 平面图与 3D 全景交互', [
+      return build(tourId, '实操引导 · 2D / 3D 与只读机柜抽屉', [
         {
           id: 'viewer-view-switch',
           tab: 'topology',
-          requireTopology2D: true,
+          stepAction: 'topology:2d',
           target: '[data-tour="view-switch"]',
           title: '切换 2D 平面图与 3D 全景',
           description:
@@ -963,23 +1122,54 @@ export function getTourScenario(user: User, tourId: string = FULL_WALKTHROUGH_TO
           actionHint: '可直接点击切换 2D / 3D 体验，再点「下一步」',
         },
         {
-          id: 'viewer-topology-canvas',
+          id: 'viewer-open-rack',
           tab: 'topology',
-          requireTopology2D: true,
-          target: '[data-tour="topology-canvas"]',
-          title: '点击机排与机柜查看设备详情',
-          description: '点击机排名称进入机排正视图，点击机柜卡片查看 U 位分布、温度与健康状态。',
-          placement: 'top',
+          stepAction: 'topology:2d',
+          target: '[data-tour="first-rack-card"]',
+          title: '点击机柜查看只读 U 位视图',
+          description: '单击任意机柜卡片即可展开机柜详情抽屉查看内部设备与温度状态。',
+          placement: 'bottom',
+          interactionMode: 'click-next',
+          actionHint: '可直接点击高亮机柜，或点「下一步」自动帮你打开',
+        },
+        {
+          id: 'viewer-rack-view-tabs',
+          tab: 'topology',
+          stepAction: 'topology:open-first-rack',
+          target: '[data-tour="rack-view-tabs"]',
+          title: '浏览机柜 U 位视图与 3D 透视',
+          description: '可随时在 2D U 位标尺图与机柜 3D 立体透视间切换，直观核对设备安装位置。',
+          placement: 'bottom',
           interactionMode: 'info',
-          actionHint: '可直接点击下方机柜或机排体验浏览，或点「完成」结束引导',
+        },
+        {
+          id: 'viewer-rack-detail',
+          tab: 'topology',
+          stepAction: 'topology:open-first-rack',
+          target: '[data-tour="rack-device-detail"]',
+          title: '查看设备硬件遥测、配置与网口',
+          description: '点击左侧任意设备即可在右侧查阅硬件配置、进风/CPU 温度、在线状态与物理网口对端。',
+          placement: 'left',
+          interactionMode: 'info',
+        },
+        {
+          id: 'viewer-global-search-after',
+          tab: 'topology',
+          stepAction: 'topology:close-drawer',
+          target: '[data-tour="global-search"]',
+          title: '回到机房用全局搜索秒定位',
+          description: '输入设备名、IP、型号、序列号 SN、使用人或标签即可快速找到设备所在机柜。',
+          placement: 'bottom',
+          interactionMode: 'info',
         },
       ]);
 
     case 'checklist-viewer-search':
-      return build(tourId, '上手引导 · 全局搜索快速定位', [
+      return build(tourId, '实操引导 · 全局搜索快速定位', [
         {
           id: 'viewer-search-box',
           tab: 'topology',
+          stepAction: 'topology:2d',
           target: '[data-tour="global-search"]',
           title: '全局搜索秒级定位任意设备',
           description:
@@ -991,7 +1181,7 @@ export function getTourScenario(user: User, tourId: string = FULL_WALKTHROUGH_TO
       ]);
 
     case 'checklist-viewer-topo-export':
-      return build(tourId, '上手引导 · 网络拓扑与设备导出', [
+      return build(tourId, '实操引导 · 网络拓扑与设备导出', [
         {
           id: 'viewer-nettopo-layout',
           tab: 'nettopo',
@@ -1032,50 +1222,34 @@ export function getTourScenario(user: User, tourId: string = FULL_WALKTHROUGH_TO
       ]);
 
     case 'module-topology':
+      if (hasPermission(user, 'topology:write')) {
+        return build(tourId, '模块引导 · 机房拓扑与编辑布局', [
+          {
+            id: 'mod-topo-view',
+            tab: 'topology',
+            stepAction: 'topology:2d',
+            target: '[data-tour="view-switch"]',
+            title: '2D 平面图与 3D 全景切换',
+            description: '2D 平面图适合规划布局与点击机柜，3D 全景支持立体漫游与右键查看单设备跳线。',
+            placement: 'bottom',
+            interactionMode: 'info',
+            actionHint: '可直接点击切换 2D / 3D 体验，再点「下一步」进入编辑布局演示',
+          },
+          ...buildLayoutEditFlowSteps(),
+        ]);
+      }
       return build(tourId, '模块引导 · 机房拓扑透视', [
         {
-          id: 'mod-topo-view',
+          id: 'mod-topo-ro-view',
           tab: 'topology',
-          requireTopology2D: true,
+          stepAction: 'topology:2d',
           target: '[data-tour="view-switch"]',
           title: '2D 平面图与 3D 全景切换',
-          description: '2D 平面图适合规划布局与点击机柜，3D 全景支持立体漫游与右键查看单设备跳线。',
-          placement: 'bottom',
-          interactionMode: 'info',
-          actionHint: '可直接点击切换 2D / 3D 体验，再点「下一步」',
-        },
-        {
-          id: 'mod-topo-layout',
-          tab: 'topology',
-          requireTopology2D: true,
-          permission: 'topology:write',
-          target: '[data-tour="layout-edit"]',
-          title: '编辑布局与新建机排',
-          description: '在此进入 2D 草稿编辑（支持拖拽、清理演示机排与 Ctrl+Z/Y 撤销重做）或新建真实机排，改完务必点「保存修改」。',
+          description: '2D 适合俯视布局与点击机柜，3D 支持旋转/平移/缩放与右键查看单设备跳线。',
           placement: 'bottom',
           interactionMode: 'info',
         },
-        {
-          id: 'mod-topo-collect',
-          tab: 'topology',
-          requireTopology2D: true,
-          permission: 'device:write',
-          target: '[data-tour="global-collect"]',
-          title: '一键采集全机房状态',
-          description: '立即触发全部真实设备的在线状态、温度与硬件健康轮询（演示设备自动跳过）。',
-          placement: 'bottom',
-          interactionMode: 'click-finish',
-          actionHint: '可直接点击立即触发采集，或点「下一步」看全局搜索',
-        },
-        {
-          id: 'mod-topo-search',
-          tab: 'topology',
-          target: '[data-tour="global-search"]',
-          title: '全局资产快速定位',
-          description: '按设备名、IP、型号、SN、使用人或标签快速定位机柜与设备。',
-          placement: 'bottom',
-          interactionMode: 'info',
-        },
+        ...buildRackDeviceFlowSteps(),
       ]);
 
     case 'module-nettopo':
@@ -1102,10 +1276,11 @@ export function getTourScenario(user: User, tourId: string = FULL_WALKTHROUGH_TO
       ]);
 
     case 'module-cabling':
-      return build(tourId, '模块引导 · 网口接线', [
+      return build(tourId, '模块引导 · 网口接线与自动发现', [
         {
           id: 'mod-cabling-filters',
           tab: 'cabling',
+          stepAction: 'cabling:close-discover',
           target: '[data-tour="cabling-filters"]',
           title: '多维检索与过滤物理连线',
           description: '按设备/端口关键词、在用/预留/故障状态、网口类型、速率以及是否只看外部端点精准筛选接线。',
@@ -1113,19 +1288,43 @@ export function getTourScenario(user: User, tourId: string = FULL_WALKTHROUGH_TO
           interactionMode: 'info',
         },
         {
-          id: 'mod-cabling-discover',
+          id: 'mod-cabling-discover-btn',
           tab: 'cabling',
+          stepAction: 'cabling:close-discover',
           permission: 'cabling:write',
           target: '[data-tour="cabling-discover"]',
-          title: '自动发现连线 (LLDP/MAC)',
-          description: '给交换机配好 SSH/Telnet 后点击这里，可先一键同步网口与 MAC，再运行 LLDP/MAC 自动发现并核对写入。',
+          title: '打开自动发现连线 (LLDP/MAC)',
+          description: '给交换机配好 SSH/Telnet 后点击这里进入只读发现预览窗口。',
           placement: 'bottom',
-          interactionMode: 'click-finish',
-          actionHint: '直接点击高亮按钮可立即打开自动发现弹窗，或点「下一步」看导出入口',
+          interactionMode: 'click-next',
+          actionHint: '可直接点击高亮按钮打开，或点「下一步」自动帮你打开',
+        },
+        {
+          id: 'mod-cabling-discover-header',
+          tab: 'cabling',
+          stepAction: 'cabling:open-discover',
+          permission: 'cabling:write',
+          target: '[data-tour="discover-header-actions"]',
+          title: '补采缺失 MAC 并重新扫描',
+          description: '若主机缺少网卡或 BMC MAC，点此先并发补采 MAC 再重新抓取交换机 LLDP 与 MAC 表。',
+          placement: 'bottom',
+          interactionMode: 'info',
+        },
+        {
+          id: 'mod-cabling-discover-body',
+          tab: 'cabling',
+          stepAction: 'cabling:open-discover',
+          permission: 'cabling:write',
+          target: '[data-tour="discover-body"]',
+          title: '勾选核对候选连线后批量应用',
+          description: '按可新增/冲突/已一致逐条核对匹配结果，确认后点击右下角按钮批量写入连线。',
+          placement: 'top',
+          interactionMode: 'info',
         },
         {
           id: 'mod-cabling-export',
           tab: 'cabling',
+          stepAction: 'cabling:close-discover',
           target: '[data-tour="cabling-export"]',
           title: '导出接线清单 CSV',
           description: '一键将当前筛选后的网口接线表导出为 CSV 文件用于现场理线核对。',
@@ -1195,30 +1394,7 @@ export function getTourScenario(user: User, tourId: string = FULL_WALKTHROUGH_TO
       ]);
 
     case 'module-users':
-      return build(tourId, '模块引导 · 成员管理', [
-        {
-          id: 'mod-users-matrix',
-          tab: 'users',
-          permission: 'user:manage',
-          target: '[data-tour="users-matrix"]',
-          title: '查看角色与模块权限矩阵',
-          description: '点击「权限矩阵」总览三大内置角色的能力范围以及高敏凭据访问权限边界。',
-          placement: 'bottom',
-          interactionMode: 'click-finish',
-          actionHint: '可直接点击打开权限矩阵弹窗，或点「下一步」看新建成员按钮',
-        },
-        {
-          id: 'mod-users-create',
-          tab: 'users',
-          permission: 'user:manage',
-          target: '[data-tour="users-create"]',
-          title: '新建团队成员账号',
-          description: '点击「新建成员」配置账号、角色与可选的细粒度自定义权限。',
-          placement: 'bottom',
-          interactionMode: 'click-finish',
-          actionHint: '直接点击高亮按钮即可打开新建成员弹窗',
-        },
-      ]);
+      return build(tourId, '模块引导 · 成员管理与 RBAC 分权', buildUsersRbacSteps(false));
 
     case 'module-tags':
       return build(tourId, '模块引导 · 标签管理', [
@@ -1251,7 +1427,7 @@ export function getTourScenario(user: User, tourId: string = FULL_WALKTHROUGH_TO
           {
             id: 'full-view-switch',
             tab: 'topology',
-            requireTopology2D: true,
+            stepAction: 'topology:2d',
             target: '[data-tour="view-switch"]',
             title: '切换 2D 平面图与 3D 全景',
             description:
@@ -1261,8 +1437,30 @@ export function getTourScenario(user: User, tourId: string = FULL_WALKTHROUGH_TO
             actionHint: '可直接点击切换 2D / 3D 体验，再点「下一步」',
           },
           {
+            id: 'full-viewer-rack',
+            tab: 'topology',
+            stepAction: 'topology:2d',
+            target: '[data-tour="first-rack-card"]',
+            title: '点击机柜查看 U 位与遥测',
+            description: '点击任意机柜卡片可展开只读 U 位抽屉查看设备分布与实时健康状态。',
+            placement: 'bottom',
+            interactionMode: 'click-next',
+            actionHint: '可直接点击机柜打开，或点「下一步」自动帮你打开',
+          },
+          {
+            id: 'full-viewer-rack-tabs',
+            tab: 'topology',
+            stepAction: 'topology:open-first-rack',
+            target: '[data-tour="rack-view-tabs"]',
+            title: '机柜 U 位图与 3D 透视',
+            description: '在机柜内部可随时切换 U 位标尺与 3D 透视，并在右侧查看选中设备的详细遥测与网口。',
+            placement: 'bottom',
+            interactionMode: 'info',
+          },
+          {
             id: 'full-global-search',
             tab: 'topology',
+            stepAction: 'topology:close-drawer',
             target: '[data-tour="global-search"]',
             title: '全局搜索一键定位资产',
             description: '输入设备名、管理 IP、BMC IP、型号、SN、使用人或标签，点击结果直接高亮并定位机柜。',
@@ -1309,7 +1507,7 @@ export function getTourScenario(user: User, tourId: string = FULL_WALKTHROUGH_TO
             id: 'full-guide-trigger',
             target: '[data-tour="guide-trigger"]',
             title: '随时重新打开操作向导',
-            description: '后续随时点击顶栏「操作向导」查看上手清单、按模块开启气泡引导或查阅常见排错 FAQ。',
+            description: '后续随时点击顶栏「操作向导」查看上手清单、按模块开启实操引导或查阅常见排错 FAQ。',
             placement: 'bottom',
             interactionMode: 'info',
           },
@@ -1320,7 +1518,7 @@ export function getTourScenario(user: User, tourId: string = FULL_WALKTHROUGH_TO
         {
           id: 'full-view-switch',
           tab: 'topology',
-          requireTopology2D: true,
+          stepAction: 'topology:2d',
           target: '[data-tour="view-switch"]',
           title: '2D 平面图与 3D 全景切换',
           description:
@@ -1330,21 +1528,43 @@ export function getTourScenario(user: User, tourId: string = FULL_WALKTHROUGH_TO
           actionHint: '可直接点击切换 2D / 3D 体验，再点「下一步」',
         },
         {
-          id: 'full-layout-edit',
+          id: 'full-layout-enter',
           tab: 'topology',
-          requireTopology2D: true,
+          stepAction: 'topology:2d',
           permission: 'topology:write',
-          target: '[data-tour="layout-edit"]',
-          title: '编辑布局与新建机排',
+          target: '[data-tour="layout-enter-edit"]',
+          title: '进入 2D 编辑布局规划机房',
           description:
-            '进入「编辑布局」可拖动机排/机柜或清理演示机排，也可点击「新建机排」规划真实机柜；改完务必点击「保存修改」。',
+            '点击「编辑布局」即可拖拽机排/机柜、添加或删除机柜及清理演示排（在「上手清单」中还可运行 8 步完整编辑实操引导）。',
+          placement: 'bottom',
+          interactionMode: 'info',
+        },
+        {
+          id: 'full-open-rack',
+          tab: 'topology',
+          stepAction: 'topology:2d',
+          target: '[data-tour="first-rack-card"]',
+          title: '打开机柜管理 U 位与设备',
+          description: '单击任意机柜可滑出 U 位管理抽屉，完成两步录入设备、拖拽调位与远程终端排障。',
+          placement: 'bottom',
+          interactionMode: 'click-next',
+          actionHint: '可直接点击机柜打开抽屉，或点「下一步」自动帮你打开预览',
+        },
+        {
+          id: 'full-rack-add-device',
+          tab: 'topology',
+          stepAction: 'topology:open-first-rack',
+          permission: 'device:write',
+          target: '[data-tour="rack-add-device"]',
+          title: '在机柜抽屉内两步添加设备',
+          description: '抽屉内可先选空 U 位再录入管理 IP/BMC 凭据，并直接做连通性校验；右侧实时展示硬件遥测与网口。',
           placement: 'bottom',
           interactionMode: 'info',
         },
         {
           id: 'full-global-collect',
           tab: 'topology',
-          requireTopology2D: true,
+          stepAction: 'topology:close-drawer',
           permission: 'device:write',
           target: '[data-tour="global-collect"]',
           title: '一键采集全机房状态',
@@ -1354,22 +1574,14 @@ export function getTourScenario(user: User, tourId: string = FULL_WALKTHROUGH_TO
           interactionMode: 'info',
         },
         {
-          id: 'full-global-search',
-          tab: 'topology',
-          target: '[data-tour="global-search"]',
-          title: '全局搜索一键定位资产',
-          description: '输入设备名、管理 IP、BMC IP、型号、序列号 SN、使用人或标签即可秒级定位机柜与设备。',
-          placement: 'bottom',
-          interactionMode: 'info',
-        },
-        {
           id: 'full-cabling-discover',
           tab: 'cabling',
+          stepAction: 'cabling:close-discover',
           permission: 'cabling:write',
           target: '[data-tour="cabling-discover"]',
           title: '自动发现连线 (LLDP/MAC)',
           description:
-            '已自动跳转到「网口接线」：交换机配好 SSH/Telnet 后，点击这里可一键同步网口并运行 LLDP/MAC 自动发现连线。',
+            '已自动跳转到「网口接线」：交换机配好 SSH/Telnet 后，点击这里可先补采 MAC 再运行 LLDP/MAC 自动发现并核对写入。',
           placement: 'bottom',
           interactionMode: 'info',
         },
@@ -1379,25 +1591,7 @@ export function getTourScenario(user: User, tourId: string = FULL_WALKTHROUGH_TO
           target: '[data-tour="nettopo-layout"]',
           title: '网络拓扑自动出图与视图切换',
           description:
-            '已自动跳转到「网络拓扑」：根据网口接线自动绘制互联拓扑，支持切换「拓扑视图 / 机柜分组」和「直线 / 折线」。',
-          placement: 'bottom',
-          interactionMode: 'info',
-        },
-        {
-          id: 'full-nettopo-export',
-          tab: 'nettopo',
-          target: '[data-tour="nettopo-export"]',
-          title: '导出 SVG / PNG 拓扑图',
-          description: '支持将当前筛选的网络拓扑导出为矢量 SVG 或高清 PNG。',
-          placement: 'bottom',
-          interactionMode: 'info',
-        },
-        {
-          id: 'full-devices-filters',
-          tab: 'devices',
-          target: '[data-tour="devices-filters"]',
-          title: '设备总览多维筛选',
-          description: '已自动跳转到「设备总览」：按关键词、机排、设备类型、在线状态和标签快速盘点全机房资产。',
+            '已自动跳转到「网络拓扑」：根据网口接线自动绘制互联拓扑，支持切换「拓扑视图 / 机柜分组」和「直线 / 折线」并导出 SVG/PNG。',
           placement: 'bottom',
           interactionMode: 'info',
         },
@@ -1405,8 +1599,8 @@ export function getTourScenario(user: User, tourId: string = FULL_WALKTHROUGH_TO
           id: 'full-devices-export',
           tab: 'devices',
           target: '[data-tour="devices-export"]',
-          title: '导出 Excel (.xlsx) 资产台账',
-          description: '一键将当前筛选出的设备列表导出为 Excel 表格用于盘点与汇报。',
+          title: '设备总览筛选与导出 Excel',
+          description: '已自动跳转到「设备总览」：多维筛选资产后一键导出 .xlsx 台账报表。',
           placement: 'bottom',
           interactionMode: 'info',
         },
@@ -1423,9 +1617,9 @@ export function getTourScenario(user: User, tourId: string = FULL_WALKTHROUGH_TO
         {
           id: 'full-guide-trigger',
           target: '[data-tour="guide-trigger"]',
-          title: '随时重新打开操作向导',
+          title: '随时启动各环节实操引导',
           description:
-            '后续随时点击顶栏「操作向导」，可查看上手清单进度、针对单个任务或模块启动专属气泡引导，或查阅常见排错 FAQ。',
+            '后续随时点击顶栏「操作向导」，在「上手清单」或「分模块指南」中点任意任务即可手把手带您走通完整内部操作流程。',
           placement: 'bottom',
           interactionMode: 'info',
         },
@@ -1436,6 +1630,9 @@ export function getTourScenario(user: User, tourId: string = FULL_WALKTHROUGH_TO
 
 export function tourDisruptsTopologyEdit(steps: TourStepConfig[]): boolean {
   return steps.some(
-    (step) => Boolean(step.requireTopology2D) || (step.tab !== undefined && step.tab !== 'topology')
+    (step) =>
+      step.stepAction === 'topology:2d' ||
+      step.stepAction === 'topology:open-first-rack' ||
+      (step.tab !== undefined && step.tab !== 'topology')
   );
 }

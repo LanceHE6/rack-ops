@@ -38,6 +38,8 @@ import {
   FULL_WALKTHROUGH_TOUR_ID,
   GuideProgressMetrics,
   GuideStorageState,
+  TourCommand,
+  TourStepAction,
   TourStepConfig,
   computeGuideMetrics,
   getChecklistItems,
@@ -89,20 +91,32 @@ export default function App() {
   currentUserRef.current = currentUser;
   const activeTabRef = useRef<AppTab>(activeTab);
   activeTabRef.current = activeTab;
+  const returnStackRef = useRef<AppTab[]>(returnStack);
+  returnStackRef.current = returnStack;
   const [guideState, setGuideState] = useState<GuideStorageState>(getDefaultGuideState);
   const [welcomeOpen, setWelcomeOpen] = useState(false);
   const [guideDrawerOpen, setGuideDrawerOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
   const [activeTourId, setActiveTourId] = useState<string>(FULL_WALKTHROUGH_TOUR_ID);
   const [tourRunKey, setTourRunKey] = useState(0);
-  const [tourPrepNonce, setTourPrepNonce] = useState(0);
+  const [topologyTourCmd, setTopologyTourCmd] = useState<TourCommand | null>(null);
+  const [cablingTourCmd, setCablingTourCmd] = useState<TourCommand | null>(null);
+  const [usersTourCmd, setUsersTourCmd] = useState<TourCommand | null>(null);
   const [topologyEditMode, setTopologyEditMode] = useState(false);
   const [tourEditConfirmOpen, setTourEditConfirmOpen] = useState(false);
   const [guideMetrics, setGuideMetrics] = useState<GuideProgressMetrics | null>(null);
   const [guideMetricsLoading, setGuideMetricsLoading] = useState(false);
   const [guideMetricsError, setGuideMetricsError] = useState<string | null>(null);
   const pendingTourIdRef = useRef<string | null>(null);
+  const forceTopologyResetRef = useRef(false);
   const metricsReqSeqRef = useRef(0);
+  const tourCmdSeqRef = useRef(0);
+  const tourOpenedRef = useRef({
+    topologyEdit: false,
+    topologyDrawer: false,
+    cablingDiscover: false,
+    usersCreate: false,
+  });
 
   const updateGuideState = useCallback(
     (updater: (prev: GuideStorageState) => GuideStorageState) => {
@@ -179,6 +193,13 @@ export default function App() {
   useEffect(() => {
     metricsReqSeqRef.current += 1;
     pendingTourIdRef.current = null;
+    forceTopologyResetRef.current = false;
+    tourOpenedRef.current = {
+      topologyEdit: false,
+      topologyDrawer: false,
+      cablingDiscover: false,
+      usersCreate: false,
+    };
 
     if (currentUserId === null) {
       setGuideState(getDefaultGuideState());
@@ -186,7 +207,9 @@ export default function App() {
       setGuideDrawerOpen(false);
       setTourOpen(false);
       setActiveTourId(FULL_WALKTHROUGH_TOUR_ID);
-      setTourPrepNonce(0);
+      setTopologyTourCmd(null);
+      setCablingTourCmd(null);
+      setUsersTourCmd(null);
       setTopologyEditMode(false);
       setTourEditConfirmOpen(false);
       setLocateRequest(null);
@@ -204,7 +227,9 @@ export default function App() {
     setGuideDrawerOpen(false);
     setTourOpen(false);
     setActiveTourId(FULL_WALKTHROUGH_TOUR_ID);
-    setTourPrepNonce(0);
+    setTopologyTourCmd(null);
+    setCablingTourCmd(null);
+    setUsersTourCmd(null);
     setTopologyEditMode(false);
     setTourEditConfirmOpen(false);
     setGuideMetrics(null);
@@ -219,20 +244,99 @@ export default function App() {
     }
   }, [mutationVersion, fetchGuideMetrics]);
 
-  const launchTourScenario = useCallback((tourId: string) => {
-    const user = currentUserRef.current;
-    if (!user) return;
-    const scenario = getTourScenario(user, tourId);
-    if (scenario.steps.length === 0) return;
-
-    pendingTourIdRef.current = null;
-    setWelcomeOpen(false);
-    setGuideDrawerOpen(false);
-    setTourEditConfirmOpen(false);
-    setActiveTourId(scenario.id);
-    setTourRunKey((k) => k + 1);
-    setTourOpen(true);
+  const clearUnkeptPageCommands = useCallback((leavingTab: AppTab, clearingReturnStack: boolean) => {
+    if (leavingTab === 'topology') {
+      setTopologyTourCmd(null);
+      tourOpenedRef.current.topologyEdit = false;
+      tourOpenedRef.current.topologyDrawer = false;
+    } else if (leavingTab === 'cabling' && (clearingReturnStack || !returnStackRef.current.includes('cabling'))) {
+      setCablingTourCmd(null);
+      tourOpenedRef.current.cablingDiscover = false;
+    } else if (leavingTab === 'users') {
+      setUsersTourCmd(null);
+      tourOpenedRef.current.usersCreate = false;
+    }
   }, []);
+
+  const dispatchTourAction = useCallback((action: TourStepAction) => {
+    const cmd: TourCommand = { action, nonce: ++tourCmdSeqRef.current };
+    if (action.startsWith('topology:')) {
+      if (action === 'topology:2d' || action === 'topology:2d-force' || action === 'topology:open-first-rack') {
+        setLocateRequest(null);
+      }
+      setTopologyTourCmd(cmd);
+      return;
+    }
+    if (action.startsWith('cabling:')) {
+      setCablingTourCmd(cmd);
+      return;
+    }
+    if (action.startsWith('users:')) {
+      setUsersTourCmd(cmd);
+    }
+  }, []);
+
+  const cleanupTourTempStates = useCallback(() => {
+    const opened = tourOpenedRef.current;
+    const curTab = activeTabRef.current;
+    if (curTab === 'topology') {
+      if (opened.topologyDrawer) {
+        dispatchTourAction('topology:close-drawer-if-clean');
+      }
+      if (opened.topologyEdit) {
+        dispatchTourAction('topology:exit-edit-if-clean');
+      }
+    }
+    if (opened.cablingDiscover && (curTab === 'cabling' || returnStackRef.current.includes('cabling'))) {
+      dispatchTourAction('cabling:close-discover-if-clean');
+    }
+    if (opened.usersCreate && curTab === 'users') {
+      dispatchTourAction('users:close-create-if-clean');
+    }
+    forceTopologyResetRef.current = false;
+    tourOpenedRef.current = {
+      topologyEdit: false,
+      topologyDrawer: false,
+      cablingDiscover: false,
+      usersCreate: false,
+    };
+  }, [dispatchTourAction]);
+
+  const launchTourScenario = useCallback(
+    (tourId: string, forceResetTopologyEdit = false) => {
+      const user = currentUserRef.current;
+      if (!user) return;
+      const scenario = getTourScenario(user, tourId);
+      if (scenario.steps.length === 0) return;
+
+      pendingTourIdRef.current = null;
+      forceTopologyResetRef.current = forceResetTopologyEdit;
+      tourOpenedRef.current = {
+        topologyEdit: false,
+        topologyDrawer: false,
+        cablingDiscover: false,
+        usersCreate: false,
+      };
+      // 若确认放弃草稿且首步未携带 topology:2d，主动派发一次强制复位
+      const firstStep = scenario.steps[0];
+      if (
+        forceResetTopologyEdit &&
+        activeTabRef.current === 'topology' &&
+        (!firstStep.tab || firstStep.tab === 'topology') &&
+        firstStep.stepAction !== 'topology:2d'
+      ) {
+        forceTopologyResetRef.current = false;
+        dispatchTourAction('topology:2d-force');
+      }
+      setWelcomeOpen(false);
+      setGuideDrawerOpen(false);
+      setTourEditConfirmOpen(false);
+      setActiveTourId(scenario.id);
+      setTourRunKey((k) => k + 1);
+      setTourOpen(true);
+    },
+    [dispatchTourAction]
+  );
 
   const startTour = useCallback(
     (tourId: string = FULL_WALKTHROUGH_TOUR_ID) => {
@@ -253,25 +357,67 @@ export default function App() {
         return;
       }
 
-      launchTourScenario(scenario.id);
+      launchTourScenario(scenario.id, false);
     },
     [topologyEditMode, launchTourScenario]
   );
 
-  const handleEnsureStepContext = useCallback((step: TourStepConfig) => {
-    if (step.tab && step.tab !== activeTabRef.current) {
-      setActiveTab(step.tab);
-      setReturnStack([]);
-    }
-    if (step.requireTopology2D) {
-      setLocateRequest(null);
-      setTourPrepNonce(Date.now());
-    }
-  }, []);
+  const handleEnsureStepContext = useCallback(
+    (step: TourStepConfig) => {
+      const prevTab = activeTabRef.current;
+      const targetTab = step.tab ?? prevTab;
+      if (step.tab && step.tab !== prevTab) {
+        clearUnkeptPageCommands(prevTab, true);
+        setActiveTab(step.tab);
+        setReturnStack([]);
+      }
+      if (!step.stepAction) return;
 
-  const handleTourPrepHandled = useCallback(() => {
-    setTourPrepNonce(0);
-  }, []);
+      let effectiveAction: TourStepAction = step.stepAction;
+      if (effectiveAction === 'topology:2d' && forceTopologyResetRef.current) {
+        forceTopologyResetRef.current = false;
+        effectiveAction = 'topology:2d-force';
+      }
+
+      // 仅向当前活跃/目标挂载页面派发指令，防止向被卸载页面滞留未消费指令
+      if (effectiveAction.startsWith('topology:') && targetTab !== 'topology') return;
+      if (effectiveAction.startsWith('cabling:') && targetTab !== 'cabling') return;
+      if (effectiveAction.startsWith('users:') && targetTab !== 'users') return;
+
+      if (effectiveAction === 'topology:enter-edit') {
+        tourOpenedRef.current.topologyEdit = true;
+        tourOpenedRef.current.topologyDrawer = false;
+      } else if (effectiveAction === 'topology:open-first-rack') {
+        tourOpenedRef.current.topologyDrawer = true;
+      } else if (
+        effectiveAction === 'topology:close-drawer' ||
+        effectiveAction === 'topology:close-drawer-if-clean'
+      ) {
+        tourOpenedRef.current.topologyDrawer = false;
+      } else if (effectiveAction === 'topology:2d' || effectiveAction === 'topology:2d-force') {
+        tourOpenedRef.current.topologyEdit = false;
+        tourOpenedRef.current.topologyDrawer = false;
+      } else if (effectiveAction === 'cabling:open-discover') {
+        tourOpenedRef.current.cablingDiscover = true;
+      } else if (
+        effectiveAction === 'cabling:close-discover' ||
+        effectiveAction === 'cabling:close-discover-if-clean'
+      ) {
+        tourOpenedRef.current.cablingDiscover = false;
+      } else if (effectiveAction === 'users:open-create') {
+        tourOpenedRef.current.usersCreate = true;
+      } else if (effectiveAction === 'users:close-create' || effectiveAction === 'users:close-create-if-clean') {
+        tourOpenedRef.current.usersCreate = false;
+      }
+
+      dispatchTourAction(effectiveAction);
+    },
+    [clearUnkeptPageCommands, dispatchTourAction]
+  );
+
+  const handleTopologyTourCmdHandled = useCallback(() => setTopologyTourCmd(null), []);
+  const handleCablingTourCmdHandled = useCallback(() => setCablingTourCmd(null), []);
+  const handleUsersTourCmdHandled = useCallback(() => setUsersTourCmd(null), []);
 
   const handleWelcomeStartTour = useCallback(() => {
     updateGuideState((prev) => ({ ...prev, welcomeDismissed: true }));
@@ -297,7 +443,13 @@ export default function App() {
   const handleTourComplete = useCallback(() => {
     updateGuideState((prev) => ({ ...prev, tourCompleted: true }));
     setTourOpen(false);
-  }, [updateGuideState]);
+    cleanupTourTempStates();
+  }, [updateGuideState, cleanupTourTempStates]);
+
+  const handleTourClose = useCallback(() => {
+    setTourOpen(false);
+    cleanupTourTempStates();
+  }, [cleanupTourTempStates]);
 
   const remainingChecklistCount = useMemo(() => {
     if (!currentUser) return 0;
@@ -315,6 +467,9 @@ export default function App() {
   }, [currentUser, activeTourId]);
 
   const switchTab = (next: AppTab) => {
+    if (next !== activeTabRef.current) {
+      clearUnkeptPageCommands(activeTabRef.current, true);
+    }
     setActiveTab(next);
     setReturnStack([]);
   };
@@ -536,7 +691,9 @@ export default function App() {
             title="打开操作向导"
             startContent={<BookOpen className="w-3.5 h-3.5 text-sky-400" />}
             onPress={() => {
-              setTourOpen(false);
+              if (tourOpen) {
+                handleTourClose();
+              }
               setGuideDrawerOpen(true);
             }}
           >
@@ -615,8 +772,9 @@ export default function App() {
             returnLabel={currentReturnLabel}
             onReturnBack={currentReturnTab ? handleReturnBack : undefined}
             onDataMutated={() => setMutationVersion((v) => v + 1)}
-            tourPrepNonce={tourPrepNonce}
-            onTourPrepHandled={handleTourPrepHandled}
+            tourCommand={topologyTourCmd}
+            onTourCommandHandled={handleTopologyTourCmdHandled}
+            tourActive={tourOpen}
             onEditModeChange={setTopologyEditMode}
           />
         )}
@@ -648,6 +806,9 @@ export default function App() {
               onLocateDevice={(deviceId, rackId, mode, linkId) =>
                 jumpToTopology('cabling', deviceId, rackId, mode, linkId)
               }
+              tourCommand={cablingTourCmd}
+              onTourCommandHandled={handleCablingTourCmdHandled}
+              tourActive={tourOpen}
             />
           </div>
         )}
@@ -684,6 +845,9 @@ export default function App() {
           <UsersPage
             currentUser={currentUser}
             onCurrentUserUpdated={(u) => setCurrentUser(u)}
+            tourCommand={usersTourCmd}
+            onTourCommandHandled={handleUsersTourCmdHandled}
+            tourActive={tourOpen}
           />
         )}
         {activeTab === 'tags' && <TagsPage userRole={currentUser.role} currentUser={currentUser} />}
@@ -735,7 +899,7 @@ export default function App() {
         onConfirm={() => {
           const targetId = pendingTourIdRef.current || FULL_WALKTHROUGH_TOUR_ID;
           pendingTourIdRef.current = null;
-          launchTourScenario(targetId);
+          launchTourScenario(targetId, true);
         }}
         onClose={() => {
           pendingTourIdRef.current = null;
@@ -751,7 +915,7 @@ export default function App() {
         activeTab={activeTab}
         onEnsureStepContext={handleEnsureStepContext}
         onComplete={handleTourComplete}
-        onClose={() => setTourOpen(false)}
+        onClose={handleTourClose}
       />
     </div>
   );

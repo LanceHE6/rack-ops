@@ -527,7 +527,12 @@ export function FloorPlan2D({
         {/* 机房范围轮廓 */}
         <div className="absolute inset-0 rounded-2xl border border-sky-500/25 shadow-[inset_0_0_120px_rgba(14,116,144,0.14)] pointer-events-none" />
 
-        {localRows.map((row) => {
+        {(() => {
+          const anchorRow = localRows.find((r) => (r.racks?.length || 0) > 0) || localRows[0];
+          const anchorRowId = anchorRow?.id ?? null;
+          const anchorRackId = anchorRow?.racks?.[0]?.id ?? null;
+
+          return localRows.map((row) => {
           const lb = rowLocalBounds(row);
           const zx = px(row.pos_x + lb.minX - ROW_PAD);
           const zy = py(row.pos_y + lb.minY - ROW_PAD);
@@ -535,6 +540,7 @@ export function FloorPlan2D({
           const zh = (lb.maxY - lb.minY + ROW_PAD * 2) * UNIT;
           const racks = row.racks || [];
           const maxRelX = racks.length ? Math.max(...racks.map((r) => r.rel_x)) : -RACK_SPACING;
+          const isAnchorRow = row.id === anchorRowId;
 
           return (
             <div key={row.id}>
@@ -545,6 +551,7 @@ export function FloorPlan2D({
               <div
                 data-row-label={row.name}
                 data-row-id={row.id}
+                data-tour={editMode && isAnchorRow ? 'edit-row-label' : undefined}
                 className={`absolute z-10 flex items-center gap-1.5 pl-2 pr-1.5 py-1 rounded-lg border text-xs font-semibold select-none ${
                   editMode
                     ? 'bg-amber-500/15 border-amber-400/50 text-amber-200 cursor-grab'
@@ -630,11 +637,13 @@ export function FloorPlan2D({
                   : isWarning
                   ? 'rack-alarm-warning'
                   : '';
+                const isAnchorRack = rack.id === anchorRackId;
                 return (
                   <div
                     key={rack.id}
                     data-rack={rack.code}
                     data-rack-id={rack.id}
+                    data-tour={isAnchorRack ? (editMode ? 'edit-rack-card' : 'first-rack-card') : undefined}
                     className="absolute"
                     style={{
                       left: px(row.pos_x + rack.rel_x),
@@ -760,6 +769,7 @@ export function FloorPlan2D({
                     </div>
                     {editMode && (
                       <button
+                        data-tour={isAnchorRack ? 'edit-delete-rack' : undefined}
                         className="absolute top-1 right-1 p-0.5 rounded bg-red-500/20 border border-red-500/40 text-red-300 hover:bg-red-500/50"
                         onPointerDown={(e) => e.stopPropagation()}
                         onClick={(e) => {
@@ -776,6 +786,7 @@ export function FloorPlan2D({
 
               {editMode && (
                 <div
+                  data-tour={isAnchorRow ? 'edit-add-rack' : undefined}
                   className="absolute rounded-lg border-2 border-dashed border-emerald-500/40 bg-emerald-500/[0.05] flex flex-col items-center justify-center gap-1 cursor-pointer hover:bg-emerald-500/15 hover:border-emerald-400/70 transition-colors"
                   style={{
                     left: px(row.pos_x + maxRelX + RACK_SPACING) + RACK_INSET,
@@ -793,7 +804,8 @@ export function FloorPlan2D({
               )}
             </div>
           );
-        })}
+          });
+        })()}
 
         {/* 拖拽吸附落点预览 */}
         {preview && (
@@ -815,7 +827,15 @@ export function FloorPlan2D({
 
       {editMode && (canEditTopology ?? userRole === 'admin') && (
         <div className="absolute top-3 right-4">
-          <Button size="sm" color="primary" variant="flat" startContent={<Plus className="w-4 h-4" />} onPress={onAddRow} className="text-xs">
+          <Button
+            size="sm"
+            color="primary"
+            variant="flat"
+            data-tour="edit-add-row"
+            startContent={<Plus className="w-4 h-4" />}
+            onPress={onAddRow}
+            className="text-xs"
+          >
             新增机排
           </Button>
         </div>

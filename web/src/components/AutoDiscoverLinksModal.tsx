@@ -27,6 +27,8 @@ interface Props {
   isOpen: boolean;
   onClose: () => void;
   onApplied: (summary: string) => void;
+  tourActive?: boolean;
+  onBusyChange?: (busy: boolean) => void;
 }
 
 const SOURCE_TEXT: Record<string, { label: string; color: 'success' | 'primary' | 'secondary' | 'warning' }> = {
@@ -55,10 +57,17 @@ const CABLE_OPTIONS = [
 const speedLabel = (mbps: number) =>
   mbps >= 1000 ? `${mbps / 1000}G` : mbps > 0 ? `${mbps}M` : '';
 
-export function AutoDiscoverLinksModal({ isOpen, onClose, onApplied }: Props) {
+export function AutoDiscoverLinksModal({
+  isOpen,
+  onClose,
+  onApplied,
+  tourActive = false,
+  onBusyChange,
+}: Props) {
   const [scanning, setScanning] = useState(false);
   const [syncingPorts, setSyncingPorts] = useState(false);
   const [applying, setApplying] = useState(false);
+  const [userModified, setUserModified] = useState(false);
   const [syncNotice, setSyncNotice] = useState('');
   const [readiness, setReadiness] = useState<PortReadinessSummary | null>(null);
   const [data, setData] = useState<DiscoverLinksResponse | null>(null);
@@ -101,6 +110,7 @@ export function AutoDiscoverLinksModal({ isOpen, onClose, onApplied }: Props) {
       }
       setSelectedKeys(initial);
       setCableOverrides({});
+      setUserModified(false);
     } catch (err: any) {
       setError(err?.message || '交换机拓扑发现失败');
     } finally {
@@ -138,11 +148,26 @@ export function AutoDiscoverLinksModal({ isOpen, onClose, onApplied }: Props) {
     if (isOpen) {
       setTab('all');
       setSyncNotice('');
+      setUserModified(false);
       loadReadiness();
       runScan();
+    } else {
+      setUserModified(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
+
+  const isBusy = Boolean(syncingPorts || applying || userModified);
+
+  useEffect(() => {
+    onBusyChange?.(isOpen && isBusy);
+  }, [isOpen, isBusy, onBusyChange]);
+
+  useEffect(() => {
+    return () => {
+      onBusyChange?.(false);
+    };
+  }, [onBusyChange]);
 
   const candidates = data?.candidates || [];
   const filtered = useMemo(() => {
@@ -152,6 +177,7 @@ export function AutoDiscoverLinksModal({ isOpen, onClose, onApplied }: Props) {
 
   const toggleKey = (c: DiscoveredCandidate) => {
     if (c.status === 'exact_match') return;
+    setUserModified(true);
     setSelectedKeys((prev) => {
       const next = new Set(prev);
       if (next.has(c.key)) next.delete(c.key);
@@ -161,6 +187,7 @@ export function AutoDiscoverLinksModal({ isOpen, onClose, onApplied }: Props) {
   };
 
   const selectAllNew = () => {
+    setUserModified(true);
     const next = new Set<string>();
     for (const c of candidates) {
       if (c.status === 'new') next.add(c.key);
@@ -169,6 +196,7 @@ export function AutoDiscoverLinksModal({ isOpen, onClose, onApplied }: Props) {
   };
 
   const selectWithConflicts = () => {
+    setUserModified(true);
     const next = new Set(selectedKeys);
     for (const c of candidates) {
       if (c.status === 'new' || c.status === 'conflict') next.add(c.key);
@@ -220,6 +248,8 @@ export function AutoDiscoverLinksModal({ isOpen, onClose, onApplied }: Props) {
       onClose={onClose}
       size="5xl"
       placement="center"
+      isDismissable={!tourActive}
+      isKeyboardDismissDisabled={tourActive}
     >
       <ModalContent className="bg-slate-900 border border-slate-700 text-slate-100 max-h-[88vh] flex flex-col overflow-hidden">
         <ModalHeader className="flex items-center justify-between gap-3 border-b border-slate-800 pb-3 shrink-0">
@@ -227,7 +257,7 @@ export function AutoDiscoverLinksModal({ isOpen, onClose, onApplied }: Props) {
             <Wand2 className="w-4 h-4 text-sky-400" />
             <span className="text-sm font-semibold">自动发现连线（交换机 LLDP + MAC 预览审核）</span>
           </div>
-          <div className="flex items-center gap-2 mr-6">
+          <div data-tour="discover-header-actions" className="flex items-center gap-2 mr-6">
             {readiness && (readiness.missing_bmc_mac_hosts > 0 || readiness.missing_nic_mac_hosts > 0) && (
               <Button
                 size="sm"
@@ -256,7 +286,7 @@ export function AutoDiscoverLinksModal({ isOpen, onClose, onApplied }: Props) {
           </div>
         </ModalHeader>
 
-        <ModalBody className="py-3 flex-1 min-h-0 flex flex-col gap-3 overflow-hidden">
+        <ModalBody data-tour="discover-body" className="py-3 flex-1 min-h-0 flex flex-col gap-3 overflow-hidden">
           {readiness && (
             <div
               className={`rounded-lg border px-3 py-2 text-[11px] flex flex-wrap items-center justify-between gap-2 shrink-0 ${
@@ -379,7 +409,10 @@ export function AutoDiscoverLinksModal({ isOpen, onClose, onApplied }: Props) {
                     size="sm"
                     variant="light"
                     className="h-7 text-[11px] text-slate-400"
-                    onPress={() => setSelectedKeys(new Set())}
+                    onPress={() => {
+                      setUserModified(true);
+                      setSelectedKeys(new Set());
+                    }}
                   >
                     清空勾选
                   </Button>
@@ -496,9 +529,10 @@ export function AutoDiscoverLinksModal({ isOpen, onClose, onApplied }: Props) {
                               size="sm"
                               isDisabled={isExact}
                               selectedKeys={[cableVal]}
-                              onChange={(e) =>
-                                setCableOverrides((prev) => ({ ...prev, [c.key]: e.target.value || c.cable_kind }))
-                              }
+                              onChange={(e) => {
+                                setUserModified(true);
+                                setCableOverrides((prev) => ({ ...prev, [c.key]: e.target.value || c.cable_kind }));
+                              }}
                               aria-label="线缆类型"
                               classNames={{ trigger: 'bg-slate-800 border-slate-700 h-7 min-h-7' }}
                             >
@@ -538,7 +572,7 @@ export function AutoDiscoverLinksModal({ isOpen, onClose, onApplied }: Props) {
           ) : null}
         </ModalBody>
 
-        <ModalFooter className="border-t border-slate-800 flex items-center justify-between shrink-0">
+        <ModalFooter data-tour="discover-footer" className="border-t border-slate-800 flex items-center justify-between shrink-0">
           <span className="text-xs text-slate-400">
             已选 <span className="text-slate-100 font-semibold">{selectedItems.length}</span> 条待生成
             {conflictSelectedCount > 0 && (

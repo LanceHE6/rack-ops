@@ -22,6 +22,7 @@ import {
 import { RoomRow, Rack, Device, User, LayoutApplyPayload, CablingLinkRow, PortGeom } from '../types';
 import { hasPermission } from '../utils/permissions';
 import { api } from '../api/client';
+import type { TourCommand } from '../components/onboarding/guideConfig';
 import { FloorPlan2D } from '../components/FloorPlan2D';
 import { RowView } from '../components/RowView';
 import { Room3DView } from '../components/Room3DView';
@@ -47,12 +48,78 @@ interface Props {
   returnLabel?: string;
   onReturnBack?: () => void;
   onDataMutated?: () => void;
-  tourPrepNonce?: number;
-  onTourPrepHandled?: () => void;
+  tourCommand?: TourCommand | null;
+  onTourCommandHandled?: () => void;
+  tourActive?: boolean;
   onEditModeChange?: (editing: boolean) => void;
 }
 
 const cloneRows = (rows: RoomRow[]): RoomRow[] => JSON.parse(JSON.stringify(rows));
+
+const buildLayoutPayload = (original: RoomRow[], draft: RoomRow[]): LayoutApplyPayload => {
+  const origRowById = new Map(original.map((r) => [r.id, r]));
+  const origRacks = original.flatMap((r) => r.racks || []);
+  const origRackById = new Map(origRacks.map((k) => [k.id, k]));
+  const draftRackIds = new Set(draft.flatMap((r) => r.racks || []).filter((k) => k.id > 0).map((k) => k.id));
+  const draftRowIds = new Set(draft.filter((r) => r.id > 0).map((r) => r.id));
+
+  const rowDeletes = original.filter((r) => !draftRowIds.has(r.id)).map((r) => r.id);
+  const rackDeletes = origRacks.filter((k) => !draftRackIds.has(k.id)).map((k) => k.id);
+
+  const rowPositions: LayoutApplyPayload['row_positions'] = [];
+  const rackPositions: LayoutApplyPayload['rack_positions'] = [];
+  const rackCreates: LayoutApplyPayload['rack_creates'] = [];
+  const rowCreates: LayoutApplyPayload['row_creates'] = [];
+
+  for (const r of draft) {
+    if (r.id > 0) {
+      const o = origRowById.get(r.id);
+      if (o && (o.pos_x !== r.pos_x || o.pos_y !== r.pos_y)) {
+        rowPositions.push({ id: r.id, pos_x: r.pos_x, pos_y: r.pos_y });
+      }
+      for (const k of r.racks || []) {
+        if (k.id > 0) {
+          const ok = origRackById.get(k.id);
+          if (ok && (ok.row_id !== r.id || ok.rel_x !== k.rel_x || ok.rel_y !== k.rel_y)) {
+            rackPositions.push({ id: k.id, row_id: r.id, rel_x: k.rel_x, rel_y: k.rel_y });
+          }
+        } else {
+          rackCreates.push({ row_id: r.id, total_u: k.total_u, rel_x: k.rel_x, rel_y: k.rel_y });
+        }
+      }
+    } else {
+      rowCreates.push({
+        name: r.name,
+        prefix: r.prefix,
+        aisle_direction: r.aisle_direction,
+        front_dir: r.front_dir,
+        view_side: r.view_side,
+        default_u_height: r.default_u_height,
+        sort_order: r.sort_order,
+        pos_x: r.pos_x,
+        pos_y: r.pos_y,
+        racks: (r.racks || []).map((k) => ({ rel_x: k.rel_x, rel_y: k.rel_y })),
+      });
+    }
+  }
+
+  return {
+    row_positions: rowPositions,
+    rack_positions: rackPositions,
+    rack_creates: rackCreates,
+    row_creates: rowCreates,
+    rack_deletes: rackDeletes,
+    row_deletes: rowDeletes,
+  };
+};
+
+const isLayoutPayloadEmpty = (payload: LayoutApplyPayload): boolean =>
+  payload.row_positions.length === 0 &&
+  payload.rack_positions.length === 0 &&
+  payload.rack_creates.length === 0 &&
+  payload.row_creates.length === 0 &&
+  payload.rack_deletes.length === 0 &&
+  payload.row_deletes.length === 0;
 
 export function TopologyPage({
   currentUser,
@@ -61,13 +128,15 @@ export function TopologyPage({
   returnLabel,
   onReturnBack,
   onDataMutated,
-  tourPrepNonce,
-  onTourPrepHandled,
+  tourCommand,
+  onTourCommandHandled,
+  tourActive = false,
   onEditModeChange,
 }: Props) {
   const [rows, setRows] = useState<RoomRow[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);
   const [loading, setLoading] = useState(false);
+  const [topologyLoaded, setTopologyLoaded] = useState(false);
   const [viewMode, setViewMode] = useState<'2d' | '3d'>('2d');
   const [subView, setSubView] = useState<'room' | 'row'>('room');
   const [activeRow, setActiveRow] = useState<RoomRow | null>(null);
@@ -99,6 +168,10 @@ export function TopologyPage({
   const [showAllCables, setShowAllCables] = useState(false);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const drawerBusyRef = useRef(false);
+  const handleDrawerBusyChange = useCallback((busy: boolean) => {
+    drawerBusyRef.current = busy;
+  }, []);
   const [drawerReturnActive, setDrawerReturnActive] = useState(false);
   const [selectedRackId, setSelectedRackId] = useState<number>(0);
   const [rowModalOpen, setRowModalOpen] = useState(false);
@@ -120,6 +193,7 @@ export function TopologyPage({
       console.error(err);
     } finally {
       setLoading(false);
+      setTopologyLoaded(true);
     }
   }, []);
 
@@ -190,23 +264,125 @@ export function TopologyPage({
   }, [locateRequest, onLocateHandled, showToast]);
 
   useEffect(() => {
-    if (!tourPrepNonce) return;
-    setEditMode(false);
-    setDraftRows(null);
-    historyRef.current = [];
-    historyIdxRef.current = -1;
-    setHistoryVersion(0);
-    setDiscardOpen(false);
-    setRowModalOpen(false);
-    setDrawerReturnActive(false);
-    setDrawerOpen(false);
-    setViewMode('2d');
-    setSubView('room');
-    setActiveRow(null);
-    setSearchQuery('');
-    setSearchResults([]);
-    onTourPrepHandled?.();
-  }, [tourPrepNonce, onTourPrepHandled]);
+    if (!tourCommand) return;
+
+    const resetEditState = () => {
+      setEditMode(false);
+      setDraftRows(null);
+      historyRef.current = [];
+      historyIdxRef.current = -1;
+      setHistoryVersion(0);
+    };
+
+    const isEditDirty = () =>
+      Boolean(editMode && draftRows && !isLayoutPayloadEmpty(buildLayoutPayload(rows, draftRows)));
+
+    if (tourCommand.action === 'topology:2d-force') {
+      resetEditState();
+      setDiscardOpen(false);
+      setRowModalOpen(false);
+      setDrawerReturnActive(false);
+      setDrawerOpen(false);
+      setViewMode('2d');
+      setSubView('room');
+      setActiveRow(null);
+      setSearchQuery('');
+      setSearchResults([]);
+      onTourCommandHandled?.();
+      return;
+    }
+
+    if (tourCommand.action === 'topology:2d') {
+      // 若编辑态存在未保存草稿，严禁静默丢弃（仅无改动时退出编辑态）
+      if (isEditDirty()) {
+        onTourCommandHandled?.();
+        return;
+      }
+      resetEditState();
+      setDiscardOpen(false);
+      setRowModalOpen(false);
+      setDrawerReturnActive(false);
+      setDrawerOpen(false);
+      setViewMode('2d');
+      setSubView('room');
+      setActiveRow(null);
+      setSearchQuery('');
+      setSearchResults([]);
+      onTourCommandHandled?.();
+      return;
+    }
+
+    if (tourCommand.action === 'topology:enter-edit') {
+      if (!hasPermission(currentUser, 'topology:write')) {
+        onTourCommandHandled?.();
+        return;
+      }
+      if (!topologyLoaded) return;
+      setDiscardOpen(false);
+      setRowModalOpen(false);
+      setDrawerReturnActive(false);
+      setDrawerOpen(false);
+      setViewMode('2d');
+      setSubView('room');
+      setActiveRow(null);
+      if (!editMode) {
+        const draft = cloneRows(rows);
+        historyRef.current = [draft];
+        historyIdxRef.current = 0;
+        setDraftRows(cloneRows(draft));
+        setEditMode(true);
+        setHistoryVersion((v) => v + 1);
+      }
+      onTourCommandHandled?.();
+      return;
+    }
+
+    if (tourCommand.action === 'topology:exit-edit-if-clean') {
+      if (editMode && !isEditDirty()) {
+        resetEditState();
+      }
+      onTourCommandHandled?.();
+      return;
+    }
+
+    if (tourCommand.action === 'topology:open-first-rack') {
+      if (!topologyLoaded) return;
+      if (!drawerOpen) {
+        const firstRack = rows.flatMap((r) => r.racks || [])[0];
+        if (firstRack) {
+          if (editMode && !isEditDirty()) {
+            resetEditState();
+          }
+          setViewMode('2d');
+          setSubView('room');
+          setActiveRow(null);
+          setDrawerReturnActive(false);
+          setSelectedRackId(firstRack.id);
+          setHighlightRackId(firstRack.id);
+          setHighlightDeviceId(null);
+          setHighlightPortId(null);
+          setDrawerOpen(true);
+        }
+      }
+      onTourCommandHandled?.();
+      return;
+    }
+
+    if (tourCommand.action === 'topology:close-drawer') {
+      setDrawerReturnActive(false);
+      setDrawerOpen(false);
+      onTourCommandHandled?.();
+      return;
+    }
+
+    if (tourCommand.action === 'topology:close-drawer-if-clean') {
+      if (!drawerBusyRef.current) {
+        setDrawerReturnActive(false);
+        setDrawerOpen(false);
+      }
+      onTourCommandHandled?.();
+    }
+  }, [tourCommand, rows, topologyLoaded, editMode, draftRows, drawerOpen, currentUser, onTourCommandHandled]);
 
   useEffect(() => {
     onEditModeChange?.(editMode);
@@ -289,73 +465,10 @@ export function TopologyPage({
     return () => window.removeEventListener('keydown', onKey);
   }, [editMode, undoEdit, redoEdit]);
 
-  const buildPayload = (original: RoomRow[], draft: RoomRow[]): LayoutApplyPayload => {
-    const origRowById = new Map(original.map((r) => [r.id, r]));
-    const origRacks = original.flatMap((r) => r.racks || []);
-    const origRackById = new Map(origRacks.map((k) => [k.id, k]));
-    const draftRackIds = new Set(draft.flatMap((r) => r.racks || []).filter((k) => k.id > 0).map((k) => k.id));
-    const draftRowIds = new Set(draft.filter((r) => r.id > 0).map((r) => r.id));
-
-    const rowDeletes = original.filter((r) => !draftRowIds.has(r.id)).map((r) => r.id);
-    const rackDeletes = origRacks.filter((k) => !draftRackIds.has(k.id)).map((k) => k.id);
-
-    const rowPositions: LayoutApplyPayload['row_positions'] = [];
-    const rackPositions: LayoutApplyPayload['rack_positions'] = [];
-    const rackCreates: LayoutApplyPayload['rack_creates'] = [];
-    const rowCreates: LayoutApplyPayload['row_creates'] = [];
-
-    for (const r of draft) {
-      if (r.id > 0) {
-        const o = origRowById.get(r.id);
-        if (o && (o.pos_x !== r.pos_x || o.pos_y !== r.pos_y)) {
-          rowPositions.push({ id: r.id, pos_x: r.pos_x, pos_y: r.pos_y });
-        }
-        for (const k of r.racks || []) {
-          if (k.id > 0) {
-            const ok = origRackById.get(k.id);
-            if (ok && (ok.row_id !== r.id || ok.rel_x !== k.rel_x || ok.rel_y !== k.rel_y)) {
-              rackPositions.push({ id: k.id, row_id: r.id, rel_x: k.rel_x, rel_y: k.rel_y });
-            }
-          } else {
-            rackCreates.push({ row_id: r.id, total_u: k.total_u, rel_x: k.rel_x, rel_y: k.rel_y });
-          }
-        }
-      } else {
-        rowCreates.push({
-          name: r.name,
-          prefix: r.prefix,
-          aisle_direction: r.aisle_direction,
-          front_dir: r.front_dir,
-          view_side: r.view_side,
-          default_u_height: r.default_u_height,
-          sort_order: r.sort_order,
-          pos_x: r.pos_x,
-          pos_y: r.pos_y,
-          racks: (r.racks || []).map((k) => ({ rel_x: k.rel_x, rel_y: k.rel_y })),
-        });
-      }
-    }
-
-    return {
-      row_positions: rowPositions,
-      rack_positions: rackPositions,
-      rack_creates: rackCreates,
-      row_creates: rowCreates,
-      rack_deletes: rackDeletes,
-      row_deletes: rowDeletes,
-    };
-  };
-
   const saveEdit = async () => {
     if (!draftRows) return;
-    const payload = buildPayload(rows, draftRows);
-    const isEmpty =
-      payload.row_positions.length === 0 &&
-      payload.rack_positions.length === 0 &&
-      payload.rack_creates.length === 0 &&
-      payload.row_creates.length === 0 &&
-      payload.rack_deletes.length === 0 &&
-      payload.row_deletes.length === 0;
+    const payload = buildLayoutPayload(rows, draftRows);
+    const isEmpty = isLayoutPayloadEmpty(payload);
     if (!isEmpty) {
       setLoading(true);
       try {
@@ -641,45 +754,49 @@ export function TopologyPage({
 
           {editMode && (
             <>
-              <Button
-                size="sm"
-                variant="flat"
-                className="text-xs text-slate-300 bg-slate-800"
-                startContent={<Undo2 className="w-3.5 h-3.5" />}
-                isDisabled={!canUndo}
-                onPress={undoEdit}
-              >
-                撤销
-              </Button>
-              <Button
-                size="sm"
-                variant="flat"
-                className="text-xs text-slate-300 bg-slate-800"
-                startContent={<Redo2 className="w-3.5 h-3.5" />}
-                isDisabled={!canRedo}
-                onPress={redoEdit}
-              >
-                重做
-              </Button>
-              <Button
-                size="sm"
-                color="primary"
-                className="text-xs"
-                startContent={<Save className="w-3.5 h-3.5" />}
-                onPress={saveEdit}
-                isLoading={loading}
-              >
-                保存修改
-              </Button>
-              <Button
-                size="sm"
-                variant="bordered"
-                className="text-xs border-red-500/50 text-red-300"
-                startContent={<XCircle className="w-3.5 h-3.5" />}
-                onPress={() => setDiscardOpen(true)}
-              >
-                放弃修改
-              </Button>
+              <div data-tour="edit-undo-redo" className="inline-flex items-center gap-2.5">
+                <Button
+                  size="sm"
+                  variant="flat"
+                  className="text-xs text-slate-300 bg-slate-800"
+                  startContent={<Undo2 className="w-3.5 h-3.5" />}
+                  isDisabled={!canUndo}
+                  onPress={undoEdit}
+                >
+                  撤销
+                </Button>
+                <Button
+                  size="sm"
+                  variant="flat"
+                  className="text-xs text-slate-300 bg-slate-800"
+                  startContent={<Redo2 className="w-3.5 h-3.5" />}
+                  isDisabled={!canRedo}
+                  onPress={redoEdit}
+                >
+                  重做
+                </Button>
+              </div>
+              <div data-tour="edit-save-discard" className="inline-flex items-center gap-2.5">
+                <Button
+                  size="sm"
+                  color="primary"
+                  className="text-xs"
+                  startContent={<Save className="w-3.5 h-3.5" />}
+                  onPress={saveEdit}
+                  isLoading={loading}
+                >
+                  保存修改
+                </Button>
+                <Button
+                  size="sm"
+                  variant="bordered"
+                  className="text-xs border-red-500/50 text-red-300"
+                  startContent={<XCircle className="w-3.5 h-3.5" />}
+                  onPress={() => setDiscardOpen(true)}
+                >
+                  放弃修改
+                </Button>
+              </div>
               <Chip size="sm" variant="flat" color="warning" className="text-[11px]">
                 编辑中 · 未保存
               </Chip>
@@ -894,6 +1011,8 @@ export function TopologyPage({
             onDataMutated?.();
           }}
           returnLabel={drawerReturnActive ? returnLabel : undefined}
+          tourActive={tourActive}
+          onBusyChange={handleDrawerBusyChange}
         />
       )}
 

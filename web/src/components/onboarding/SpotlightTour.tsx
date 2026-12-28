@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Button, Chip } from '@heroui/react';
 import { ChevronLeft, ChevronRight, Compass, MousePointerClick, X } from 'lucide-react';
 import { GUIDE_TAB_LABEL, GuideAppTab, TourStepConfig } from './guideConfig';
@@ -24,7 +25,7 @@ const SPOTLIGHT_PADDING = 6;
 const CARD_GAP = 14;
 const VIEWPORT_MARGIN = 12;
 const POLL_INTERVAL_MS = 60;
-const WAIT_TIMEOUT_MS = 900;
+const WAIT_TIMEOUT_MS = 1400;
 const CLICK_ADVANCE_DELAY_MS = 80;
 
 function getVisibleTargetElement(selector: string): HTMLElement | null {
@@ -268,7 +269,8 @@ export function SpotlightTour({
     clearClickTimer();
     let cancelled = false;
     let locked = false;
-    let settleTimer: number | null = null;
+    let settleTimer1: number | null = null;
+    let settleTimer2: number | null = null;
     let pollTimer: number | null = null;
     let timeoutTimer: number | null = null;
     let observer: MutationObserver | null = null;
@@ -288,12 +290,42 @@ export function SpotlightTour({
       }
     };
 
-    // 切页或需要强制 2D 时，先通知父级切换上下文
+    const cleanupSettleTimers = () => {
+      if (settleTimer1 !== null) {
+        window.clearTimeout(settleTimer1);
+        settleTimer1 = null;
+      }
+      if (settleTimer2 !== null) {
+        window.clearTimeout(settleTimer2);
+        settleTimer2 = null;
+      }
+    };
+
+    // 切页或执行步骤上下文动作（进入编辑态、打开抽屉/弹窗等）
     const needsTabSwitch = Boolean(activeStep.tab && activeTabRef.current !== activeStep.tab);
-    if (needsTabSwitch || activeStep.requireTopology2D) {
-      setTargetRectIfChanged(null);
+    const hasStepAction = Boolean(activeStep.stepAction);
+    const alreadyVisibleOnPage = !needsTabSwitch && Boolean(getVisibleTargetElement(activeStep.target));
+
+    if (needsTabSwitch || hasStepAction) {
+      if (!alreadyVisibleOnPage) {
+        setTargetRectIfChanged(null);
+      }
       onEnsureStepContextRef.current(activeStep);
     }
+
+    const scheduleSettleMeasure = () => {
+      cleanupSettleTimers();
+      const remeasure = () => {
+        if (cancelled) return;
+        const fresh = getVisibleTargetElement(activeStep.target);
+        if (fresh) {
+          setTargetRectIfChanged(toSpotlightRect(fresh.getBoundingClientRect()));
+        }
+      };
+      // 适配抽屉滑入 / 弹窗缩放动画（180ms + 360ms 二次微调）
+      settleTimer1 = window.setTimeout(remeasure, 180);
+      settleTimer2 = window.setTimeout(remeasure, 360);
+    };
 
     const tryLockTarget = () => {
       if (cancelled || locked) return false;
@@ -315,25 +347,16 @@ export function SpotlightTour({
         el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
       }
       setTargetRectIfChanged(toSpotlightRect(el.getBoundingClientRect()));
-
-      // 布局刚切换完成后再微调一次矩形，防止工具条重排偏移
-      settleTimer = window.setTimeout(() => {
-        if (!cancelled) {
-          const fresh = getVisibleTargetElement(activeStep.target);
-          if (fresh) {
-            setTargetRectIfChanged(toSpotlightRect(fresh.getBoundingClientRect()));
-          }
-        }
-      }, 150);
+      scheduleSettleMeasure();
 
       return true;
     };
 
-    // 若不需要切页且目标已在 DOM，立即锁定；否则异步等待渲染完成
-    if (!needsTabSwitch && !activeStep.requireTopology2D && tryLockTarget()) {
+    // 若目标已在当前页可见（如连续处于同一抽屉/编辑态中），直接锁定平滑过渡
+    if (alreadyVisibleOnPage && tryLockTarget()) {
       return () => {
         cancelled = true;
-        if (settleTimer !== null) window.clearTimeout(settleTimer);
+        cleanupSettleTimers();
       };
     }
 
@@ -377,7 +400,7 @@ export function SpotlightTour({
       }
     }, WAIT_TIMEOUT_MS);
 
-    // 下一帧即尝试一次，缩短切页感知延迟
+    // 下一帧即尝试一次，缩短切页/开弹窗感知延迟
     const rafId = window.requestAnimationFrame(() => {
       tryLockTarget();
     });
@@ -386,7 +409,7 @@ export function SpotlightTour({
       cancelled = true;
       window.cancelAnimationFrame(rafId);
       cleanupWaiters();
-      if (settleTimer !== null) window.clearTimeout(settleTimer);
+      cleanupSettleTimers();
     };
   }, [isOpen, currentIndex, activeStep, findStepInDir, clearClickTimer, setTargetRectIfChanged]);
 
@@ -474,15 +497,17 @@ export function SpotlightTour({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, clearClickTimer]);
 
-  if (!isOpen || !activeStep) return null;
+  if (!isOpen || !activeStep || typeof document === 'undefined') return null;
 
-  // 切页等待目标元素挂载期间，显示轻量半透明过渡幕布避免闪烁
+  // 切页或打开弹层等待目标挂载期间，显示轻量半透明过渡幕布避免闪烁
   if (!targetRect) {
-    return (
+    return createPortal(
       <div
-        className="fixed inset-0 z-[45] rk-tour-scrim-piece pointer-events-none"
+        data-react-aria-top-layer="true"
+        className="fixed inset-0 z-[60] rk-tour-scrim-piece pointer-events-none"
         aria-hidden="true"
-      />
+      />,
+      document.body
     );
   }
 
@@ -499,25 +524,26 @@ export function SpotlightTour({
   const bottomStart = targetRect.top + targetRect.height;
   const rightStart = targetRect.left + targetRect.width;
 
-  return (
+  return createPortal(
     <div
+      data-react-aria-top-layer="true"
       role="dialog"
       aria-modal="false"
       aria-label={`${tourTitle}：${activeStep.title}`}
     >
-      {/* 四边遮罩（z-[45] 高于顶栏 z-40、低于下拉与弹窗 z-50）：留空高亮目标区域，实现真实穿透点击 */}
+      {/* 四边遮罩（Portal 到 body，z-[60] 位于 HeroUI Drawer/Modal z-50 之上，低于 Toast z-[100]） */}
       <div
-        className="fixed left-0 right-0 top-0 z-[45] rk-tour-scrim-piece"
+        className="fixed left-0 right-0 top-0 z-[60] rk-tour-scrim-piece"
         style={{ height: Math.max(0, targetRect.top) }}
         aria-hidden="true"
       />
       <div
-        className="fixed left-0 right-0 bottom-0 z-[45] rk-tour-scrim-piece"
+        className="fixed left-0 right-0 bottom-0 z-[60] rk-tour-scrim-piece"
         style={{ top: Math.max(0, bottomStart) }}
         aria-hidden="true"
       />
       <div
-        className="fixed left-0 z-[45] rk-tour-scrim-piece"
+        className="fixed left-0 z-[60] rk-tour-scrim-piece"
         style={{
           top: targetRect.top,
           width: Math.max(0, targetRect.left),
@@ -526,7 +552,7 @@ export function SpotlightTour({
         aria-hidden="true"
       />
       <div
-        className="fixed right-0 z-[45] rk-tour-scrim-piece"
+        className="fixed right-0 z-[60] rk-tour-scrim-piece"
         style={{
           top: targetRect.top,
           left: Math.max(0, rightStart),
@@ -537,7 +563,7 @@ export function SpotlightTour({
 
       {/* 目标脉冲高亮框（不拦截点击，确保高亮按钮/区域可直接操作） */}
       <div
-        className="fixed z-[46] pointer-events-none rounded-[10px] border-2 border-sky-400 rk-tour-ring transition-all duration-200"
+        className="fixed z-[61] pointer-events-none rounded-[10px] border-2 border-sky-400 rk-tour-ring transition-all duration-200"
         style={{
           top: targetRect.top,
           left: targetRect.left,
@@ -549,7 +575,7 @@ export function SpotlightTour({
       {/* 气泡说明卡片 */}
       <div
         ref={cardRef}
-        className="fixed z-[48] rounded-xl bg-slate-900 border border-slate-700 text-slate-100 shadow-2xl p-4 space-y-2.5 transition-[top,left] duration-200"
+        className="fixed z-[62] rounded-xl bg-slate-900 border border-slate-700 text-slate-100 shadow-2xl p-4 space-y-2.5 transition-[top,left] duration-200"
         style={{
           top: pos.top,
           left: pos.left,
@@ -657,6 +683,7 @@ export function SpotlightTour({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

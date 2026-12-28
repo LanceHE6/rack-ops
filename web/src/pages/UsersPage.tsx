@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { ResizableTable } from '../components/ResizableTable';
 import { useFullScreenLoading } from '../components/FullScreenLoading';
+import type { TourCommand } from '../components/onboarding/guideConfig';
 import {
   TableHeader,
   TableColumn,
@@ -63,9 +64,18 @@ import {
 interface Props {
   currentUser: User;
   onCurrentUserUpdated?: (user: User) => void;
+  tourCommand?: TourCommand | null;
+  onTourCommandHandled?: () => void;
+  tourActive?: boolean;
 }
 
-export function UsersPage({ currentUser, onCurrentUserUpdated }: Props) {
+export function UsersPage({
+  currentUser,
+  onCurrentUserUpdated,
+  tourCommand,
+  onTourCommandHandled,
+  tourActive = false,
+}: Props) {
   const { runWithLoading } = useFullScreenLoading();
   const [users, setUsers] = useState<User[]>([]);
   const [rolesMeta, setRolesMeta] = useState<RoleMeta[]>(ALL_ROLES_META);
@@ -216,6 +226,48 @@ export function UsersPage({ currentUser, onCurrentUserUpdated }: Props) {
     setFormError('');
     setFormOpen(true);
   };
+
+  useEffect(() => {
+    if (!tourCommand) return;
+    if (tourCommand.action === 'users:open-create') {
+      if (!formOpen) {
+        openCreateModal();
+      }
+      onTourCommandHandled?.();
+      return;
+    }
+    if (tourCommand.action === 'users:close-create') {
+      setFormOpen(false);
+      onTourCommandHandled?.();
+      return;
+    }
+    if (tourCommand.action === 'users:close-create-if-clean') {
+      const hasInput = Boolean(
+        username.trim() ||
+          displayName.trim() ||
+          department.trim() ||
+          password ||
+          useCustomPerms ||
+          role !== 'viewer'
+      );
+      if (formOpen && !editingUser && !hasInput) {
+        setFormOpen(false);
+      }
+      onTourCommandHandled?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    tourCommand,
+    formOpen,
+    editingUser,
+    username,
+    displayName,
+    department,
+    password,
+    useCustomPerms,
+    role,
+    onTourCommandHandled,
+  ]);
 
   const openEditModal = (u: User) => {
     setEditingUser(u);
@@ -680,6 +732,8 @@ export function UsersPage({ currentUser, onCurrentUserUpdated }: Props) {
         onClose={() => setFormOpen(false)}
         size="2xl"
         scrollBehavior="inside"
+        isDismissable={!tourActive}
+        isKeyboardDismissDisabled={tourActive}
         classNames={{ base: 'bg-slate-900 border border-slate-700 text-slate-100' }}
       >
         <ModalContent>
@@ -774,7 +828,7 @@ export function UsersPage({ currentUser, onCurrentUserUpdated }: Props) {
             )}
 
             {/* 细粒度模块权限配置 */}
-            <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5 space-y-3">
+            <div data-tour="user-form-role" className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div className="text-sm font-semibold text-slate-200 flex items-center gap-1.5">

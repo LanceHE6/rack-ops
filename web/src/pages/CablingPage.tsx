@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Button,
   Chip,
@@ -26,6 +26,7 @@ import { hasPermission } from '../utils/permissions';
 import { AutoDiscoverLinksModal } from '../components/AutoDiscoverLinksModal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { useFullScreenLoading } from '../components/FullScreenLoading';
+import type { TourCommand } from '../components/onboarding/guideConfig';
 import {
   formatDateTime,
   MANAGEMENT_TABLE_CLASSNAMES,
@@ -87,6 +88,9 @@ interface Props {
   onDataMutated?: () => void;
   returnLabel?: string;
   onReturnBack?: () => void;
+  tourCommand?: TourCommand | null;
+  onTourCommandHandled?: () => void;
+  tourActive?: boolean;
 }
 
 export function CablingPage({
@@ -98,6 +102,9 @@ export function CablingPage({
   onDataMutated,
   returnLabel,
   onReturnBack,
+  tourCommand,
+  onTourCommandHandled,
+  tourActive = false,
 }: Props) {
   const { runWithLoading } = useFullScreenLoading();
   const [links, setLinks] = useState<CablingLinkRow[]>([]);
@@ -110,6 +117,33 @@ export function CablingPage({
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
   const [discoverOpen, setDiscoverOpen] = useState(false);
+  const discoverBusyRef = useRef(false);
+  const handleDiscoverBusyChange = useCallback((busy: boolean) => {
+    discoverBusyRef.current = busy;
+  }, []);
+
+  useEffect(() => {
+    if (!tourCommand) return;
+    if (tourCommand.action === 'cabling:open-discover') {
+      const canWrite = currentUser ? hasPermission(currentUser, 'cabling:write') : role === 'admin';
+      if (canWrite && !discoverOpen) {
+        setDiscoverOpen(true);
+      }
+      onTourCommandHandled?.();
+      return;
+    }
+    if (tourCommand.action === 'cabling:close-discover') {
+      setDiscoverOpen(false);
+      onTourCommandHandled?.();
+      return;
+    }
+    if (tourCommand.action === 'cabling:close-discover-if-clean') {
+      if (!discoverBusyRef.current) {
+        setDiscoverOpen(false);
+      }
+      onTourCommandHandled?.();
+    }
+  }, [tourCommand, currentUser, role, discoverOpen, onTourCommandHandled]);
 
   // 编辑单条链路弹窗
   const [editLink, setEditLink] = useState<CablingLinkRow | null>(null);
@@ -692,6 +726,8 @@ export function CablingPage({
 
       <AutoDiscoverLinksModal
         isOpen={discoverOpen}
+        tourActive={tourActive}
+        onBusyChange={handleDiscoverBusyChange}
         onClose={() => setDiscoverOpen(false)}
         onApplied={(summary) => {
           setMsg(summary);

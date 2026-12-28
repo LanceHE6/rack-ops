@@ -63,6 +63,10 @@ interface Props {
   onToast?: (message: string) => void;
   /** 若由其他页面跳转打开抽屉，传入返回提示文案（关闭时自动返回来源页） */
   returnLabel?: string;
+  /** 操作向导激活期间禁用点击遮罩/Esc 误关抽屉 */
+  tourActive?: boolean;
+  /** 抽屉内有打开的子弹窗或远程终端时通知父级避免导览收尾误关 */
+  onBusyChange?: (busy: boolean) => void;
 }
 
 export function RackDetailDrawer({
@@ -80,6 +84,8 @@ export function RackDetailDrawer({
   onDeviceChange,
   onToast,
   returnLabel,
+  tourActive = false,
+  onBusyChange,
 }: Props) {
   const [rack, setRack] = useState<Rack | null>(null);
   const [loading, setLoading] = useState(false);
@@ -115,6 +121,25 @@ export function RackDetailDrawer({
     protocol: string;
     target?: 'sp1' | 'sp2';
   } | null>(null);
+
+  const hasOpenSubDialog = Boolean(
+    placementOpen ||
+      deviceModalOpen ||
+      rackEditOpen ||
+      termOpen ||
+      deleteTarget !== null ||
+      moveTarget !== null
+  );
+
+  useEffect(() => {
+    onBusyChange?.(hasOpenSubDialog);
+  }, [hasOpenSubDialog, onBusyChange]);
+
+  useEffect(() => {
+    return () => {
+      onBusyChange?.(false);
+    };
+  }, [onBusyChange]);
 
   // U 位拖动改位：拖动交互点固定在行首（U 标签）
   const [dragU, setDragU] = useState<{ id: number; delta: number; valid: boolean } | null>(null);
@@ -612,6 +637,8 @@ export function RackDetailDrawer({
         onClose={onClose}
         size="4xl"
         hideCloseButton
+        isDismissable={!tourActive}
+        isKeyboardDismissDisabled={tourActive}
         classNames={{
           base: 'bg-slate-950 border-l border-slate-800 text-slate-100 max-w-full',
           header: 'border-b border-slate-800 bg-slate-900/60',
@@ -681,6 +708,7 @@ export function RackDetailDrawer({
                 <Button
                   size="sm"
                   variant="bordered"
+                  data-tour="rack-edit-btn"
                   className="text-xs border-slate-700 text-slate-300"
                   startContent={<Edit className="w-3.5 h-3.5" />}
                   onPress={() => setRackEditOpen(true)}
@@ -692,6 +720,7 @@ export function RackDetailDrawer({
                 <Button
                   size="sm"
                   color="primary"
+                  data-tour="rack-add-device"
                   startContent={<Plus className="w-4 h-4" />}
                   onPress={() => {
                     setEditingDevice(null);
@@ -720,35 +749,37 @@ export function RackDetailDrawer({
             {/* 左侧：U 位标尺视图 / 机柜 3D 透视 */}
             <div className="w-7/12 border-r border-slate-800 p-4 overflow-y-auto">
               <div className="flex justify-between items-center mb-3">
-                <Tabs
-                  size="sm"
-                  selectedKey={rackView}
-                  onSelectionChange={(k) => setRackView(k as '2d' | '3d')}
-                  variant="solid"
-                  classNames={{
-                    tabList: 'bg-slate-800 border border-slate-700',
-                    cursor: 'bg-sky-600',
-                  }}
-                >
-                  <Tab
-                    key="2d"
-                    title={
-                      <div className="flex items-center gap-1 px-1">
-                        <Layers className="w-3 h-3" />
-                        <span className="text-xs">U位视图</span>
-                      </div>
-                    }
-                  />
-                  <Tab
-                    key="3d"
-                    title={
-                      <div className="flex items-center gap-1 px-1">
-                        <Box className="w-3 h-3" />
-                        <span className="text-xs">3D透视</span>
-                      </div>
-                    }
-                  />
-                </Tabs>
+                <div data-tour="rack-view-tabs" className="inline-flex">
+                  <Tabs
+                    size="sm"
+                    selectedKey={rackView}
+                    onSelectionChange={(k) => setRackView(k as '2d' | '3d')}
+                    variant="solid"
+                    classNames={{
+                      tabList: 'bg-slate-800 border border-slate-700',
+                      cursor: 'bg-sky-600',
+                    }}
+                  >
+                    <Tab
+                      key="2d"
+                      title={
+                        <div className="flex items-center gap-1 px-1">
+                          <Layers className="w-3 h-3" />
+                          <span className="text-xs">U位视图</span>
+                        </div>
+                      }
+                    />
+                    <Tab
+                      key="3d"
+                      title={
+                        <div className="flex items-center gap-1 px-1">
+                          <Box className="w-3 h-3" />
+                          <span className="text-xs">3D透视</span>
+                        </div>
+                      }
+                    />
+                  </Tabs>
+                </div>
                 <span className="text-xs text-slate-500 font-mono">
                   已占用: {rack?.used_u || 0} / {rack?.total_u || 42} U
                 </span>
@@ -765,7 +796,7 @@ export function RackDetailDrawer({
             </div>
 
             {/* 右侧：选中设备详情与控制台面板 */}
-            <div className="w-5/12 p-4 overflow-y-auto bg-slate-900/30">
+            <div data-tour="rack-device-detail" className="w-5/12 p-4 overflow-y-auto bg-slate-900/30">
               {selectedDevice ? (
                 <div className="space-y-4">
                   <div className="flex justify-between items-start border-b border-slate-800 pb-3">
