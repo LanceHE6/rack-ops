@@ -114,7 +114,7 @@ export function TagsPage({ userRole, currentUser }: Props) {
         onConfirm={doRemove}
         onClose={() => setDeleteTarget(null)}
       />
-      <div className="flex items-center justify-between mb-4">
+      <div className="flex items-center justify-between mb-4" data-tour="tags-header">
         <div>
           <h2 className="text-base font-semibold text-slate-100 flex items-center gap-2">
             <TagIcon className="w-4 h-4 text-sky-400" />
@@ -125,7 +125,13 @@ export function TagsPage({ userRole, currentUser }: Props) {
           </p>
         </div>
         {canWrite && (
-          <Button size="sm" color="primary" startContent={<Plus className="w-4 h-4" />} onPress={openCreate}>
+          <Button
+            size="sm"
+            color="primary"
+            data-tour="tags-create"
+            startContent={<Plus className="w-4 h-4" />}
+            onPress={openCreate}
+          >
             新建标签
           </Button>
         )}

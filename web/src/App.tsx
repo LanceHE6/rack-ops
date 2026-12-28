@@ -35,14 +35,17 @@ import { ChangePasswordModal } from './components/ChangePasswordModal';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import {
   ADMIN_ACCOUNT_SECURITY_STEP_ID,
+  FULL_WALKTHROUGH_TOUR_ID,
   GuideProgressMetrics,
   GuideStorageState,
+  TourStepConfig,
   computeGuideMetrics,
   getChecklistItems,
   getDefaultGuideState,
-  getTourSteps,
+  getTourScenario,
   loadGuideState,
   saveGuideState,
+  tourDisruptsTopologyEdit,
 } from './components/onboarding/guideConfig';
 import { WelcomeGuideModal } from './components/onboarding/WelcomeGuideModal';
 import { OnboardingGuideDrawer } from './components/onboarding/OnboardingGuideDrawer';
@@ -84,17 +87,21 @@ export default function App() {
   // 应用内操作向导状态（按用户 ID 持久化）
   const currentUserRef = useRef<User | null>(null);
   currentUserRef.current = currentUser;
+  const activeTabRef = useRef<AppTab>(activeTab);
+  activeTabRef.current = activeTab;
   const [guideState, setGuideState] = useState<GuideStorageState>(getDefaultGuideState);
   const [welcomeOpen, setWelcomeOpen] = useState(false);
   const [guideDrawerOpen, setGuideDrawerOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
+  const [activeTourId, setActiveTourId] = useState<string>(FULL_WALKTHROUGH_TOUR_ID);
+  const [tourRunKey, setTourRunKey] = useState(0);
   const [tourPrepNonce, setTourPrepNonce] = useState(0);
   const [topologyEditMode, setTopologyEditMode] = useState(false);
   const [tourEditConfirmOpen, setTourEditConfirmOpen] = useState(false);
   const [guideMetrics, setGuideMetrics] = useState<GuideProgressMetrics | null>(null);
   const [guideMetricsLoading, setGuideMetricsLoading] = useState(false);
   const [guideMetricsError, setGuideMetricsError] = useState<string | null>(null);
-  const tourTimerRef = useRef<number | null>(null);
+  const pendingTourIdRef = useRef<string | null>(null);
   const metricsReqSeqRef = useRef(0);
 
   const updateGuideState = useCallback(
@@ -171,16 +178,14 @@ export default function App() {
   // 账号登录 / 退出 / 切换时，按新用户 ID 重置本地向导状态与首次登录弹窗判定
   useEffect(() => {
     metricsReqSeqRef.current += 1;
-    if (tourTimerRef.current !== null) {
-      window.clearTimeout(tourTimerRef.current);
-      tourTimerRef.current = null;
-    }
+    pendingTourIdRef.current = null;
 
     if (currentUserId === null) {
       setGuideState(getDefaultGuideState());
       setWelcomeOpen(false);
       setGuideDrawerOpen(false);
       setTourOpen(false);
+      setActiveTourId(FULL_WALKTHROUGH_TOUR_ID);
       setTourPrepNonce(0);
       setTopologyEditMode(false);
       setTourEditConfirmOpen(false);
@@ -198,6 +203,7 @@ export default function App() {
     setWelcomeOpen(!saved.welcomeDismissed);
     setGuideDrawerOpen(false);
     setTourOpen(false);
+    setActiveTourId(FULL_WALKTHROUGH_TOUR_ID);
     setTourPrepNonce(0);
     setTopologyEditMode(false);
     setTourEditConfirmOpen(false);
@@ -213,42 +219,55 @@ export default function App() {
     }
   }, [mutationVersion, fetchGuideMetrics]);
 
-  useEffect(() => {
-    return () => {
-      if (tourTimerRef.current !== null) {
-        window.clearTimeout(tourTimerRef.current);
-      }
-    };
-  }, []);
+  const launchTourScenario = useCallback((tourId: string) => {
+    const user = currentUserRef.current;
+    if (!user) return;
+    const scenario = getTourScenario(user, tourId);
+    if (scenario.steps.length === 0) return;
 
-  const runTourNow = useCallback(() => {
-    if (tourTimerRef.current !== null) {
-      window.clearTimeout(tourTimerRef.current);
-      tourTimerRef.current = null;
-    }
+    pendingTourIdRef.current = null;
     setWelcomeOpen(false);
     setGuideDrawerOpen(false);
     setTourEditConfirmOpen(false);
-    setTourOpen(false);
-    setLocateRequest(null);
-    setActiveTab('topology');
-    setReturnStack([]);
-    setTourPrepNonce(Date.now());
-    tourTimerRef.current = window.setTimeout(() => {
-      tourTimerRef.current = null;
-      setTourOpen(true);
-    }, 160);
+    setActiveTourId(scenario.id);
+    setTourRunKey((k) => k + 1);
+    setTourOpen(true);
   }, []);
 
-  const startTour = useCallback(() => {
-    if (activeTab === 'topology' && topologyEditMode) {
-      setWelcomeOpen(false);
-      setGuideDrawerOpen(false);
-      setTourEditConfirmOpen(true);
-      return;
+  const startTour = useCallback(
+    (tourId: string = FULL_WALKTHROUGH_TOUR_ID) => {
+      const user = currentUserRef.current;
+      if (!user) return;
+      const scenario = getTourScenario(user, tourId);
+      if (scenario.steps.length === 0) return;
+
+      if (
+        activeTabRef.current === 'topology' &&
+        topologyEditMode &&
+        tourDisruptsTopologyEdit(scenario.steps)
+      ) {
+        pendingTourIdRef.current = scenario.id;
+        setWelcomeOpen(false);
+        setGuideDrawerOpen(false);
+        setTourEditConfirmOpen(true);
+        return;
+      }
+
+      launchTourScenario(scenario.id);
+    },
+    [topologyEditMode, launchTourScenario]
+  );
+
+  const handleEnsureStepContext = useCallback((step: TourStepConfig) => {
+    if (step.tab && step.tab !== activeTabRef.current) {
+      setActiveTab(step.tab);
+      setReturnStack([]);
     }
-    runTourNow();
-  }, [activeTab, topologyEditMode, runTourNow]);
+    if (step.requireTopology2D) {
+      setLocateRequest(null);
+      setTourPrepNonce(Date.now());
+    }
+  }, []);
 
   const handleTourPrepHandled = useCallback(() => {
     setTourPrepNonce(0);
@@ -256,7 +275,7 @@ export default function App() {
 
   const handleWelcomeStartTour = useCallback(() => {
     updateGuideState((prev) => ({ ...prev, welcomeDismissed: true }));
-    startTour();
+    startTour(FULL_WALKTHROUGH_TOUR_ID);
   }, [updateGuideState, startTour]);
 
   const handleWelcomeOpenDrawer = useCallback(() => {
@@ -290,10 +309,10 @@ export default function App() {
     return items.filter((item) => !item.completed).length;
   }, [currentUser, guideMetrics, guideState]);
 
-  const tourSteps = useMemo(() => {
-    if (!currentUser) return [];
-    return getTourSteps(currentUser);
-  }, [currentUser]);
+  const activeTourScenario = useMemo(() => {
+    if (!currentUser) return null;
+    return getTourScenario(currentUser, activeTourId);
+  }, [currentUser, activeTourId]);
 
   const switchTab = (next: AppTab) => {
     setActiveTab(next);
@@ -516,7 +535,10 @@ export default function App() {
             className="bg-slate-800 text-slate-200 text-xs gap-1.5 px-2.5 h-8 shrink-0"
             title="打开操作向导"
             startContent={<BookOpen className="w-3.5 h-3.5 text-sky-400" />}
-            onPress={() => setGuideDrawerOpen(true)}
+            onPress={() => {
+              setTourOpen(false);
+              setGuideDrawerOpen(true);
+            }}
           >
             <span className="hidden md:inline">操作向导</span>
             {remainingChecklistCount > 0 && (
@@ -537,7 +559,12 @@ export default function App() {
           </Button>
           <Dropdown placement="bottom-end" className="bg-slate-900 border border-slate-700 text-slate-100">
             <DropdownTrigger>
-              <Button size="sm" variant="flat" className="gap-2 bg-slate-800 text-slate-200 text-xs">
+              <Button
+                size="sm"
+                variant="flat"
+                data-tour="user-menu"
+                className="gap-2 bg-slate-800 text-slate-200 text-xs"
+              >
                 <UserIcon className="w-3.5 h-3.5 text-sky-400" />
                 <span>{currentUser.display_name || currentUser.username}</span>
                 <Chip size="sm" variant="bordered" className="text-[10px] h-4 border-slate-600">
@@ -701,17 +728,28 @@ export default function App() {
         isOpen={tourEditConfirmOpen}
         title="当前处于 2D 布局编辑模式"
         message={
-          '您当前处于 2D 布局编辑状态，可能包含尚未保存的机排/机柜草稿。\n运行首页界面导览需要退出编辑模式并切回 2D 浏览视图。\n\n请选择放弃未保存草稿并开始导览，或取消返回先点击「保存修改」。'
+          '您当前处于 2D 布局编辑状态，可能包含尚未保存的机排/机柜草稿。\n启动本次跨页气泡引导需要退出编辑模式或离开机房拓扑页。\n\n请选择放弃未保存草稿并开始引导，或取消返回先点击「保存修改」。'
         }
-        confirmLabel="放弃草稿并开始导览"
+        confirmLabel="放弃草稿并开始引导"
         confirmColor="warning"
-        onConfirm={runTourNow}
-        onClose={() => setTourEditConfirmOpen(false)}
+        onConfirm={() => {
+          const targetId = pendingTourIdRef.current || FULL_WALKTHROUGH_TOUR_ID;
+          pendingTourIdRef.current = null;
+          launchTourScenario(targetId);
+        }}
+        onClose={() => {
+          pendingTourIdRef.current = null;
+          setTourEditConfirmOpen(false);
+        }}
       />
 
       <SpotlightTour
+        key={tourRunKey}
         isOpen={tourOpen}
-        steps={tourSteps}
+        tourTitle={activeTourScenario?.title}
+        steps={activeTourScenario?.steps || []}
+        activeTab={activeTab}
+        onEnsureStepContext={handleEnsureStepContext}
         onComplete={handleTourComplete}
         onClose={() => setTourOpen(false)}
       />

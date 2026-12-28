@@ -397,75 +397,77 @@ export function DevicesPage({
           </Chip>
         )}
 
-        <Input
-          size="sm"
-          isClearable
-          placeholder="搜索设备名 / IP / 机柜 / SN / 使用人"
-          value={keyword}
-          onValueChange={setKeyword}
-          startContent={<Search className="w-3.5 h-3.5 text-slate-400" />}
-          className="w-80 max-w-full"
-          classNames={TOOLBAR_INPUT_CLASSNAMES}
-        />
+        <div data-tour="devices-filters" className="flex flex-wrap items-center gap-2">
+          <Input
+            size="sm"
+            isClearable
+            placeholder="搜索设备名 / IP / 机柜 / SN / 使用人"
+            value={keyword}
+            onValueChange={setKeyword}
+            startContent={<Search className="w-3.5 h-3.5 text-slate-400" />}
+            className="w-80 max-w-full"
+            classNames={TOOLBAR_INPUT_CLASSNAMES}
+          />
 
-        <Select
-          disableAnimation
-          size="sm"
-          selectedKeys={[rowOptions.some((o) => o.key === rowFilter) ? rowFilter : 'all']}
-          onChange={(e) => setRowFilter(e.target.value || 'all')}
-          className="w-36"
-          classNames={TOOLBAR_SELECT_CLASSNAMES}
-          aria-label="机排筛选"
-        >
-          {rowOptions.map((opt) => (
-            <SelectItem key={opt.key}>{opt.label}</SelectItem>
-          ))}
-        </Select>
+          <Select
+            disableAnimation
+            size="sm"
+            selectedKeys={[rowOptions.some((o) => o.key === rowFilter) ? rowFilter : 'all']}
+            onChange={(e) => setRowFilter(e.target.value || 'all')}
+            className="w-36"
+            classNames={TOOLBAR_SELECT_CLASSNAMES}
+            aria-label="机排筛选"
+          >
+            {rowOptions.map((opt) => (
+              <SelectItem key={opt.key}>{opt.label}</SelectItem>
+            ))}
+          </Select>
 
-        <Select
-          disableAnimation
-          size="sm"
-          selectedKeys={[typeFilter]}
-          onChange={(e) => setTypeFilter(e.target.value || 'all')}
-          className="w-28"
-          classNames={TOOLBAR_SELECT_CLASSNAMES}
-          aria-label="类型筛选"
-        >
-          <SelectItem key="all">全部类型</SelectItem>
-          <SelectItem key="server">服务器</SelectItem>
-          <SelectItem key="switch">交换机</SelectItem>
-          <SelectItem key="storage">存储</SelectItem>
-          <SelectItem key="other">其他</SelectItem>
-        </Select>
+          <Select
+            disableAnimation
+            size="sm"
+            selectedKeys={[typeFilter]}
+            onChange={(e) => setTypeFilter(e.target.value || 'all')}
+            className="w-28"
+            classNames={TOOLBAR_SELECT_CLASSNAMES}
+            aria-label="类型筛选"
+          >
+            <SelectItem key="all">全部类型</SelectItem>
+            <SelectItem key="server">服务器</SelectItem>
+            <SelectItem key="switch">交换机</SelectItem>
+            <SelectItem key="storage">存储</SelectItem>
+            <SelectItem key="other">其他</SelectItem>
+          </Select>
 
-        <Select
-          disableAnimation
-          size="sm"
-          selectedKeys={[onlineFilter]}
-          onChange={(e) => setOnlineFilter(e.target.value || 'all')}
-          className="w-28"
-          classNames={TOOLBAR_SELECT_CLASSNAMES}
-          aria-label="在线状态筛选"
-        >
-          <SelectItem key="all">全部状态</SelectItem>
-          <SelectItem key="online">在线</SelectItem>
-          <SelectItem key="offline">离线</SelectItem>
-          <SelectItem key="unknown">未知</SelectItem>
-        </Select>
+          <Select
+            disableAnimation
+            size="sm"
+            selectedKeys={[onlineFilter]}
+            onChange={(e) => setOnlineFilter(e.target.value || 'all')}
+            className="w-28"
+            classNames={TOOLBAR_SELECT_CLASSNAMES}
+            aria-label="在线状态筛选"
+          >
+            <SelectItem key="all">全部状态</SelectItem>
+            <SelectItem key="online">在线</SelectItem>
+            <SelectItem key="offline">离线</SelectItem>
+            <SelectItem key="unknown">未知</SelectItem>
+          </Select>
 
-        <Select
-          disableAnimation
-          size="sm"
-          selectedKeys={[tagOptions.some((o) => o.key === tagFilter) ? tagFilter : 'all']}
-          onChange={(e) => setTagFilter(e.target.value || 'all')}
-          className="w-32"
-          classNames={TOOLBAR_SELECT_CLASSNAMES}
-          aria-label="标签筛选"
-        >
-          {tagOptions.map((opt) => (
-            <SelectItem key={opt.key}>{opt.label}</SelectItem>
-          ))}
-        </Select>
+          <Select
+            disableAnimation
+            size="sm"
+            selectedKeys={[tagOptions.some((o) => o.key === tagFilter) ? tagFilter : 'all']}
+            onChange={(e) => setTagFilter(e.target.value || 'all')}
+            className="w-32"
+            classNames={TOOLBAR_SELECT_CLASSNAMES}
+            aria-label="标签筛选"
+          >
+            {tagOptions.map((opt) => (
+              <SelectItem key={opt.key}>{opt.label}</SelectItem>
+            ))}
+          </Select>
+        </div>
 
         <div className="ml-auto flex items-center gap-2">
           <Popover placement="bottom-end">
@@ -619,6 +621,7 @@ export function DevicesPage({
             size="sm"
             color="primary"
             variant="flat"
+            data-tour="devices-export"
             className={TOOLBAR_ACTION_BTN_CLASS}
             startContent={<Download className="w-3.5 h-3.5" />}
             onPress={exportXlsx}

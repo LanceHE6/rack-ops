@@ -320,72 +320,75 @@ export function CablingPage({
         >
           共 {filtered.length} 条链路
         </Chip>
-        <Input
-          size="sm"
-          isClearable
-          placeholder="搜索设备 / 端口 / 标签 / 备注"
-          value={keyword}
-          onValueChange={setKeyword}
-          className="w-72 max-w-full"
-          classNames={TOOLBAR_INPUT_CLASSNAMES}
-        />
-        <Select
-          disableAnimation
-          size="sm"
-          selectedKeys={[statusFilter]}
-          onChange={(e) => setStatusFilter(e.target.value)}
-          className="w-28"
-          classNames={TOOLBAR_SELECT_CLASSNAMES}
-          aria-label="状态筛选"
-        >
-          <SelectItem key="all">全部状态</SelectItem>
-          <SelectItem key="up">在用</SelectItem>
-          <SelectItem key="reserved">预留</SelectItem>
-          <SelectItem key="fault">故障</SelectItem>
-        </Select>
-        <Select
-          disableAnimation
-          size="sm"
-          selectedKeys={[kindFilter]}
-          onChange={(e) => setKindFilter(e.target.value || 'all')}
-          className="w-36"
-          classNames={TOOLBAR_SELECT_CLASSNAMES}
-          aria-label="网口类型筛选"
-        >
-          <SelectItem key="all">全部网口类型</SelectItem>
-          <SelectItem key="rj45">RJ45 电口</SelectItem>
-          <SelectItem key="sfp">SFP (1G)</SelectItem>
-          <SelectItem key="sfp_plus">SFP+ (10G)</SelectItem>
-          <SelectItem key="sfp28">SFP28 (25G)</SelectItem>
-          <SelectItem key="qsfp">QSFP (40G)</SelectItem>
-          <SelectItem key="qsfp28">QSFP28 (100G)</SelectItem>
-          <SelectItem key="lc">LC 光口</SelectItem>
-        </Select>
-        <Select
-          disableAnimation
-          size="sm"
-          selectedKeys={[speedFilter === 'all' || speedOptions.some((s) => String(s) === speedFilter) ? speedFilter : 'all']}
-          onChange={(e) => setSpeedFilter(e.target.value || 'all')}
-          className="w-28"
-          classNames={TOOLBAR_SELECT_CLASSNAMES}
-          aria-label="速率筛选"
-        >
-          {[
-            <SelectItem key="all">全部速率</SelectItem>,
-            ...speedOptions.map((sp) => (
-              <SelectItem key={String(sp)}>{SPEED_TEXT(sp)}</SelectItem>
-            )),
-          ]}
-        </Select>
-        <Switch size="sm" isSelected={onlyExternal} onValueChange={setOnlyExternal} className="text-[11px]">
-          只看外部端点
-        </Switch>
+        <div data-tour="cabling-filters" className="flex flex-wrap items-center gap-2">
+          <Input
+            size="sm"
+            isClearable
+            placeholder="搜索设备 / 端口 / 标签 / 备注"
+            value={keyword}
+            onValueChange={setKeyword}
+            className="w-72 max-w-full"
+            classNames={TOOLBAR_INPUT_CLASSNAMES}
+          />
+          <Select
+            disableAnimation
+            size="sm"
+            selectedKeys={[statusFilter]}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="w-28"
+            classNames={TOOLBAR_SELECT_CLASSNAMES}
+            aria-label="状态筛选"
+          >
+            <SelectItem key="all">全部状态</SelectItem>
+            <SelectItem key="up">在用</SelectItem>
+            <SelectItem key="reserved">预留</SelectItem>
+            <SelectItem key="fault">故障</SelectItem>
+          </Select>
+          <Select
+            disableAnimation
+            size="sm"
+            selectedKeys={[kindFilter]}
+            onChange={(e) => setKindFilter(e.target.value || 'all')}
+            className="w-36"
+            classNames={TOOLBAR_SELECT_CLASSNAMES}
+            aria-label="网口类型筛选"
+          >
+            <SelectItem key="all">全部网口类型</SelectItem>
+            <SelectItem key="rj45">RJ45 电口</SelectItem>
+            <SelectItem key="sfp">SFP (1G)</SelectItem>
+            <SelectItem key="sfp_plus">SFP+ (10G)</SelectItem>
+            <SelectItem key="sfp28">SFP28 (25G)</SelectItem>
+            <SelectItem key="qsfp">QSFP (40G)</SelectItem>
+            <SelectItem key="qsfp28">QSFP28 (100G)</SelectItem>
+            <SelectItem key="lc">LC 光口</SelectItem>
+          </Select>
+          <Select
+            disableAnimation
+            size="sm"
+            selectedKeys={[speedFilter === 'all' || speedOptions.some((s) => String(s) === speedFilter) ? speedFilter : 'all']}
+            onChange={(e) => setSpeedFilter(e.target.value || 'all')}
+            className="w-28"
+            classNames={TOOLBAR_SELECT_CLASSNAMES}
+            aria-label="速率筛选"
+          >
+            {[
+              <SelectItem key="all">全部速率</SelectItem>,
+              ...speedOptions.map((sp) => (
+                <SelectItem key={String(sp)}>{SPEED_TEXT(sp)}</SelectItem>
+              )),
+            ]}
+          </Select>
+          <Switch size="sm" isSelected={onlyExternal} onValueChange={setOnlyExternal} className="text-[11px]">
+            只看外部端点
+          </Switch>
+        </div>
         <div className="ml-auto flex items-center gap-2">
           {((currentUser ? hasPermission(currentUser, 'cabling:write') : role === 'admin')) && (
             <Button
               size="sm"
               color="secondary"
               variant="flat"
+              data-tour="cabling-discover"
               className={TOOLBAR_ACTION_BTN_CLASS}
               startContent={<Wand2 className="w-3.5 h-3.5" />}
               onPress={() => setDiscoverOpen(true)}
@@ -407,6 +410,7 @@ export function CablingPage({
             size="sm"
             color="primary"
             variant="flat"
+            data-tour="cabling-export"
             className={TOOLBAR_ACTION_BTN_CLASS}
             startContent={<Download className="w-3.5 h-3.5" />}
             onPress={exportCsv}

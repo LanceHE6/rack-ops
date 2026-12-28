@@ -687,7 +687,7 @@ export function AlertsPage({
   return (
     <div className={PAGE_SHELL_CLASS}>
       {/* 顶部统计与筛选栏 */}
-      <div className={PAGE_TOOLBAR_CLASS}>
+      <div className={PAGE_TOOLBAR_CLASS} data-tour="alerts-tabs">
         <div className="inline-flex rounded-lg border border-slate-700/80 bg-slate-900 p-0.5">
           <button
             onClick={() => setViewScope('active')}
@@ -797,6 +797,7 @@ export function AlertsPage({
         <Button
           size="sm"
           variant="flat"
+          data-tour="alerts-refresh"
           className={TOOLBAR_REFRESH_BTN_CLASS}
           startContent={<RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />}
           onPress={() => runWithLoading(load, '正在刷新告警监控...')}

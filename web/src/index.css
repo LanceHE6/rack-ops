@@ -480,3 +480,17 @@ html[data-theme='light'] .rk-guide-icon-btn:hover {
   color: #0f172a;
   background-color: #f1f5f9;
 }
+.rk-tour-scrim-piece {
+  background-color: var(--rk-tour-scrim, rgba(2, 6, 23, 0.72));
+}
+@keyframes rk-tour-ring-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 4px rgba(56, 189, 248, 0.28), 0 0 22px rgba(56, 189, 248, 0.3);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgba(56, 189, 248, 0.14), 0 0 30px rgba(56, 189, 248, 0.45);
+  }
+}
+.rk-tour-ring {
+  animation: rk-tour-ring-pulse 1.8s ease-in-out infinite;
+}

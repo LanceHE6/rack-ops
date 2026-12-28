@@ -465,6 +465,7 @@ export function UsersPage({ currentUser, onCurrentUserUpdated }: Props) {
           <Button
             size="sm"
             variant="flat"
+            data-tour="users-matrix"
             className={TOOLBAR_REFRESH_BTN_CLASS}
             startContent={<ShieldCheck className="w-3.5 h-3.5 text-sky-400" />}
             onPress={() => setMatrixOpen(true)}
@@ -484,6 +485,7 @@ export function UsersPage({ currentUser, onCurrentUserUpdated }: Props) {
           <Button
             size="sm"
             color="primary"
+            data-tour="users-create"
             className={TOOLBAR_ACTION_BTN_CLASS}
             startContent={<Plus className="w-4 h-4" />}
             onPress={openCreateModal}

@@ -605,54 +605,56 @@ export function NetworkTopologyPage({
             {filtered.stats.fault_links > 0 ? ` · 故障 ${filtered.stats.fault_links}` : ''}
           </Chip>
 
-          {/* 排版模式切换 */}
-          <div className="inline-flex items-center rounded-lg border border-slate-700/80 bg-slate-900 p-0.5 shrink-0">
-            <Button
-              size="sm"
-              variant={layoutMode === 'tier' ? 'flat' : 'light'}
-              color={layoutMode === 'tier' ? 'primary' : 'default'}
-              data-testid="topo-mode-tier"
-              className="h-7 px-2.5 text-xs"
-              startContent={<Network className="w-3.5 h-3.5" />}
-              onPress={() => setLayoutMode('tier')}
-            >
-              拓扑视图
-            </Button>
-            <Button
-              size="sm"
-              variant={layoutMode === 'rack' ? 'flat' : 'light'}
-              color={layoutMode === 'rack' ? 'primary' : 'default'}
-              data-testid="topo-mode-rack"
-              className="h-7 px-2.5 text-xs"
-              startContent={<Server className="w-3.5 h-3.5" />}
-              onPress={() => setLayoutMode('rack')}
-            >
-              机柜分组
-            </Button>
-          </div>
+          {/* 排版模式与连线样式切换 */}
+          <div data-tour="nettopo-layout" className="inline-flex flex-wrap items-center gap-2 shrink-0">
+            <div className="inline-flex items-center rounded-lg border border-slate-700/80 bg-slate-900 p-0.5 shrink-0">
+              <Button
+                size="sm"
+                variant={layoutMode === 'tier' ? 'flat' : 'light'}
+                color={layoutMode === 'tier' ? 'primary' : 'default'}
+                data-testid="topo-mode-tier"
+                className="h-7 px-2.5 text-xs"
+                startContent={<Network className="w-3.5 h-3.5" />}
+                onPress={() => setLayoutMode('tier')}
+              >
+                拓扑视图
+              </Button>
+              <Button
+                size="sm"
+                variant={layoutMode === 'rack' ? 'flat' : 'light'}
+                color={layoutMode === 'rack' ? 'primary' : 'default'}
+                data-testid="topo-mode-rack"
+                className="h-7 px-2.5 text-xs"
+                startContent={<Server className="w-3.5 h-3.5" />}
+                onPress={() => setLayoutMode('rack')}
+              >
+                机柜分组
+              </Button>
+            </div>
 
-          {/* 连线样式切换（默认直线树状图，可切正交折线） */}
-          <div className="inline-flex items-center rounded-lg border border-slate-700/80 bg-slate-900 p-0.5 shrink-0">
-            <Button
-              size="sm"
-              variant={edgeStyle === 'straight' ? 'flat' : 'light'}
-              color={edgeStyle === 'straight' ? 'primary' : 'default'}
-              data-testid="topo-edge-straight"
-              className="h-7 px-2.5 text-xs"
-              onPress={() => setEdgeStyle('straight')}
-            >
-              直线
-            </Button>
-            <Button
-              size="sm"
-              variant={edgeStyle === 'ortho' ? 'flat' : 'light'}
-              color={edgeStyle === 'ortho' ? 'primary' : 'default'}
-              data-testid="topo-edge-ortho"
-              className="h-7 px-2.5 text-xs"
-              onPress={() => setEdgeStyle('ortho')}
-            >
-              折线
-            </Button>
+            {/* 连线样式切换（默认直线树状图，可切正交折线） */}
+            <div className="inline-flex items-center rounded-lg border border-slate-700/80 bg-slate-900 p-0.5 shrink-0">
+              <Button
+                size="sm"
+                variant={edgeStyle === 'straight' ? 'flat' : 'light'}
+                color={edgeStyle === 'straight' ? 'primary' : 'default'}
+                data-testid="topo-edge-straight"
+                className="h-7 px-2.5 text-xs"
+                onPress={() => setEdgeStyle('straight')}
+              >
+                直线
+              </Button>
+              <Button
+                size="sm"
+                variant={edgeStyle === 'ortho' ? 'flat' : 'light'}
+                color={edgeStyle === 'ortho' ? 'primary' : 'default'}
+                data-testid="topo-edge-ortho"
+                className="h-7 px-2.5 text-xs"
+                onPress={() => setEdgeStyle('ortho')}
+              >
+                折线
+              </Button>
+            </div>
           </div>
 
           {/* 实时搜索与快捷定位下拉 */}
@@ -758,30 +760,32 @@ export function NetworkTopologyPage({
               刷新
             </Button>
 
-            <Button
-              size="sm"
-              color="primary"
-              variant="flat"
-              data-testid="topo-export-svg"
-              className={TOOLBAR_ACTION_BTN_CLASS}
-              isLoading={exporting === 'svg'}
-              startContent={<Download className="w-3.5 h-3.5" />}
-              onPress={handleExportSvg}
-            >
-              导出 SVG
-            </Button>
-            <Button
-              size="sm"
-              color="secondary"
-              variant="flat"
-              data-testid="topo-export-png"
-              className={TOOLBAR_ACTION_BTN_CLASS}
-              isLoading={exporting === 'png'}
-              startContent={<ImageIcon className="w-3.5 h-3.5" />}
-              onPress={handleExportPng}
-            >
-              导出 PNG
-            </Button>
+            <div data-tour="nettopo-export" className="inline-flex items-center gap-1.5">
+              <Button
+                size="sm"
+                color="primary"
+                variant="flat"
+                data-testid="topo-export-svg"
+                className={TOOLBAR_ACTION_BTN_CLASS}
+                isLoading={exporting === 'svg'}
+                startContent={<Download className="w-3.5 h-3.5" />}
+                onPress={handleExportSvg}
+              >
+                导出 SVG
+              </Button>
+              <Button
+                size="sm"
+                color="secondary"
+                variant="flat"
+                data-testid="topo-export-png"
+                className={TOOLBAR_ACTION_BTN_CLASS}
+                isLoading={exporting === 'png'}
+                startContent={<ImageIcon className="w-3.5 h-3.5" />}
+                onPress={handleExportPng}
+              >
+                导出 PNG
+              </Button>
+            </div>
           </div>
         </div>
 

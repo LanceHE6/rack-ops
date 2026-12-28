@@ -124,7 +124,7 @@ export function WelcomeGuideModal({
               startContent={<BookOpen className="w-3.5 h-3.5 text-sky-400" />}
               onPress={onOpenDrawer}
             >
-              查看上手清单与操作指南
+              打开上手清单与指南
             </Button>
             <Button
               size="sm"
@@ -133,7 +133,7 @@ export function WelcomeGuideModal({
               startContent={<Compass className="w-3.5 h-3.5" />}
               onPress={onStartTour}
             >
-              开始 30 秒界面导览
+              开始交互式跨页引导
             </Button>
           </div>
         </ModalFooter>

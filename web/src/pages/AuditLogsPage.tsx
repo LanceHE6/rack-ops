@@ -328,7 +328,7 @@ export function AuditLogsPage() {
   return (
     <div className={PAGE_SHELL_CLASS}>
       {/* 顶部工具栏与筛选 */}
-      <div className={`${PAGE_TOOLBAR_CLASS} flex-col items-stretch`}>
+      <div className={`${PAGE_TOOLBAR_CLASS} flex-col items-stretch`} data-tour="audit-filters">
         <div className="flex flex-wrap items-center gap-2">
           <Chip
             size="sm"

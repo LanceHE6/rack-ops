@@ -617,6 +617,7 @@ export function TopologyPage({
               <Button
                 size="sm"
                 variant="bordered"
+                data-tour="layout-enter-edit"
                 className="text-xs border-amber-500/50 text-amber-300"
                 startContent={<Pencil className="w-3.5 h-3.5" />}
                 onPress={enterEdit}
@@ -627,6 +628,7 @@ export function TopologyPage({
                 size="sm"
                 color="primary"
                 variant="flat"
+                data-tour="layout-new-row"
                 className="text-xs"
                 startContent={<Plus className="w-3.5 h-3.5" />}
                 onPress={() => setRowModalOpen(true)}
@@ -846,21 +848,23 @@ export function TopologyPage({
             onToast={showToast}
           />
         ) : (
-          <FloorPlan2D
-            rows={editMode && draftRows ? draftRows : rows}
-            userRole={currentUser.role}
-            canEditTopology={canTopologyWrite}
-            editMode={editMode}
-            highlightRackId={highlightRackId}
-            devicesByRack={devicesByRack}
-            allocTempId={allocTempId}
-            onOpenRack={(rk) => {
-              if (!editMode) openRack(rk);
-            }}
-            onOpenRow={openRow}
-            onDraftChange={pushDraft}
-            onAddRow={() => setRowModalOpen(true)}
-          />
+          <div data-tour="topology-canvas" className="h-full">
+            <FloorPlan2D
+              rows={editMode && draftRows ? draftRows : rows}
+              userRole={currentUser.role}
+              canEditTopology={canTopologyWrite}
+              editMode={editMode}
+              highlightRackId={highlightRackId}
+              devicesByRack={devicesByRack}
+              allocTempId={allocTempId}
+              onOpenRack={(rk) => {
+                if (!editMode) openRack(rk);
+              }}
+              onOpenRow={openRow}
+              onDraftChange={pushDraft}
+              onAddRow={() => setRowModalOpen(true)}
+            />
+          </div>
         )}
       </div>
 

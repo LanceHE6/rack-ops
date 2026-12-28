@@ -26,13 +26,15 @@ import { User } from '../../types';
 import { roleChipColor, roleLabel } from '../../utils/permissions';
 import {
   ChecklistItemView,
-  GUIDE_FAQS,
+  FULL_WALKTHROUGH_TOUR_ID,
   GuideAction,
   GuideAppTab,
   GuideProgressMetrics,
   GuideStorageState,
   getChecklistItems,
+  getGuideFaqs,
   getModuleGuides,
+  getTourScenario,
 } from './guideConfig';
 
 interface Props {
@@ -48,7 +50,7 @@ interface Props {
   onToggleManualDone: (stepId: string) => void;
   onSwitchTab: (tab: GuideAppTab) => void;
   onOpenChangePassword: () => void;
-  onStartTour: () => void;
+  onStartTour: (tourId?: string) => void;
 }
 
 type DrawerTab = 'checklist' | 'modules' | 'faq';
@@ -90,12 +92,14 @@ export function OnboardingGuideDrawer({
   onOpenChangePassword,
   onStartTour,
 }: Props) {
+  const faqs = getGuideFaqs(currentUser);
   const [activeTab, setActiveTab] = useState<DrawerTab>('checklist');
-  const [expandedFaqId, setExpandedFaqId] = useState<string | null>(GUIDE_FAQS[0]?.id ?? null);
+  const [expandedFaqId, setExpandedFaqId] = useState<string | null>(faqs[0]?.id ?? null);
 
-  // 切换账号时恢复默认 Tab
+  // 切换账号时恢复默认 Tab 与 FAQ 展开项
   useEffect(() => {
     setActiveTab('checklist');
+    setExpandedFaqId(getGuideFaqs(currentUser)[0]?.id ?? null);
   }, [currentUser.id]);
 
   // 打开抽屉时刷新真实进度
@@ -126,13 +130,18 @@ export function OnboardingGuideDrawer({
   const progressPct = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
   const moduleGuides = getModuleGuides(currentUser);
 
+  const isActionAvailable = (action: GuideAction): boolean => {
+    if (action.type !== 'start_tour') return true;
+    return getTourScenario(currentUser, action.tourId).steps.length > 0;
+  };
+
   const handleAction = (action: GuideAction) => {
     if (action.type === 'open_change_password') {
       onOpenChangePassword();
       return;
     }
     if (action.type === 'start_tour') {
-      onStartTour();
+      onStartTour(action.tourId);
       return;
     }
     if (action.type === 'switch_tab' && action.tab) {
@@ -200,7 +209,7 @@ export function OnboardingGuideDrawer({
 
             <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
               <div className="flex items-center gap-1.5 flex-wrap">
-                {item.actions.map((act) => (
+                {item.actions.filter(isActionAvailable).map((act) => (
                   <Button
                     key={`${item.id}-${act.label}`}
                     size="sm"
@@ -385,7 +394,9 @@ export function OnboardingGuideDrawer({
               <div className="text-[11px] text-slate-400">
                 已按您当前账号权限展示 {moduleGuides.length} 个可用功能模块的核心用途与现场避坑提示：
               </div>
-              {moduleGuides.map((mod) => (
+              {moduleGuides.map((mod) => {
+                const hasModTour = getTourScenario(currentUser, mod.tourId).steps.length > 0;
+                return (
                 <div
                   key={mod.id}
                   className="rounded-xl bg-slate-800 border border-slate-700 p-3.5 space-y-2"
@@ -402,13 +413,18 @@ export function OnboardingGuideDrawer({
                       variant="flat"
                       color="primary"
                       className="h-7 text-[11px] px-2.5 shrink-0"
-                      endContent={<ArrowRight className="w-3 h-3" />}
+                      startContent={hasModTour ? <Compass className="w-3 h-3" /> : undefined}
+                      endContent={!hasModTour ? <ArrowRight className="w-3 h-3" /> : undefined}
                       onPress={() => {
-                        onSwitchTab(mod.id);
-                        onClose();
+                        if (hasModTour) {
+                          onStartTour(mod.tourId);
+                        } else {
+                          onSwitchTab(mod.id);
+                          onClose();
+                        }
                       }}
                     >
-                      {mod.actionLabel}
+                      {hasModTour ? mod.actionLabel : `前往${mod.title}`}
                     </Button>
                   </div>
                   <p className="text-[11px] text-slate-400 leading-relaxed">{mod.purpose}</p>
@@ -418,7 +434,8 @@ export function OnboardingGuideDrawer({
                     ))}
                   </ul>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
 
@@ -427,8 +444,12 @@ export function OnboardingGuideDrawer({
               <div className="text-[11px] text-slate-400">
                 汇总现场实施与日常运维最常见的 6 类排查问题，点击展开查看处理步骤：
               </div>
-              {GUIDE_FAQS.map((faq, idx) => {
+              {faqs.map((faq, idx) => {
                 const expanded = expandedFaqId === faq.id;
+                const availableAction =
+                  faq.relatedAction && isActionAvailable(faq.relatedAction)
+                    ? faq.relatedAction
+                    : null;
                 return (
                   <div
                     key={faq.id}
@@ -459,17 +480,26 @@ export function OnboardingGuideDrawer({
                             <li key={ans}>{ans}</li>
                           ))}
                         </ul>
-                        {faq.relatedAction && (
+                        {availableAction && (
                           <div className="pt-1">
                             <Button
                               size="sm"
                               variant="flat"
                               color="primary"
                               className="h-7 text-[11px] px-2.5"
-                              endContent={<ArrowRight className="w-3 h-3" />}
-                              onPress={() => handleAction(faq.relatedAction!)}
+                              startContent={
+                                availableAction.type === 'start_tour' ? (
+                                  <Compass className="w-3 h-3" />
+                                ) : undefined
+                              }
+                              endContent={
+                                availableAction.type === 'switch_tab' ? (
+                                  <ArrowRight className="w-3 h-3" />
+                                ) : undefined
+                              }
+                              onPress={() => handleAction(availableAction)}
                             >
-                              {faq.relatedAction.label}
+                              {availableAction.label}
                             </Button>
                           </div>
                         )}
@@ -485,7 +515,7 @@ export function OnboardingGuideDrawer({
         {/* 底部常驻导览入口 */}
         <footer className="px-5 py-3 border-t border-slate-800 flex items-center justify-between gap-3 shrink-0">
           <div className="text-[11px] text-slate-400 min-w-0 truncate">
-            {guideState.tourCompleted ? '已完成首页界面导览，可随时重播' : '30 秒熟悉首页核心交互入口'}
+            {guideState.tourCompleted ? '已完成跨页引导，可随时重新体验' : '自动跨页跳转 + 可点击高亮气泡指引'}
           </div>
           <Button
             size="sm"
@@ -493,9 +523,9 @@ export function OnboardingGuideDrawer({
             variant="flat"
             className="text-xs font-medium shrink-0"
             startContent={<Compass className="w-3.5 h-3.5" />}
-            onPress={onStartTour}
+            onPress={() => onStartTour(FULL_WALKTHROUGH_TOUR_ID)}
           >
-            重新运行首页气泡导览
+            全流程跨页气泡导览
           </Button>
         </footer>
       </aside>
