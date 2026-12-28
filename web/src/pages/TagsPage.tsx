@@ -17,6 +17,7 @@ import { api } from '../api/client';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Tag, Role, User } from '../types';
 import { hasPermission } from '../utils/permissions';
+import type { TourCommand } from '../components/onboarding/guideConfig';
 
 const PRESET_COLORS = [
   '#38bdf8', '#34d399', '#fbbf24', '#f87171', '#a78bfa',
@@ -26,9 +27,18 @@ const PRESET_COLORS = [
 interface Props {
   userRole: Role;
   currentUser?: User | null;
+  tourCommand?: TourCommand | null;
+  onTourCommandHandled?: () => void;
+  tourActive?: boolean;
 }
 
-export function TagsPage({ userRole, currentUser }: Props) {
+export function TagsPage({
+  userRole,
+  currentUser,
+  tourCommand,
+  onTourCommandHandled,
+  tourActive = false,
+}: Props) {
   const canWrite = currentUser ? hasPermission(currentUser, 'tag:write') : userRole === 'admin';
   const [tags, setTags] = useState<Tag[]>([]);
   const [loading, setLoading] = useState(true);
@@ -62,6 +72,29 @@ export function TagsPage({ userRole, currentUser }: Props) {
     setColor(PRESET_COLORS[0]);
     setModalOpen(true);
   };
+
+  useEffect(() => {
+    if (!tourCommand) return;
+    if (tourCommand.action === 'tags:open-create') {
+      if (canWrite && !modalOpen) {
+        openCreate();
+      }
+      onTourCommandHandled?.();
+      return;
+    }
+    if (tourCommand.action === 'tags:close-create') {
+      setModalOpen(false);
+      onTourCommandHandled?.();
+      return;
+    }
+    if (tourCommand.action === 'tags:close-create-if-clean') {
+      if (modalOpen && !editing && !name.trim() && !saving) {
+        setModalOpen(false);
+      }
+      onTourCommandHandled?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tourCommand, canWrite, modalOpen, editing, name, saving, onTourCommandHandled]);
 
   const openEdit = (tag: Tag) => {
     setEditing(tag);
@@ -201,11 +234,13 @@ export function TagsPage({ userRole, currentUser }: Props) {
         isOpen={modalOpen}
         onClose={() => setModalOpen(false)}
         size="md"
+        isDismissable={!tourActive}
+        isKeyboardDismissDisabled={tourActive}
         classNames={{ base: 'bg-slate-900 border border-slate-700 text-slate-100' }}
       >
         <ModalContent>
           <ModalHeader className="text-sm">{editing ? '编辑标签' : '新建标签'}</ModalHeader>
-          <ModalBody className="gap-4">
+          <ModalBody data-tour="tag-modal-form" className="gap-4">
             <Input
               label="标签名称"
               size="sm"

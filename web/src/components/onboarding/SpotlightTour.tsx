@@ -40,6 +40,35 @@ function getVisibleTargetElement(selector: string): HTMLElement | null {
   return el;
 }
 
+function isClippedByViewportOrScrollAncestor(el: HTMLElement): boolean {
+  const rect = el.getBoundingClientRect();
+  if (
+    rect.top < 4 ||
+    rect.left < 4 ||
+    rect.bottom > window.innerHeight - 4 ||
+    rect.right > window.innerWidth - 4
+  ) {
+    return true;
+  }
+  let ancestor = el.parentElement;
+  while (ancestor && ancestor !== document.body && ancestor !== document.documentElement) {
+    const style = window.getComputedStyle(ancestor);
+    const scrollableY = style.overflowY === 'auto' || style.overflowY === 'scroll';
+    const scrollableX = style.overflowX === 'auto' || style.overflowX === 'scroll';
+    if (scrollableY || scrollableX) {
+      const aRect = ancestor.getBoundingClientRect();
+      if (scrollableY && (rect.top < aRect.top + 2 || rect.bottom > aRect.bottom - 2)) {
+        return true;
+      }
+      if (scrollableX && (rect.left < aRect.left + 2 || rect.right > aRect.right - 2)) {
+        return true;
+      }
+    }
+    ancestor = ancestor.parentElement;
+  }
+  return false;
+}
+
 function toSpotlightRect(rect: DOMRect): SpotlightRect {
   const vw = window.innerWidth;
   const vh = window.innerHeight;
@@ -337,14 +366,8 @@ export function SpotlightTour({
       hasShownAnyRef.current = true;
       cleanupWaiters();
 
-      const rawRect = el.getBoundingClientRect();
-      const outOfView =
-        rawRect.top < 0 ||
-        rawRect.left < 0 ||
-        rawRect.bottom > window.innerHeight ||
-        rawRect.right > window.innerWidth;
-      if (outOfView) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+      if (isClippedByViewportOrScrollAncestor(el)) {
+        el.scrollIntoView({ behavior: 'auto', block: 'center', inline: 'nearest' });
       }
       setTargetRectIfChanged(toSpotlightRect(el.getBoundingClientRect()));
       scheduleSettleMeasure();

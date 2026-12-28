@@ -26,7 +26,7 @@ import type { TourCommand } from '../components/onboarding/guideConfig';
 import { FloorPlan2D } from '../components/FloorPlan2D';
 import { RowView } from '../components/RowView';
 import { Room3DView } from '../components/Room3DView';
-import { RackDetailDrawer } from '../components/RackDetailDrawer';
+import { RackDetailDrawer, DrawerTourCommand } from '../components/RackDetailDrawer';
 import { RowConfigModal } from '../components/RowConfigModal';
 import { UndoToast, ToastState } from '../components/UndoToast';
 import { ConfirmDialog } from '../components/ConfirmDialog';
@@ -172,9 +172,16 @@ export function TopologyPage({
   const handleDrawerBusyChange = useCallback((busy: boolean) => {
     drawerBusyRef.current = busy;
   }, []);
+  const [drawerTourCmd, setDrawerTourCmd] = useState<DrawerTourCommand | null>(null);
+  const drawerCmdSeqRef = useRef(0);
+  const handleDrawerTourCmdHandled = useCallback(() => setDrawerTourCmd(null), []);
   const [drawerReturnActive, setDrawerReturnActive] = useState(false);
   const [selectedRackId, setSelectedRackId] = useState<number>(0);
   const [rowModalOpen, setRowModalOpen] = useState(false);
+  const rowModalDirtyRef = useRef(false);
+  const handleRowModalDirtyChange = useCallback((dirty: boolean) => {
+    rowModalDirtyRef.current = dirty;
+  }, []);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
   const { runWithLoading } = useFullScreenLoading();
@@ -319,7 +326,9 @@ export function TopologyPage({
       }
       if (!topologyLoaded) return;
       setDiscardOpen(false);
-      setRowModalOpen(false);
+      if (!rowModalDirtyRef.current) {
+        setRowModalOpen(false);
+      }
       setDrawerReturnActive(false);
       setDrawerOpen(false);
       setViewMode('2d');
@@ -338,37 +347,111 @@ export function TopologyPage({
     }
 
     if (tourCommand.action === 'topology:exit-edit-if-clean') {
-      if (editMode && !isEditDirty()) {
+      if (!rowModalDirtyRef.current) {
+        setRowModalOpen(false);
+      }
+      if (editMode && !isEditDirty() && !rowModalDirtyRef.current) {
         resetEditState();
       }
       onTourCommandHandled?.();
       return;
     }
 
+    if (tourCommand.action === 'topology:open-row-modal') {
+      if (!hasPermission(currentUser, 'topology:write')) {
+        onTourCommandHandled?.();
+        return;
+      }
+      if (!topologyLoaded) return;
+      setDiscardOpen(false);
+      setDrawerReturnActive(false);
+      setDrawerOpen(false);
+      setViewMode('2d');
+      setSubView('room');
+      setActiveRow(null);
+      if (!editMode) {
+        const draft = cloneRows(rows);
+        historyRef.current = [draft];
+        historyIdxRef.current = 0;
+        setDraftRows(cloneRows(draft));
+        setEditMode(true);
+        setHistoryVersion((v) => v + 1);
+      }
+      setRowModalOpen(true);
+      onTourCommandHandled?.();
+      return;
+    }
+
+    if (tourCommand.action === 'topology:close-row-modal-if-clean') {
+      if (!rowModalDirtyRef.current) {
+        setRowModalOpen(false);
+      }
+      onTourCommandHandled?.();
+      return;
+    }
+
+    const ensureFirstRackDrawerOpen = (): boolean => {
+      if (drawerOpen) return true;
+      const firstRack = rows.flatMap((r) => r.racks || [])[0];
+      if (!firstRack) return false;
+      if (editMode && !isEditDirty()) {
+        resetEditState();
+      }
+      setViewMode('2d');
+      setSubView('room');
+      setActiveRow(null);
+      setDrawerReturnActive(false);
+      setSelectedRackId(firstRack.id);
+      setHighlightRackId(firstRack.id);
+      setHighlightDeviceId(null);
+      setHighlightPortId(null);
+      setDrawerOpen(true);
+      return true;
+    };
+
     if (tourCommand.action === 'topology:open-first-rack') {
       if (!topologyLoaded) return;
-      if (!drawerOpen) {
-        const firstRack = rows.flatMap((r) => r.racks || [])[0];
-        if (firstRack) {
-          if (editMode && !isEditDirty()) {
-            resetEditState();
-          }
-          setViewMode('2d');
-          setSubView('room');
-          setActiveRow(null);
-          setDrawerReturnActive(false);
-          setSelectedRackId(firstRack.id);
-          setHighlightRackId(firstRack.id);
-          setHighlightDeviceId(null);
-          setHighlightPortId(null);
-          setDrawerOpen(true);
-        }
+      ensureFirstRackDrawerOpen();
+      onTourCommandHandled?.();
+      return;
+    }
+
+    if (
+      tourCommand.action === 'topology:open-placement' ||
+      tourCommand.action === 'topology:open-device-basic' ||
+      tourCommand.action === 'topology:open-device-network' ||
+      tourCommand.action === 'topology:close-device-submodals-if-clean' ||
+      tourCommand.action === 'topology:select-first-device'
+    ) {
+      if (!topologyLoaded) return;
+      if (
+        (tourCommand.action === 'topology:open-placement' ||
+          tourCommand.action === 'topology:open-device-basic' ||
+          tourCommand.action === 'topology:open-device-network') &&
+        !hasPermission(currentUser, 'device:write')
+      ) {
+        onTourCommandHandled?.();
+        return;
+      }
+      if (ensureFirstRackDrawerOpen()) {
+        const actionMap: Record<string, DrawerTourCommand['action']> = {
+          'topology:open-placement': 'open-placement',
+          'topology:open-device-basic': 'open-device-basic',
+          'topology:open-device-network': 'open-device-network',
+          'topology:close-device-submodals-if-clean': 'close-submodals-if-clean',
+          'topology:select-first-device': 'select-first-device',
+        };
+        setDrawerTourCmd({
+          action: actionMap[tourCommand.action],
+          nonce: ++drawerCmdSeqRef.current,
+        });
       }
       onTourCommandHandled?.();
       return;
     }
 
     if (tourCommand.action === 'topology:close-drawer') {
+      setDrawerTourCmd(null);
       setDrawerReturnActive(false);
       setDrawerOpen(false);
       onTourCommandHandled?.();
@@ -377,6 +460,7 @@ export function TopologyPage({
 
     if (tourCommand.action === 'topology:close-drawer-if-clean') {
       if (!drawerBusyRef.current) {
+        setDrawerTourCmd(null);
         setDrawerReturnActive(false);
         setDrawerOpen(false);
       }
@@ -1013,6 +1097,8 @@ export function TopologyPage({
           returnLabel={drawerReturnActive ? returnLabel : undefined}
           tourActive={tourActive}
           onBusyChange={handleDrawerBusyChange}
+          drawerTourCmd={drawerTourCmd}
+          onDrawerTourCmdHandled={handleDrawerTourCmdHandled}
         />
       )}
 
@@ -1020,6 +1106,8 @@ export function TopologyPage({
       {rowModalOpen && (
         <RowConfigModal
           isOpen={rowModalOpen}
+          tourActive={tourActive}
+          onDirtyChange={handleRowModalDirtyChange}
           onClose={() => setRowModalOpen(false)}
           onSuccess={
             editMode

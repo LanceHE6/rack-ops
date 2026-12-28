@@ -832,7 +832,11 @@ export function DevicesPage({
                 return <span className="whitespace-nowrap font-mono text-slate-400">{formatDateTime(d.created_at)}</span>;
               case 'actions':
                 return (
-                  <div className="inline-flex items-center gap-1 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                  <div
+                    data-tour={d._idx === 1 ? 'devices-row-actions' : undefined}
+                    className="inline-flex items-center gap-1 whitespace-nowrap"
+                    onClick={(e) => e.stopPropagation()}
+                  >
                     <Button
                       size="sm"
                       variant="flat"

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Modal,
   ModalContent,
@@ -26,9 +26,19 @@ interface Props {
     view_side?: string;
     sort_order: number;
   }) => Promise<void> | void;
+  tourActive?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
-export function RowConfigModal({ isOpen, onClose, onSuccess, nextSortOrder, onCreate }: Props) {
+export function RowConfigModal({
+  isOpen,
+  onClose,
+  onSuccess,
+  nextSortOrder,
+  onCreate,
+  tourActive = false,
+  onDirtyChange,
+}: Props) {
   const [name, setName] = useState('');
   const [prefix, setPrefix] = useState('');
   const [rackCount, setRackCount] = useState(6);
@@ -37,6 +47,16 @@ export function RowConfigModal({ isOpen, onClose, onSuccess, nextSortOrder, onCr
   const [frontDir, setFrontDir] = useState('up');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  const isDirty = Boolean(isOpen && (name.trim() || prefix.trim()));
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
 
   const handleSubmit = async () => {
     if (!name.trim()) {
@@ -73,10 +93,17 @@ export function RowConfigModal({ isOpen, onClose, onSuccess, nextSortOrder, onCr
   };
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} size="md" classNames={{ base: 'bg-slate-900 border border-slate-700 text-slate-100' }}>
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      size="md"
+      isDismissable={!tourActive}
+      isKeyboardDismissDisabled={tourActive}
+      classNames={{ base: 'bg-slate-900 border border-slate-700 text-slate-100' }}
+    >
       <ModalContent>
         <ModalHeader className="border-b border-slate-800">新增机房排（Row）</ModalHeader>
-        <ModalBody className="py-4 space-y-3">
+        <ModalBody data-tour="row-config-form" className="py-4 space-y-3">
           {error && (
             <div className="p-2 text-xs rounded bg-red-950/80 border border-red-700 text-red-200">
               {error}
@@ -143,7 +170,7 @@ export function RowConfigModal({ isOpen, onClose, onSuccess, nextSortOrder, onCr
         </ModalBody>
         <ModalFooter className="border-t border-slate-800">
           <Button variant="flat" onPress={onClose} isDisabled={loading}>取消</Button>
-          <Button color="primary" onPress={handleSubmit} isLoading={loading}>创建并生成机柜</Button>
+          <Button color="primary" data-tour="row-config-submit" onPress={handleSubmit} isLoading={loading}>创建并生成机柜</Button>
         </ModalFooter>
       </ModalContent>
     </Modal>

@@ -313,7 +313,7 @@ export function PortsPanel({
   };
 
   return (
-    <div className="rounded-lg border border-slate-800 bg-slate-900/40 p-3">
+    <div data-tour="rack-device-ports" className="rounded-lg border border-slate-800 bg-slate-900/40 p-3">
       <div className="flex items-center justify-between mb-2">
         <div className="flex items-center gap-2">
           <Plug className="w-3.5 h-3.5 text-sky-400" />

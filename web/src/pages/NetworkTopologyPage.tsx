@@ -657,95 +657,98 @@ export function NetworkTopologyPage({
             </div>
           </div>
 
-          {/* 实时搜索与快捷定位下拉 */}
-          <div className="relative w-64 max-w-full">
-            <Input
-              size="sm"
-              isClearable
-              data-testid="topo-search-input"
-              placeholder="搜索设备名 / IP / 机柜 / 标签"
-              value={filter.searchQuery}
-              onFocus={() => setSearchOpen(true)}
-              onBlur={() => setTimeout(() => setSearchOpen(false), 180)}
-              onValueChange={(v) => {
-                setFilter((prev) => ({ ...prev, searchQuery: v }));
-                setSearchOpen(true);
-              }}
-              startContent={<Search className="w-3.5 h-3.5 text-slate-400" />}
-              classNames={TOOLBAR_INPUT_CLASSNAMES}
-            />
-            {searchOpen && filter.searchQuery.trim() !== '' && (
-              <div
-                data-testid="topo-search-dropdown"
-                className="absolute left-0 right-0 top-9 z-40 rounded-xl border border-slate-700 bg-slate-900 shadow-xl max-h-64 overflow-y-auto divide-y divide-slate-800"
-              >
-                {searchJumpNodes.length === 0 ? (
-                  <div className="px-3 py-2 text-xs text-slate-500">
-                    无匹配的可见节点
-                  </div>
-                ) : (
-                  searchJumpNodes.map((n) => (
-                    <button
-                      key={n.key}
-                      type="button"
-                      data-testid={`topo-search-hit-${n.key}`}
-                      className="w-full text-left px-3 py-2 text-xs hover:bg-slate-800 flex items-center justify-between gap-2"
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        handleSelectNode(n.key);
-                        triggerFocusNode(n.key);
-                        setSearchOpen(false);
-                      }}
-                    >
-                      <div className="min-w-0">
-                        <div className="font-medium text-slate-100 truncate">{n.name}</div>
-                        <div className="text-[10px] font-mono text-slate-400 truncate">
-                          {n.mgmt_ip || n.bmc_ip || getDeviceTypeLabel(n.device_type)}
+          {/* 实时搜索、路径追踪与多选聚焦工具组 */}
+          <div data-tour="nettopo-search-path" className="inline-flex flex-wrap items-center gap-2">
+            {/* 实时搜索与快捷定位下拉 */}
+            <div className="relative w-64 max-w-full">
+              <Input
+                size="sm"
+                isClearable
+                data-testid="topo-search-input"
+                placeholder="搜索设备名 / IP / 机柜 / 标签"
+                value={filter.searchQuery}
+                onFocus={() => setSearchOpen(true)}
+                onBlur={() => setTimeout(() => setSearchOpen(false), 180)}
+                onValueChange={(v) => {
+                  setFilter((prev) => ({ ...prev, searchQuery: v }));
+                  setSearchOpen(true);
+                }}
+                startContent={<Search className="w-3.5 h-3.5 text-slate-400" />}
+                classNames={TOOLBAR_INPUT_CLASSNAMES}
+              />
+              {searchOpen && filter.searchQuery.trim() !== '' && (
+                <div
+                  data-testid="topo-search-dropdown"
+                  className="absolute left-0 right-0 top-9 z-40 rounded-xl border border-slate-700 bg-slate-900 shadow-xl max-h-64 overflow-y-auto divide-y divide-slate-800"
+                >
+                  {searchJumpNodes.length === 0 ? (
+                    <div className="px-3 py-2 text-xs text-slate-500">
+                      无匹配的可见节点
+                    </div>
+                  ) : (
+                    searchJumpNodes.map((n) => (
+                      <button
+                        key={n.key}
+                        type="button"
+                        data-testid={`topo-search-hit-${n.key}`}
+                        className="w-full text-left px-3 py-2 text-xs hover:bg-slate-800 flex items-center justify-between gap-2"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          handleSelectNode(n.key);
+                          triggerFocusNode(n.key);
+                          setSearchOpen(false);
+                        }}
+                      >
+                        <div className="min-w-0">
+                          <div className="font-medium text-slate-100 truncate">{n.name}</div>
+                          <div className="text-[10px] font-mono text-slate-400 truncate">
+                            {n.mgmt_ip || n.bmc_ip || getDeviceTypeLabel(n.device_type)}
+                          </div>
                         </div>
-                      </div>
-                      <span className="text-[10px] font-mono text-sky-400 shrink-0">
-                        {n.rack_code || (n.kind === 'external' ? 'EXT' : '')}
-                      </span>
-                    </button>
-                  ))
-                )}
-              </div>
-            )}
+                        <span className="text-[10px] font-mono text-sky-400 shrink-0">
+                          {n.rack_code || (n.kind === 'external' ? 'EXT' : '')}
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+
+            <Button
+              size="sm"
+              variant={pathPanelOpen ? 'flat' : 'bordered'}
+              color={pathPanelOpen ? 'secondary' : 'default'}
+              data-testid="topo-path-toggle"
+              className={`h-8 text-xs shrink-0 ${pathPanelOpen ? '' : 'border-slate-700 text-slate-200 bg-slate-900'}`}
+              startContent={<Route className="w-3.5 h-3.5" />}
+              onPress={() => {
+                setPathPanelOpen((v) => !v);
+                setMultiFocusOpen(false);
+              }}
+            >
+              路径追踪
+            </Button>
+
+            <Button
+              size="sm"
+              variant={multiFocusOpen || subgraphFocus?.kind === 'custom' ? 'flat' : 'bordered'}
+              color={multiFocusOpen || subgraphFocus?.kind === 'custom' ? 'primary' : 'default'}
+              data-testid="topo-multi-focus-toggle"
+              className={`h-8 text-xs shrink-0 ${
+                multiFocusOpen || subgraphFocus?.kind === 'custom'
+                  ? ''
+                  : 'border-slate-700 text-slate-200 bg-slate-900'
+              }`}
+              startContent={<Filter className="w-3.5 h-3.5" />}
+              onPress={() => {
+                setMultiFocusOpen((v) => !v);
+                setPathPanelOpen(false);
+              }}
+            >
+              多选聚焦{multiFocusKeys.length > 0 ? ` (${multiFocusKeys.length})` : ''}
+            </Button>
           </div>
-
-          <Button
-            size="sm"
-            variant={pathPanelOpen ? 'flat' : 'bordered'}
-            color={pathPanelOpen ? 'secondary' : 'default'}
-            data-testid="topo-path-toggle"
-            className={`h-8 text-xs shrink-0 ${pathPanelOpen ? '' : 'border-slate-700 text-slate-200 bg-slate-900'}`}
-            startContent={<Route className="w-3.5 h-3.5" />}
-            onPress={() => {
-              setPathPanelOpen((v) => !v);
-              setMultiFocusOpen(false);
-            }}
-          >
-            路径追踪
-          </Button>
-
-          <Button
-            size="sm"
-            variant={multiFocusOpen || subgraphFocus?.kind === 'custom' ? 'flat' : 'bordered'}
-            color={multiFocusOpen || subgraphFocus?.kind === 'custom' ? 'primary' : 'default'}
-            data-testid="topo-multi-focus-toggle"
-            className={`h-8 text-xs shrink-0 ${
-              multiFocusOpen || subgraphFocus?.kind === 'custom'
-                ? ''
-                : 'border-slate-700 text-slate-200 bg-slate-900'
-            }`}
-            startContent={<Filter className="w-3.5 h-3.5" />}
-            onPress={() => {
-              setMultiFocusOpen((v) => !v);
-              setPathPanelOpen(false);
-            }}
-          >
-            多选聚焦{multiFocusKeys.length > 0 ? ` (${multiFocusKeys.length})` : ''}
-          </Button>
 
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
             <Button

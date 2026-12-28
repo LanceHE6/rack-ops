@@ -101,6 +101,8 @@ export default function App() {
   const [tourRunKey, setTourRunKey] = useState(0);
   const [topologyTourCmd, setTopologyTourCmd] = useState<TourCommand | null>(null);
   const [cablingTourCmd, setCablingTourCmd] = useState<TourCommand | null>(null);
+  const [alertsTourCmd, setAlertsTourCmd] = useState<TourCommand | null>(null);
+  const [tagsTourCmd, setTagsTourCmd] = useState<TourCommand | null>(null);
   const [usersTourCmd, setUsersTourCmd] = useState<TourCommand | null>(null);
   const [topologyEditMode, setTopologyEditMode] = useState(false);
   const [tourEditConfirmOpen, setTourEditConfirmOpen] = useState(false);
@@ -113,8 +115,11 @@ export default function App() {
   const tourCmdSeqRef = useRef(0);
   const tourOpenedRef = useRef({
     topologyEdit: false,
+    topologyRowModal: false,
     topologyDrawer: false,
     cablingDiscover: false,
+    alertsDetail: false,
+    tagsCreate: false,
     usersCreate: false,
   });
 
@@ -196,8 +201,11 @@ export default function App() {
     forceTopologyResetRef.current = false;
     tourOpenedRef.current = {
       topologyEdit: false,
+      topologyRowModal: false,
       topologyDrawer: false,
       cablingDiscover: false,
+      alertsDetail: false,
+      tagsCreate: false,
       usersCreate: false,
     };
 
@@ -209,6 +217,8 @@ export default function App() {
       setActiveTourId(FULL_WALKTHROUGH_TOUR_ID);
       setTopologyTourCmd(null);
       setCablingTourCmd(null);
+      setAlertsTourCmd(null);
+      setTagsTourCmd(null);
       setUsersTourCmd(null);
       setTopologyEditMode(false);
       setTourEditConfirmOpen(false);
@@ -229,6 +239,8 @@ export default function App() {
     setActiveTourId(FULL_WALKTHROUGH_TOUR_ID);
     setTopologyTourCmd(null);
     setCablingTourCmd(null);
+    setAlertsTourCmd(null);
+    setTagsTourCmd(null);
     setUsersTourCmd(null);
     setTopologyEditMode(false);
     setTourEditConfirmOpen(false);
@@ -248,10 +260,17 @@ export default function App() {
     if (leavingTab === 'topology') {
       setTopologyTourCmd(null);
       tourOpenedRef.current.topologyEdit = false;
+      tourOpenedRef.current.topologyRowModal = false;
       tourOpenedRef.current.topologyDrawer = false;
     } else if (leavingTab === 'cabling' && (clearingReturnStack || !returnStackRef.current.includes('cabling'))) {
       setCablingTourCmd(null);
       tourOpenedRef.current.cablingDiscover = false;
+    } else if (leavingTab === 'alerts' && (clearingReturnStack || !returnStackRef.current.includes('alerts'))) {
+      setAlertsTourCmd(null);
+      tourOpenedRef.current.alertsDetail = false;
+    } else if (leavingTab === 'tags') {
+      setTagsTourCmd(null);
+      tourOpenedRef.current.tagsCreate = false;
     } else if (leavingTab === 'users') {
       setUsersTourCmd(null);
       tourOpenedRef.current.usersCreate = false;
@@ -261,7 +280,15 @@ export default function App() {
   const dispatchTourAction = useCallback((action: TourStepAction) => {
     const cmd: TourCommand = { action, nonce: ++tourCmdSeqRef.current };
     if (action.startsWith('topology:')) {
-      if (action === 'topology:2d' || action === 'topology:2d-force' || action === 'topology:open-first-rack') {
+      if (
+        action === 'topology:2d' ||
+        action === 'topology:2d-force' ||
+        action === 'topology:open-first-rack' ||
+        action === 'topology:open-placement' ||
+        action === 'topology:open-device-basic' ||
+        action === 'topology:open-device-network' ||
+        action === 'topology:select-first-device'
+      ) {
         setLocateRequest(null);
       }
       setTopologyTourCmd(cmd);
@@ -269,6 +296,14 @@ export default function App() {
     }
     if (action.startsWith('cabling:')) {
       setCablingTourCmd(cmd);
+      return;
+    }
+    if (action.startsWith('alerts:')) {
+      setAlertsTourCmd(cmd);
+      return;
+    }
+    if (action.startsWith('tags:')) {
+      setTagsTourCmd(cmd);
       return;
     }
     if (action.startsWith('users:')) {
@@ -282,13 +317,20 @@ export default function App() {
     if (curTab === 'topology') {
       if (opened.topologyDrawer) {
         dispatchTourAction('topology:close-drawer-if-clean');
-      }
-      if (opened.topologyEdit) {
+      } else if (opened.topologyEdit) {
         dispatchTourAction('topology:exit-edit-if-clean');
+      } else if (opened.topologyRowModal) {
+        dispatchTourAction('topology:close-row-modal-if-clean');
       }
     }
     if (opened.cablingDiscover && (curTab === 'cabling' || returnStackRef.current.includes('cabling'))) {
       dispatchTourAction('cabling:close-discover-if-clean');
+    }
+    if (opened.alertsDetail && (curTab === 'alerts' || returnStackRef.current.includes('alerts'))) {
+      dispatchTourAction('alerts:close-detail-if-clean');
+    }
+    if (opened.tagsCreate && curTab === 'tags') {
+      dispatchTourAction('tags:close-create-if-clean');
     }
     if (opened.usersCreate && curTab === 'users') {
       dispatchTourAction('users:close-create-if-clean');
@@ -296,8 +338,11 @@ export default function App() {
     forceTopologyResetRef.current = false;
     tourOpenedRef.current = {
       topologyEdit: false,
+      topologyRowModal: false,
       topologyDrawer: false,
       cablingDiscover: false,
+      alertsDetail: false,
+      tagsCreate: false,
       usersCreate: false,
     };
   }, [dispatchTourAction]);
@@ -313,8 +358,11 @@ export default function App() {
       forceTopologyResetRef.current = forceResetTopologyEdit;
       tourOpenedRef.current = {
         topologyEdit: false,
+        topologyRowModal: false,
         topologyDrawer: false,
         cablingDiscover: false,
+        alertsDetail: false,
+        tagsCreate: false,
         usersCreate: false,
       };
       // 若确认放弃草稿且首步未携带 topology:2d，主动派发一次强制复位
@@ -382,12 +430,26 @@ export default function App() {
       // 仅向当前活跃/目标挂载页面派发指令，防止向被卸载页面滞留未消费指令
       if (effectiveAction.startsWith('topology:') && targetTab !== 'topology') return;
       if (effectiveAction.startsWith('cabling:') && targetTab !== 'cabling') return;
+      if (effectiveAction.startsWith('alerts:') && targetTab !== 'alerts') return;
+      if (effectiveAction.startsWith('tags:') && targetTab !== 'tags') return;
       if (effectiveAction.startsWith('users:') && targetTab !== 'users') return;
 
       if (effectiveAction === 'topology:enter-edit') {
         tourOpenedRef.current.topologyEdit = true;
         tourOpenedRef.current.topologyDrawer = false;
-      } else if (effectiveAction === 'topology:open-first-rack') {
+      } else if (effectiveAction === 'topology:open-row-modal') {
+        tourOpenedRef.current.topologyEdit = true;
+        tourOpenedRef.current.topologyRowModal = true;
+        tourOpenedRef.current.topologyDrawer = false;
+      } else if (effectiveAction === 'topology:close-row-modal-if-clean') {
+        tourOpenedRef.current.topologyRowModal = false;
+      } else if (
+        effectiveAction === 'topology:open-first-rack' ||
+        effectiveAction === 'topology:open-placement' ||
+        effectiveAction === 'topology:open-device-basic' ||
+        effectiveAction === 'topology:open-device-network' ||
+        effectiveAction === 'topology:select-first-device'
+      ) {
         tourOpenedRef.current.topologyDrawer = true;
       } else if (
         effectiveAction === 'topology:close-drawer' ||
@@ -396,6 +458,7 @@ export default function App() {
         tourOpenedRef.current.topologyDrawer = false;
       } else if (effectiveAction === 'topology:2d' || effectiveAction === 'topology:2d-force') {
         tourOpenedRef.current.topologyEdit = false;
+        tourOpenedRef.current.topologyRowModal = false;
         tourOpenedRef.current.topologyDrawer = false;
       } else if (effectiveAction === 'cabling:open-discover') {
         tourOpenedRef.current.cablingDiscover = true;
@@ -404,6 +467,20 @@ export default function App() {
         effectiveAction === 'cabling:close-discover-if-clean'
       ) {
         tourOpenedRef.current.cablingDiscover = false;
+      } else if (effectiveAction === 'alerts:open-first-detail') {
+        tourOpenedRef.current.alertsDetail = true;
+      } else if (
+        effectiveAction === 'alerts:close-detail' ||
+        effectiveAction === 'alerts:close-detail-if-clean'
+      ) {
+        tourOpenedRef.current.alertsDetail = false;
+      } else if (effectiveAction === 'tags:open-create') {
+        tourOpenedRef.current.tagsCreate = true;
+      } else if (
+        effectiveAction === 'tags:close-create' ||
+        effectiveAction === 'tags:close-create-if-clean'
+      ) {
+        tourOpenedRef.current.tagsCreate = false;
       } else if (effectiveAction === 'users:open-create') {
         tourOpenedRef.current.usersCreate = true;
       } else if (effectiveAction === 'users:close-create' || effectiveAction === 'users:close-create-if-clean') {
@@ -417,6 +494,8 @@ export default function App() {
 
   const handleTopologyTourCmdHandled = useCallback(() => setTopologyTourCmd(null), []);
   const handleCablingTourCmdHandled = useCallback(() => setCablingTourCmd(null), []);
+  const handleAlertsTourCmdHandled = useCallback(() => setAlertsTourCmd(null), []);
+  const handleTagsTourCmdHandled = useCallback(() => setTagsTourCmd(null), []);
   const handleUsersTourCmdHandled = useCallback(() => setUsersTourCmd(null), []);
 
   const handleWelcomeStartTour = useCallback(() => {
@@ -837,6 +916,9 @@ export default function App() {
                 jumpToTopology('alerts', deviceId, rackId, mode)
               }
               onOpenCabling={() => jumpToCabling('alerts')}
+              tourCommand={alertsTourCmd}
+              onTourCommandHandled={handleAlertsTourCmdHandled}
+              tourActive={tourOpen}
             />
           </div>
         )}
@@ -850,7 +932,15 @@ export default function App() {
             tourActive={tourOpen}
           />
         )}
-        {activeTab === 'tags' && <TagsPage userRole={currentUser.role} currentUser={currentUser} />}
+        {activeTab === 'tags' && (
+          <TagsPage
+            userRole={currentUser.role}
+            currentUser={currentUser}
+            tourCommand={tagsTourCmd}
+            onTourCommandHandled={handleTagsTourCmdHandled}
+            tourActive={tourOpen}
+          />
+        )}
       </main>
 
       <ChangePasswordModal

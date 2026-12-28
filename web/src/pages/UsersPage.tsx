@@ -747,67 +747,69 @@ export function UsersPage({
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Input
-                label="用户账号"
-                size="sm"
-                isRequired={!editingUser}
-                isDisabled={Boolean(editingUser)}
-                value={username}
-                onValueChange={setUsername}
-                classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
-              />
-              <Input
-                label="姓名 / 昵称"
-                size="sm"
-                value={displayName}
-                onValueChange={setDisplayName}
-                classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
-              />
-              <Input
-                label="部门 / 备注"
-                size="sm"
-                value={department}
-                onValueChange={setDepartment}
-                classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
-              />
-              <Select
-                disableAnimation
-                label="基础角色模板"
-                size="sm"
-                isDisabled={isEditingDefaultAdmin}
-                selectedKeys={[role]}
-                onChange={(e) => handleRoleSelectChange((e.target.value as Role) || 'viewer')}
-                classNames={{ trigger: 'bg-slate-800 border-slate-700' }}
-              >
-                {rolesMeta.map((rm) => (
-                  <SelectItem key={rm.role}>
-                    {rm.name}（{rm.role}）
-                  </SelectItem>
-                ))}
-              </Select>
-            </div>
+            <div data-tour="user-form-basic" className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Input
+                  label="用户账号"
+                  size="sm"
+                  isRequired={!editingUser}
+                  isDisabled={Boolean(editingUser)}
+                  value={username}
+                  onValueChange={setUsername}
+                  classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
+                />
+                <Input
+                  label="姓名 / 昵称"
+                  size="sm"
+                  value={displayName}
+                  onValueChange={setDisplayName}
+                  classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
+                />
+                <Input
+                  label="部门 / 备注"
+                  size="sm"
+                  value={department}
+                  onValueChange={setDepartment}
+                  classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
+                />
+                <Select
+                  disableAnimation
+                  label="基础角色模板"
+                  size="sm"
+                  isDisabled={isEditingDefaultAdmin}
+                  selectedKeys={[role]}
+                  onChange={(e) => handleRoleSelectChange((e.target.value as Role) || 'viewer')}
+                  classNames={{ trigger: 'bg-slate-800 border-slate-700' }}
+                >
+                  {rolesMeta.map((rm) => (
+                    <SelectItem key={rm.role}>
+                      {rm.name}（{rm.role}）
+                    </SelectItem>
+                  ))}
+                </Select>
+              </div>
 
-            {!editingUser && (
-              <Input
-                label="初始密码（至少 6 位）"
-                type={showCreatePwd ? 'text' : 'password'}
-                size="sm"
-                isRequired
-                value={password}
-                onValueChange={setPassword}
-                endContent={
-                  <button
-                    type="button"
-                    className="text-slate-400 hover:text-slate-200 focus:outline-none"
-                    onClick={() => setShowCreatePwd((v) => !v)}
-                  >
-                    {showCreatePwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                }
-                classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
-              />
-            )}
+              {!editingUser && (
+                <Input
+                  label="初始密码（至少 6 位）"
+                  type={showCreatePwd ? 'text' : 'password'}
+                  size="sm"
+                  isRequired
+                  value={password}
+                  onValueChange={setPassword}
+                  endContent={
+                    <button
+                      type="button"
+                      className="text-slate-400 hover:text-slate-200 focus:outline-none"
+                      onClick={() => setShowCreatePwd((v) => !v)}
+                    >
+                      {showCreatePwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  }
+                  classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
+                />
+              )}
+            </div>
 
             {editingUser && (
               <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-slate-800/60 border border-slate-700/70">

@@ -22,6 +22,7 @@ interface Props {
   rack: Rack | null;
   initialStartU?: number;
   onConfirm: (startU: number, uHeight: number) => void;
+  tourActive?: boolean;
 }
 
 const TYPE_STYLE: Record<string, { bg: string; border: string; icon: typeof Server }> = {
@@ -41,7 +42,7 @@ function findOverlap(devices: Device[], start: number, height: number): Device |
   return null;
 }
 
-export function PlacementModal({ isOpen, onClose, rack, initialStartU, onConfirm }: Props) {
+export function PlacementModal({ isOpen, onClose, rack, initialStartU, onConfirm, tourActive = false }: Props) {
   const totalU = rack?.total_u || 42;
   const devices = rack?.devices || [];
   const light = useTheme() === 'light';
@@ -87,6 +88,8 @@ export function PlacementModal({ isOpen, onClose, rack, initialStartU, onConfirm
       isOpen={isOpen}
       onClose={onClose}
       size="lg"
+      isDismissable={!tourActive}
+      isKeyboardDismissDisabled={tourActive}
       classNames={{ base: 'bg-slate-900 border border-slate-700 text-slate-100' }}
     >
       <ModalContent>
@@ -100,7 +103,7 @@ export function PlacementModal({ isOpen, onClose, rack, initialStartU, onConfirm
           )}
         </ModalHeader>
         <ModalBody className="py-4 space-y-4">
-          <div className="flex items-center gap-2 flex-wrap">
+          <div data-tour="placement-height" className="flex items-center gap-2 flex-wrap">
             <span className="text-xs text-slate-400">占用高度：</span>
             {heights.map((h) => (
               <Button
@@ -126,7 +129,7 @@ export function PlacementModal({ isOpen, onClose, rack, initialStartU, onConfirm
             <span className="text-[11px] text-slate-500">机柜共 {totalU}U</span>
           </div>
 
-          <div className="flex items-start gap-3">
+          <div data-tour="placement-ruler" className="flex items-start gap-3">
             <div className="flex-1 max-h-[340px] overflow-y-auto rounded-xl border border-slate-700/80 bg-slate-950 p-3">
               <div
                 className="relative mx-auto w-full max-w-[320px] cursor-pointer"
@@ -263,6 +266,7 @@ export function PlacementModal({ isOpen, onClose, rack, initialStartU, onConfirm
           </Button>
           <Button
             color="primary"
+            data-tour="placement-confirm"
             isDisabled={!valid}
             onPress={() => {
               onConfirm(startU, uHeight);

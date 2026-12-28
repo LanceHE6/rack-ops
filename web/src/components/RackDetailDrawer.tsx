@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, type PointerEvent as RPointerEvent } from 'react';
+import { useCallback, useState, useEffect, useRef, type PointerEvent as RPointerEvent } from 'react';
 import {
   Drawer,
   DrawerContent,
@@ -46,6 +46,29 @@ import { EnvironmentInfoPanel } from './EnvironmentInfoPanel';
 import { ConfirmDialog } from './ConfirmDialog';
 import { UndoToast, ToastState } from './UndoToast';
 
+export type DrawerTourAction =
+  | 'open-placement'
+  | 'open-device-basic'
+  | 'open-device-network'
+  | 'close-submodals-if-clean'
+  | 'select-first-device';
+
+export interface DrawerTourCommand {
+  action: DrawerTourAction;
+  nonce: number;
+}
+
+function findFirstFreeStartU(r: Rack | null, height = 1): number {
+  const totalU = r?.total_u || 42;
+  const devs = r?.devices || [];
+  for (let u = 1; u <= totalU - height + 1; u++) {
+    const end = u + height - 1;
+    const conflict = devs.some((d) => u <= d.start_u + d.u_height - 1 && end >= d.start_u);
+    if (!conflict) return u;
+  }
+  return 1;
+}
+
 interface Props {
   isOpen: boolean;
   onClose: () => void;
@@ -67,6 +90,9 @@ interface Props {
   tourActive?: boolean;
   /** 抽屉内有打开的子弹窗或远程终端时通知父级避免导览收尾误关 */
   onBusyChange?: (busy: boolean) => void;
+  /** 抽屉内部导览联动指令（打开选 U 位 / 设备信息表单 / 选中首台设备等） */
+  drawerTourCmd?: DrawerTourCommand | null;
+  onDrawerTourCmdHandled?: () => void;
 }
 
 export function RackDetailDrawer({
@@ -86,9 +112,12 @@ export function RackDetailDrawer({
   returnLabel,
   tourActive = false,
   onBusyChange,
+  drawerTourCmd = null,
+  onDrawerTourCmdHandled,
 }: Props) {
   const [rack, setRack] = useState<Rack | null>(null);
   const [loading, setLoading] = useState(false);
+  const [rackLoaded, setRackLoaded] = useState(false);
   const [selectedDevice, setSelectedDevice] = useState<Device | null>(null);
   // 焦点设备：进入抽屉时取外部高亮，之后跟随用户在抽屉内点选的设备
   const [focusDeviceId, setFocusDeviceId] = useState<number | null>(null);
@@ -122,9 +151,24 @@ export function RackDetailDrawer({
     target?: 'sp1' | 'sp2';
   } | null>(null);
 
+  const [deviceModalDirty, setDeviceModalDirty] = useState(false);
+  const deviceModalDirtyRef = useRef(false);
+  const handleDeviceModalDirtyChange = useCallback((dirty: boolean) => {
+    deviceModalDirtyRef.current = dirty;
+    setDeviceModalDirty(dirty);
+  }, []);
+  const [deviceTourTabReq, setDeviceTourTabReq] = useState<{ tab: 'basic' | 'network'; nonce: number } | null>(null);
+  const deviceTabSeqRef = useRef(0);
+  const handleDeviceTourTabReqHandled = useCallback(() => setDeviceTourTabReq(null), []);
+
+  useEffect(() => {
+    if (!tourActive) {
+      setDeviceTourTabReq(null);
+    }
+  }, [tourActive]);
+
   const hasOpenSubDialog = Boolean(
-    placementOpen ||
-      deviceModalOpen ||
+    (deviceModalOpen && (Boolean(editingDevice) || deviceModalDirty)) ||
       rackEditOpen ||
       termOpen ||
       deleteTarget !== null ||
@@ -167,20 +211,91 @@ export function RackDetailDrawer({
       console.error(err);
     } finally {
       setLoading(false);
+      setRackLoaded(true);
     }
   };
 
   useEffect(() => {
     if (isOpen && rackId) {
+      setRackLoaded(false);
       fetchRack();
     }
   }, [isOpen, rackId]);
+
+  useEffect(() => {
+    if (!isOpen || !drawerTourCmd) return;
+    if (!rackLoaded || !rack || rack.id !== rackId) return;
+
+    if (drawerTourCmd.action === 'open-placement') {
+      if (deviceModalOpen && (deviceModalDirtyRef.current || editingDevice)) {
+        onDrawerTourCmdHandled?.();
+        return;
+      }
+      setDeviceModalOpen(false);
+      setDeviceTourTabReq(null);
+      if (!placementOpen) {
+        setEditingDevice(null);
+        setPlacementStartU(findFirstFreeStartU(rack, 1));
+        setPlacementOpen(true);
+      }
+      onDrawerTourCmdHandled?.();
+      return;
+    }
+
+    if (drawerTourCmd.action === 'open-device-basic' || drawerTourCmd.action === 'open-device-network') {
+      setPlacementOpen(false);
+      if (!deviceModalOpen) {
+        setEditingDevice(null);
+        setDeviceModalStartU(findFirstFreeStartU(rack, 1));
+        setDeviceModalUHeight(1);
+        setDeviceModalOpen(true);
+      }
+      setDeviceTourTabReq({
+        tab: drawerTourCmd.action === 'open-device-basic' ? 'basic' : 'network',
+        nonce: ++deviceTabSeqRef.current,
+      });
+      onDrawerTourCmdHandled?.();
+      return;
+    }
+
+    if (drawerTourCmd.action === 'close-submodals-if-clean') {
+      setPlacementOpen(false);
+      if (!deviceModalDirtyRef.current && !editingDevice) {
+        setDeviceModalOpen(false);
+      }
+      onDrawerTourCmdHandled?.();
+      return;
+    }
+
+    if (drawerTourCmd.action === 'select-first-device') {
+      setPlacementOpen(false);
+      if (!deviceModalDirtyRef.current && !editingDevice) {
+        setDeviceModalOpen(false);
+      }
+      if (!selectedDevice && rack.devices && rack.devices.length > 0) {
+        selectDevice(rack.devices[0]);
+      }
+      onDrawerTourCmdHandled?.();
+    }
+  }, [
+    isOpen,
+    drawerTourCmd,
+    rackLoaded,
+    rack,
+    rackId,
+    placementOpen,
+    deviceModalOpen,
+    editingDevice,
+    selectedDevice,
+    onDrawerTourCmdHandled,
+  ]);
 
   // 抽屉关闭时同步关闭内部浮层，避免遗留遮罩层阻塞页面点击
   useEffect(() => {
     if (!isOpen) {
       setPlacementOpen(false);
       setDeviceModalOpen(false);
+      setDeviceTourTabReq(null);
       setRackEditOpen(false);
       setTermOpen(false);
       setMoveTarget(null);
@@ -943,7 +1058,7 @@ export function RackDetailDrawer({
                   <DiskPanel telemetry={selectedDevice.telemetry} />
 
                   {/* 控制台操作入口 */}
-                  <div className="space-y-2 border-t border-slate-800 pt-3">
+                  <div data-tour="rack-device-ops" className="space-y-2 border-t border-slate-800 pt-3">
                     <span className="font-semibold text-slate-400 block text-[11px] uppercase tracking-wider">
                       远程交互控制台
                     </span>
@@ -1102,6 +1217,7 @@ export function RackDetailDrawer({
           isOpen={placementOpen}
           rack={rack}
           initialStartU={placementStartU}
+          tourActive={tourActive}
           onClose={() => setPlacementOpen(false)}
           onConfirm={(startU, uHeight) => {
             setPlacementOpen(false);
@@ -1117,13 +1233,20 @@ export function RackDetailDrawer({
       {rack && deviceModalOpen && (
         <DeviceModal
           isOpen={deviceModalOpen}
-          onClose={() => setDeviceModalOpen(false)}
+          onClose={() => {
+            setDeviceModalOpen(false);
+            setDeviceTourTabReq(null);
+          }}
           rackId={rack.id}
           rackCode={rack.code}
           totalU={rack.total_u || 42}
           initialStartU={deviceModalStartU}
           initialUHeight={deviceModalUHeight}
           editingDevice={editingDevice}
+          tourActive={tourActive}
+          tourTabReq={deviceTourTabReq}
+          onTourTabReqHandled={handleDeviceTourTabReqHandled}
+          onDirtyChange={handleDeviceModalDirtyChange}
           onSave={async (payload) => {
             if (editingDevice) {
               await api.updateDevice(editingDevice.id, payload);

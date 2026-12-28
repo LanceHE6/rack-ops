@@ -48,6 +48,7 @@ import {
   TOOLBAR_REFRESH_BTN_CLASS,
   TOOLBAR_SELECT_CLASSNAMES,
 } from '../components/tableStyles';
+import type { TourCommand } from '../components/onboarding/guideConfig';
 
 interface Props {
   role?: Role;
@@ -56,6 +57,9 @@ interface Props {
   onOpenCabling: () => void;
   isActive?: boolean;
   mutationVersion?: number;
+  tourCommand?: TourCommand | null;
+  onTourCommandHandled?: () => void;
+  tourActive?: boolean;
 }
 
 type AlertSeverity = 'critical' | 'warning';
@@ -288,6 +292,9 @@ export function AlertsPage({
   onOpenCabling,
   isActive = true,
   mutationVersion = 0,
+  tourCommand,
+  onTourCommandHandled,
+  tourActive = false,
 }: Props) {
   const { runWithLoading } = useFullScreenLoading();
   const [devices, setDevices] = useState<Device[]>([]);
@@ -304,6 +311,7 @@ export function AlertsPage({
     action: () => Promise<void>;
   } | null>(null);
   const [loading, setLoading] = useState(false);
+  const [alertsLoaded, setAlertsLoaded] = useState(false);
   const [error, setError] = useState('');
 
   const [keyword, setKeyword] = useState('');
@@ -330,6 +338,7 @@ export function AlertsPage({
       setError(err?.message || '告警信息加载失败');
     } finally {
       setLoading(false);
+      setAlertsLoaded(true);
     }
   }, []);
 
@@ -573,6 +582,43 @@ export function AlertsPage({
       return fields.filter(Boolean).some((v) => v.toLowerCase().includes(kw));
     });
   }, [allAlerts, keyword, severityFilter, categoryFilter, rowFilter]);
+
+  useEffect(() => {
+    if (!tourCommand) return;
+    if (tourCommand.action === 'alerts:open-first-detail') {
+      if (!alertsLoaded) return;
+      if (!detailAlert) {
+        const first = filtered[0] || activeAlerts[0] || resolvedAlerts[0] || ignoredAlerts[0];
+        if (first) {
+          setDetailAlert(first);
+        }
+      }
+      onTourCommandHandled?.();
+      return;
+    }
+    if (tourCommand.action === 'alerts:close-detail') {
+      setDetailAlert(null);
+      onTourCommandHandled?.();
+      return;
+    }
+    if (tourCommand.action === 'alerts:close-detail-if-clean') {
+      if (!confirmState && !actingId) {
+        setDetailAlert(null);
+      }
+      onTourCommandHandled?.();
+    }
+  }, [
+    tourCommand,
+    alertsLoaded,
+    detailAlert,
+    filtered,
+    activeAlerts,
+    resolvedAlerts,
+    ignoredAlerts,
+    confirmState,
+    actingId,
+    onTourCommandHandled,
+  ]);
 
   const summary = useMemo(() => {
     let critical = 0;
@@ -1001,6 +1047,8 @@ export function AlertsPage({
         onClose={() => setDetailAlert(null)}
         size="3xl"
         scrollBehavior="inside"
+        isDismissable={!tourActive}
+        isKeyboardDismissDisabled={tourActive}
         classNames={{
           base: 'bg-slate-900 border border-slate-700 text-slate-100',
           header: 'border-b border-slate-800',
@@ -1308,7 +1356,7 @@ export function AlertsPage({
                 )}
               </ModalBody>
 
-              <ModalFooter>
+              <ModalFooter data-tour="alert-detail-actions">
                 {(currentUser ? hasPermission(currentUser, 'alert:manage') : role === 'admin') && !(resolvedMap.get(detailAlert.id)?.fingerprint === detailAlert.fingerprint) && (
                   <Button
                     variant="flat"

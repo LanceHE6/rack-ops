@@ -71,6 +71,10 @@ interface Props {
   initialUHeight?: number;
   editingDevice?: Device | null;
   onSave: (payload: any) => Promise<void>;
+  tourActive?: boolean;
+  tourTabReq?: { tab: 'basic' | 'network'; nonce: number } | null;
+  onTourTabReqHandled?: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 export function DeviceModal({
@@ -83,6 +87,10 @@ export function DeviceModal({
   initialUHeight,
   editingDevice,
   onSave,
+  tourActive = false,
+  tourTabReq = null,
+  onTourTabReqHandled,
+  onDirtyChange,
 }: Props) {
   const [activeTab, setActiveTab] = useState<string>('basic');
   const [loading, setLoading] = useState(false);
@@ -138,6 +146,39 @@ export function DeviceModal({
   const [verifyResults, setVerifyResults] = useState<
     Partial<Record<'ssh' | 'sp2' | 'bmc', VerifyConnectionResult>>
   >({});
+
+  // 新建模式下跟踪用户是否已输入任何字段，便于导览收尾非破坏性清理
+  const createFormDirty = Boolean(
+    isOpen &&
+      !editingDevice &&
+      (type ||
+        name.trim() ||
+        hostname.trim() ||
+        assetTag.trim() ||
+        vendor.trim() ||
+        model.trim() ||
+        serialNumber.trim() ||
+        mgmtIP.trim() ||
+        spBIP.trim() ||
+        bmcIP.trim() ||
+        owner.trim() ||
+        notes.trim() ||
+        tagIDs.length > 0 ||
+        sshUser.trim() ||
+        sshSecret ||
+        bmcUser.trim() ||
+        bmcPassword)
+  );
+
+  useEffect(() => {
+    onDirtyChange?.(createFormDirty);
+  }, [createFormDirty, onDirtyChange]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
 
   useEffect(() => {
     setCrossRackConfirmOpen(false);
@@ -248,6 +289,14 @@ export function DeviceModal({
     setError('');
     setActiveTab('basic');
   }, [editingDevice, initialStartU, initialUHeight, isOpen, rackId]);
+
+  // 响应操作向导的一次性切 Tab 指令（置于表单重置 effect 之后，避免被 setActiveTab('basic') 覆盖，消费后立即清零）
+  useEffect(() => {
+    if (isOpen && tourTabReq) {
+      setActiveTab(tourTabReq.tab);
+      onTourTabReqHandled?.();
+    }
+  }, [isOpen, tourTabReq, onTourTabReqHandled]);
 
   const brandOptions = (type ? BRANDS_BY_TYPE[type] : []).map((b) => ({ key: b, name: b }));
   const modelOptions = modelForBrand(vendor).map((m) => ({ key: m, name: m }));
@@ -453,6 +502,8 @@ export function DeviceModal({
       isOpen={isOpen}
       onClose={onClose}
       size="2xl"
+      isDismissable={!tourActive}
+      isKeyboardDismissDisabled={tourActive}
       classNames={{
         base: 'bg-slate-900 border border-slate-700 text-slate-100',
         header: 'border-b border-slate-800',
@@ -488,6 +539,7 @@ export function DeviceModal({
             }}
           >
             <Tab key="basic" title="基础与空间信息">
+              <div data-tour="device-modal-basic">
               <div className="grid grid-cols-2 gap-4 mt-3">
                 <Select
                   disableAnimation
@@ -746,10 +798,11 @@ export function DeviceModal({
                   rows={2}
                 />
               </div>
+              </div>
             </Tab>
 
             <Tab key="network" title={type === 'storage' ? '双控 SP 网络与管理配置' : '网络与带外管理配置'}>
-              <div className="space-y-4 mt-3">
+              <div data-tour="device-modal-network" className="space-y-4 mt-3">
                 <div className="p-3 rounded-lg border border-slate-800 bg-slate-950/50">
                   <div className="flex items-center justify-between gap-2 mb-2">
                     <span className="text-xs font-semibold text-sky-400">
@@ -760,6 +813,7 @@ export function DeviceModal({
                     <Button
                       size="sm"
                       variant="flat"
+                      data-tour="device-modal-verify"
                       className="h-6 text-[11px] bg-slate-800 text-sky-300 px-2.5 min-w-0"
                       isLoading={verifyingTarget === 'ssh'}
                       isDisabled={verifyingTarget !== null && verifyingTarget !== 'ssh'}
@@ -1161,7 +1215,7 @@ export function DeviceModal({
           <Button variant="flat" onPress={onClose} isDisabled={loading}>
             取消
           </Button>
-          <Button color="primary" onPress={handleSubmit} isLoading={loading}>
+          <Button color="primary" data-tour="device-modal-submit" onPress={handleSubmit} isLoading={loading}>
             {editingDevice ? '保存更改' : '确认添加'}
           </Button>
         </ModalFooter>
