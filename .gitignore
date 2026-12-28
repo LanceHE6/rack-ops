@@ -1,6 +1,7 @@
 # 构建产物
 /rackops
 /rackops.exe
+/dist/
 /web/dist/
 /web/node_modules/
 

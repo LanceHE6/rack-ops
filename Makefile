@@ -1,10 +1,16 @@
-.PHONY: build frontend install test run clean
+.PHONY: build release frontend install test run clean
 
 BUILD_TIME := $(shell date '+%Y-%m-%d %H:%M')
 NPM := npm
 
 build: frontend
-	go build -ldflags "-X 'main.buildTime=$(BUILD_TIME)'" -o rackops .
+	CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X 'main.buildTime=$(BUILD_TIME)'" -o rackops .
+
+release: frontend
+	mkdir -p dist
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X 'main.buildTime=$(BUILD_TIME)'" -o dist/rackops-linux-amd64 .
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -X 'main.buildTime=$(BUILD_TIME)'" -o dist/rackops-linux-arm64 .
+	cd dist && sha256sum rackops-linux-amd64 rackops-linux-arm64 > SHA256SUMS.txt
 
 install:
 	cd web && $(NPM) ci --include=dev --no-audit --no-fund
@@ -19,4 +25,4 @@ run: build
 	./rackops
 
 clean:
-	rm -rf web/dist rackops
+	rm -rf web/dist dist rackops
