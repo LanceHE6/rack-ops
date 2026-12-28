@@ -102,7 +102,7 @@ export function RowConfigModal({
       classNames={{ base: 'bg-slate-900 border border-slate-700 text-slate-100' }}
     >
       <ModalContent>
-        <ModalHeader className="border-b border-slate-800">新增机房排（Row）</ModalHeader>
+        <ModalHeader className="border-b border-slate-800">新增机排</ModalHeader>
         <ModalBody data-tour="row-config-form" className="py-4 space-y-3">
           {error && (
             <div className="p-2 text-xs rounded bg-red-950/80 border border-red-700 text-red-200">
@@ -150,22 +150,21 @@ export function RowConfigModal({
             onChange={(e) => setAisleDirection(e.target.value)}
             classNames={{ trigger: 'bg-slate-800 border-slate-700' }}
           >
-            <SelectItem key="cold">冷通道封闭面对 (Cold Aisle)</SelectItem>
-            <SelectItem key="hot">热通道面对 (Hot Aisle)</SelectItem>
+            <SelectItem key="cold">冷通道</SelectItem>
+            <SelectItem key="hot">热通道</SelectItem>
           </Select>
           <Select
                   disableAnimation
-            label="机柜正面朝向（平面图）"
+            label="机柜正面朝向"
             size="sm"
             selectedKeys={[frontDir]}
             onChange={(e) => setFrontDir(e.target.value)}
             classNames={{ trigger: 'bg-slate-800 border-slate-700' }}
-            description="决定 3D 里机柜朝向；3D 默认从这一排的背面（进机房方向）观看"
           >
-            <SelectItem key="up">上（正面朝上）</SelectItem>
-            <SelectItem key="down">下（正面朝下）</SelectItem>
-            <SelectItem key="left">左（正面朝左）</SelectItem>
-            <SelectItem key="right">右（正面朝右）</SelectItem>
+            <SelectItem key="up">朝上</SelectItem>
+            <SelectItem key="down">朝下</SelectItem>
+            <SelectItem key="left">朝左</SelectItem>
+            <SelectItem key="right">朝右</SelectItem>
           </Select>
         </ModalBody>
         <ModalFooter className="border-t border-slate-800">

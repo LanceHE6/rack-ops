@@ -3,7 +3,7 @@ import { Permission, PermissionMeta, Role, RoleMeta, User } from '../types';
 export const ALL_PERMISSIONS_META: PermissionMeta[] = [
   { code: 'topology:write', name: '机房与拓扑编辑', group: '拓扑与布局', description: '编辑机排/机柜、应用 2D 布局、保存/重置网络拓扑布局' },
   { code: 'device:write', name: '设备管理与采集', group: '资产与设备', description: '新增/编辑/删除设备、调整 U 位、触发采集与连通性校验' },
-  { code: 'device:credential', name: '设备凭据访问', group: '资产与设备', description: '查看与回显设备 SSH / BMC 明文凭据（高敏权限）' },
+  { code: 'device:credential', name: '设备凭据访问', group: '资产与设备', description: '查看设备 SSH / BMC 明文凭据（高敏权限）' },
   { code: 'cabling:write', name: '端口与接线管理', group: '网络与接线', description: '增删改网卡与端口、同步端口、管理接线与 LLDP 自动发现' },
   { code: 'alert:manage', name: '告警处置', group: '监控与告警', description: '忽略/恢复一般告警、标记/撤销告警恢复' },
   { code: 'console:webssh', name: '远程控制台', group: '运维操作', description: '通过 WebSSH 连接设备终端' },

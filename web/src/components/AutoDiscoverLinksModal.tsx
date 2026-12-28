@@ -255,7 +255,7 @@ export function AutoDiscoverLinksModal({
         <ModalHeader className="flex items-center justify-between gap-3 border-b border-slate-800 pb-3 shrink-0">
           <div className="flex items-center gap-2">
             <Wand2 className="w-4 h-4 text-sky-400" />
-            <span className="text-sm font-semibold">自动发现连线（交换机 LLDP + MAC 预览审核）</span>
+            <span className="text-sm font-semibold">自动发现连线</span>
           </div>
           <div data-tour="discover-header-actions" className="flex items-center gap-2 mr-6">
             {readiness && (readiness.missing_bmc_mac_hosts > 0 || readiness.missing_nic_mac_hosts > 0) && (
@@ -287,22 +287,16 @@ export function AutoDiscoverLinksModal({
         </ModalHeader>
 
         <ModalBody data-tour="discover-body" className="py-3 flex-1 min-h-0 flex flex-col gap-3 overflow-hidden">
-          {readiness && (
-            <div
-              className={`rounded-lg border px-3 py-2 text-[11px] flex flex-wrap items-center justify-between gap-2 shrink-0 ${
-                readiness.missing_bmc_mac_hosts > 0 || readiness.missing_nic_mac_hosts > 0
-                  ? 'border-amber-500/35 bg-amber-500/10 text-amber-200'
-                  : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-              }`}
-            >
+          {readiness && (readiness.missing_bmc_mac_hosts > 0 || readiness.missing_nic_mac_hosts > 0) && (
+            <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 text-amber-200 px-3 py-2 text-[11px] flex flex-wrap items-center justify-between gap-2 shrink-0">
               <span>
-                端口 MAC 就绪情况：共 {readiness.total_hosts} 台主机
-                {readiness.missing_bmc_mac_hosts > 0 || readiness.missing_nic_mac_hosts > 0
-                  ? `，${readiness.missing_bmc_mac_hosts} 台缺 BMC MAC，${readiness.missing_nic_mac_hosts} 台缺业务口 MAC`
-                  : '，业务口与 BMC MAC 均已就绪'}
+                共 {readiness.total_hosts} 台主机，{readiness.missing_bmc_mac_hosts} 台缺 BMC MAC，{readiness.missing_nic_mac_hosts} 台缺业务口 MAC
               </span>
               {syncNotice && <span className="text-sky-300">{syncNotice}</span>}
             </div>
+          )}
+          {(!readiness || (readiness.missing_bmc_mac_hosts === 0 && readiness.missing_nic_mac_hosts === 0)) && syncNotice && (
+            <div className="text-[11px] text-sky-300 shrink-0">{syncNotice}</div>
           )}
 
           {error && (
@@ -324,14 +318,14 @@ export function AutoDiscoverLinksModal({
           ) : data ? (
             <>
               {/* 交换机采集状态概览 */}
-              <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5 shrink-0">
+              <div className="border-b border-slate-800 pb-2.5 shrink-0">
                 <div className="text-[11px] text-slate-400 mb-1.5 flex flex-wrap items-center justify-between gap-2">
                   <span>
-                    交换机探测状态（{data.stats.ok_switches}/{data.stats.total_switches} 台成功；已跳过博科 FC 与无管理设备）
+                    交换机探测（{data.stats.ok_switches}/{data.stats.total_switches} 台成功）
                   </span>
                   {(data.stats.unmatched_macs || 0) > 0 && (
                     <span className="text-amber-300">
-                      另有 {data.stats.unmatched_switch_ports} 个交换机端口学到 {data.stats.unmatched_macs} 个未匹配 MAC（可能来自缺 MAC 的网卡/BMC 或未纳管设备）
+                      {data.stats.unmatched_switch_ports} 个端口发现 {data.stats.unmatched_macs} 个未匹配 MAC
                     </span>
                   )}
                 </div>
@@ -341,8 +335,8 @@ export function AutoDiscoverLinksModal({
                       key={sw.device_id}
                       content={
                         sw.ok
-                          ? `${sw.mgmt_ip} (${sw.protocol.toUpperCase()}) · LLDP 邻居 ${sw.lldp_count} 条 · MAC 表 ${sw.mac_count} 条`
-                          : `${sw.mgmt_ip} · 失败: ${sw.error}`
+                          ? `${sw.mgmt_ip} (${sw.protocol.toUpperCase()}) / LLDP ${sw.lldp_count} 条 / MAC ${sw.mac_count} 条`
+                          : `${sw.mgmt_ip} / 失败: ${sw.error}`
                       }
                       placement="top"
                       className="text-[11px]"
@@ -350,14 +344,14 @@ export function AutoDiscoverLinksModal({
                       <span
                         className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-mono ${
                           sw.ok
-                            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                            ? 'border-slate-700 bg-slate-800/60 text-slate-200'
                             : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
                         }`}
                       >
-                        {sw.ok ? <CheckCircle2 className="w-3 h-3" /> : <XCircle className="w-3 h-3" />}
+                        {sw.ok ? <CheckCircle2 className="w-3 h-3 text-emerald-400" /> : <XCircle className="w-3 h-3" />}
                         {sw.device_name}
                         {sw.ok && (
-                          <span className="text-[10px] opacity-75">
+                          <span className="text-[10px] text-slate-400">
                             L:{sw.lldp_count}/M:{sw.mac_count}
                           </span>
                         )}
@@ -546,13 +540,13 @@ export function AutoDiscoverLinksModal({
                               <span className="text-emerald-400 font-medium">可新增</span>
                             )}
                             {c.status === 'exact_match' && (
-                              <span className="text-sky-400">已一致（无需重复）</span>
+                              <span className="text-sky-400">已一致</span>
                             )}
                             {c.status === 'conflict' && (
                               <div className="space-y-0.5">
                                 <span className="text-amber-300 inline-flex items-center gap-1 font-medium">
                                   <AlertTriangle className="w-3 h-3" />
-                                  冲突（勾选将覆盖）
+                                  存在冲突
                                 </span>
                                 {c.existing_links?.map((ex) => (
                                   <div key={`${ex.link_id}-${ex.side}`} className="text-[10px] text-rose-300/90">
@@ -590,7 +584,7 @@ export function AutoDiscoverLinksModal({
               isDisabled={scanning || selectedItems.length === 0}
               onPress={handleApply}
             >
-              确认生成 {selectedItems.length} 条网线
+              确认生成 {selectedItems.length} 条连线
             </Button>
           </div>
         </ModalFooter>

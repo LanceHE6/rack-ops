@@ -3,7 +3,6 @@ import {
   Button,
   Card,
   CardBody,
-  Chip,
   Input,
   Modal,
   ModalBody,
@@ -148,14 +147,12 @@ export function TagsPage({
         onClose={() => setDeleteTarget(null)}
       />
       <div className="flex items-center justify-between mb-4" data-tour="tags-header">
-        <div>
+        <div className="flex items-center gap-3">
           <h2 className="text-base font-semibold text-slate-100 flex items-center gap-2">
             <TagIcon className="w-4 h-4 text-sky-400" />
             标签管理
           </h2>
-          <p className="text-xs text-slate-500 mt-1">
-            标签用于给设备打业务标识，例如环境、用途、负责人；在机柜 U 位视图中以彩色徽标显示。
-          </p>
+          <span className="text-xs text-slate-400">共 {tags.length} 个标签</span>
         </div>
         {canWrite && (
           <Button
@@ -182,7 +179,7 @@ export function TagsPage({
         </div>
       ) : tags.length === 0 ? (
         <div className="text-center py-16 text-sm text-slate-500">
-          暂无标签，点击右上角「新建标签」开始。
+          暂无标签
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
@@ -193,20 +190,15 @@ export function TagsPage({
               shadow="none"
             >
               <CardBody className="p-3 flex flex-row items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
+                <div className="flex items-center gap-2.5 min-w-0">
                   <span
-                    className="w-3 h-3 rounded-full shrink-0"
-                    style={{ background: tag.color, boxShadow: `0 0 8px ${tag.color}` }}
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ background: tag.color }}
                   />
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium text-slate-100 truncate">{tag.name}</div>
-                    <div className="text-[11px] text-slate-500 font-mono">{tag.color}</div>
-                  </div>
+                  <span className="text-sm font-medium text-slate-100 truncate">{tag.name}</span>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <Chip size="sm" variant="flat" className="text-[10px] h-5 bg-slate-800 text-slate-300">
-                    {tag.device_count || 0} 台设备
-                  </Chip>
+                  <span className="text-xs text-slate-400">{tag.device_count || 0} 台</span>
                   {canWrite && (
                     <>
                       <Button size="sm" variant="light" className="text-xs text-sky-400 h-6 px-2" onPress={() => openEdit(tag)}>

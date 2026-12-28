@@ -235,8 +235,8 @@ export function NetworkTopoLinkCreateModal({
         <ModalHeader className="text-sm font-semibold">新建网络拓扑连线</ModalHeader>
         <ModalBody className="gap-3">
           {/* 本端 */}
-          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2">
-            <div className="text-xs font-semibold text-sky-300">本端 (A)</div>
+          <div className="space-y-2">
+            <div className="text-xs font-semibold text-slate-300">本端 (A)</div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <Select
                 disableAnimation
@@ -265,7 +265,7 @@ export function NetworkTopoLinkCreateModal({
               >
                 {freeSourcePorts.map((p) => (
                   <SelectItem key={String(p.id)} textValue={p.name}>
-                    {p.name} · {formatSpeed(p.speed_mbps)} ({p.kind})
+                    {p.name} ({formatSpeed(p.speed_mbps)} {p.kind})
                   </SelectItem>
                 ))}
               </Select>
@@ -273,9 +273,9 @@ export function NetworkTopoLinkCreateModal({
           </div>
 
           {/* 对端 */}
-          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2.5">
+          <div className="pt-3 border-t border-slate-800 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-emerald-300">对端 (B)</span>
+              <span className="text-xs font-semibold text-slate-300">对端 (B)</span>
               <Tabs
                 size="sm"
                 selectedKey={targetMode}
@@ -320,7 +320,7 @@ export function NetworkTopoLinkCreateModal({
                 >
                   {freeTargetPorts.map((p) => (
                     <SelectItem key={String(p.id)} textValue={p.name}>
-                      {p.name} · {formatSpeed(p.speed_mbps)} ({p.kind})
+                      {p.name} ({formatSpeed(p.speed_mbps)} {p.kind})
                     </SelectItem>
                   ))}
                 </Select>
@@ -355,7 +355,7 @@ export function NetworkTopoLinkCreateModal({
           </div>
 
           {/* 线缆与网络属性 */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+          <div className="pt-3 border-t border-slate-800 grid grid-cols-2 sm:grid-cols-3 gap-2">
             <Select
               disableAnimation
               size="sm"
@@ -376,9 +376,9 @@ export function NetworkTopoLinkCreateModal({
               onChange={(e) => setStatus((e.target.value as NetworkLinkStatus) || 'up')}
               classNames={{ trigger: 'bg-slate-800 border-slate-700' }}
             >
-              <SelectItem key="up">正常 (up)</SelectItem>
-              <SelectItem key="reserved">预留 (reserved)</SelectItem>
-              <SelectItem key="fault">故障 (fault)</SelectItem>
+              <SelectItem key="up">正常</SelectItem>
+              <SelectItem key="reserved">预留</SelectItem>
+              <SelectItem key="fault">故障</SelectItem>
             </Select>
             <Select
               disableAnimation

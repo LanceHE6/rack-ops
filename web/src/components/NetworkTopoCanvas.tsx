@@ -105,19 +105,17 @@ const DeviceTopoNode = memo(function DeviceTopoNode({ data }: NodeProps<Node<Dev
         : tokens.cardBorder;
 
   const isLight = theme === 'light';
-  const tileBg = isLight
-    ? 'linear-gradient(180deg, #ffffff 0%, #f8fafc 100%)'
-    : 'linear-gradient(180deg, rgba(30,41,59,0.92) 0%, rgba(15,23,42,0.96) 100%)';
+  const tileBg = isLight ? '#ffffff' : 'rgba(15,23,42,0.96)';
 
   const glowShadow = isSelected
-    ? `0 0 0 3px ${tokens.selectionHighlight}40, 0 8px 20px -4px rgba(0,0,0,0.35)`
+    ? `0 0 0 2px ${tokens.selectionHighlight}`
     : isHighlighted
-      ? `0 0 0 3px ${tokens.searchHighlight}40, 0 8px 18px -4px rgba(0,0,0,0.3)`
+      ? `0 0 0 2px ${tokens.searchHighlight}`
       : isHovered
-        ? `0 0 0 2px ${accent}38, 0 8px 18px -4px rgba(0,0,0,0.28)`
+        ? `0 0 0 1px ${accent}`
         : isLight
-          ? '0 4px 12px -2px rgba(15,23,42,0.08)'
-          : '0 6px 16px -4px rgba(0,0,0,0.45)';
+          ? '0 1px 3px rgba(15,23,42,0.08)'
+          : '0 2px 6px rgba(0,0,0,0.35)';
 
   return (
     <div
@@ -144,16 +142,10 @@ const DeviceTopoNode = memo(function DeviceTopoNode({ data }: NodeProps<Node<Dev
         }}
         className="relative w-[84px] h-[56px] rounded-xl border-[1.5px] flex items-center justify-center transition-all duration-150 group-hover:-translate-y-0.5"
       >
-        {/* 顶部微弱色条 */}
-        <span
-          style={{ backgroundColor: accent }}
-          className="absolute top-0 left-3 right-3 h-[2.5px] rounded-b-full opacity-90"
-        />
         {/* 右上角在线/健康状态指示灯 */}
         <span
           style={{
             backgroundColor: statusColor,
-            boxShadow: `0 0 6px ${statusColor}`,
           }}
           className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full"
         />

@@ -145,7 +145,7 @@ export function CardEditModal({
     <Modal isOpen={isOpen} onClose={onClose} size={layout && !card?.isLockedCard ? 'lg' : 'md'} placement="center">
       <ModalContent className="bg-slate-900 border border-slate-700 text-slate-100">
         <ModalHeader className="text-sm font-semibold">
-          修改网卡信息 · {card?.key}（共 {card?.ports.length || 0} 个端口）
+          修改网卡 {card?.key || ''}（{card?.ports.length || 0} 个端口）
         </ModalHeader>
         <ModalBody className="gap-3">
           <Input
@@ -204,7 +204,7 @@ export function CardEditModal({
                 classNames={{ trigger: 'bg-slate-800 border-slate-700' }}
               >
                 {[
-                  <SelectItem key="__auto__">自动排布（不指定槽位）</SelectItem>,
+                  <SelectItem key="__auto__">自动排布</SelectItem>,
                   ...selectableSlots.map((sl) => (
                     <SelectItem key={sl.id}>
                       {`${sl.label}${occupiedMap[sl.id] ? ` (已有: ${occupiedMap[sl.id]})` : ''}`}
@@ -225,8 +225,8 @@ export function CardEditModal({
             </div>
           )}
 
-          <div className="text-[11px] text-slate-400 bg-slate-800/50 rounded px-2.5 py-1.5">
-            修改将同步应用到该网卡下全部 {card?.ports.length || 0} 个端口，端口名称与已有连线不受影响。
+          <div className="text-[11px] text-slate-500">
+            修改将同步应用到该网卡下全部 {card?.ports.length || 0} 个端口，端口名与已有连线不受影响。
           </div>
           {error && <div className="text-xs text-rose-400">{error}</div>}
         </ModalBody>

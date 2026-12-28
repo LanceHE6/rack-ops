@@ -110,16 +110,15 @@ export function WebTerminalModal({ isOpen, onClose, deviceId, deviceName, ip, pr
     };
   }, [isOpen, deviceId, deviceName, ip]);
 
+  const protoTitle = termProtocol?.toLowerCase() === 'telnet' ? 'Telnet' : 'SSH';
+
   return (
     <Modal isOpen={isOpen} onClose={onClose} size="5xl" classNames={{ base: 'bg-slate-900 border border-slate-700 text-slate-100' }}>
       <ModalContent>
         <ModalHeader className="flex justify-between items-center border-b border-slate-800 pr-10">
-          <div className="flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
-            <span className="font-semibold text-slate-200">
-              SSH 控制台 - {deviceName} ({ip})
-            </span>
-          </div>
+          <span className="font-semibold text-slate-200">
+            {protoTitle} 控制台 - {deviceName} ({ip})
+          </span>
         </ModalHeader>
         <ModalBody className="p-3">
           <div ref={terminalRef} className="w-full h-[520px] rounded bg-[#090d16] p-1 overflow-hidden" />

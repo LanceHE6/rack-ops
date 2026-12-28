@@ -54,7 +54,7 @@ export function ServerRearSchematic({
           bmcLocked
             ? 'border-teal-800/60 bg-teal-950/35 text-teal-400/70 opacity-75 cursor-not-allowed'
             : isSelected
-            ? 'border-sky-400 bg-sky-500/25 text-sky-100 ring-1 ring-sky-400 shadow-sm shadow-sky-500/30 z-10'
+            ? 'border-sky-400 bg-sky-500/25 text-sky-100 ring-1 ring-sky-400 z-10'
             : isOccupied
             ? 'border-amber-500/60 bg-amber-500/15 text-amber-200 hover:border-amber-400'
             : 'border-slate-600 bg-slate-800/80 text-slate-300 hover:border-sky-400/70 hover:bg-slate-700/80'
@@ -91,7 +91,7 @@ export function ServerRearSchematic({
       </div>
 
       {/* 2U 三等分背板交互画布 */}
-      <div className="relative w-full h-28 rounded-lg border border-slate-700 bg-slate-950/90 overflow-hidden shadow-inner">
+      <div className="relative w-full h-28 rounded-lg border border-slate-700 bg-slate-950/90 overflow-hidden">
         {/* 右上：2×2 系统盘（左右两列，每列上下两块横盘） */}
         {layout.diskBays.map((disk) => (
           <div

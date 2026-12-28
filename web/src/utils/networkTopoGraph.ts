@@ -642,7 +642,7 @@ export function measureNodeCard(node: NetworkTopologyNode): MeasuredNodeCard {
     if (node.model) subtitleParts.push(node.model);
     else if (node.vendor) subtitleParts.push(node.vendor);
   }
-  const subtitleText = subtitleParts.join(' · ');
+  const subtitleText = subtitleParts.join(' / ');
 
   const ipCandidates = [node.mgmt_ip, node.sp_b_ip, node.bmc_ip].filter((v) => Boolean(v));
   const ipLine = ipCandidates.length > 0 ? ipCandidates[0] : '';
@@ -656,7 +656,7 @@ export function measureNodeCard(node: NetworkTopologyNode): MeasuredNodeCard {
       metaParts.push(`${node.port_used}/${node.port_total} 口`);
     }
   }
-  const metaLine = metaParts.join(' · ');
+  const metaLine = metaParts.join(' / ');
 
   const naturalTitleNeed = estimateTextWidth(titleText, 'title') + TITLE_HORIZONTAL_PADDING;
   const naturalSubNeed = subtitleText
@@ -1295,7 +1295,7 @@ function computeRackAutoLayout(
       g = {
         id: groupId,
         title: rackCode,
-        subtitle: n.rack_name && n.rack_name !== rackCode ? `${rowName} · ${n.rack_name}` : rowName,
+        subtitle: n.rack_name && n.rack_name !== rackCode ? `${rowName} / ${n.rack_name}` : rowName,
         kind: 'rack',
         rowName,
         rackCode,
@@ -1624,7 +1624,7 @@ function formatLinkShortLabel(link: NetworkTopologyLink): string {
     ? `${link.a_port_name || '?'}↔${link.b_port_name}`
     : link.a_port_name || '';
   const parts = [ports, speedTag, link.cable_label].filter((p) => Boolean(p));
-  return parts.join(' · ');
+  return parts.join(' ');
 }
 
 function computeLinkStrokeWidth(link: NetworkTopologyLink): number {

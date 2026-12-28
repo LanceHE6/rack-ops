@@ -122,7 +122,7 @@ export function PortEditModal({ isOpen, deviceId, device, port, nextSeq, onClose
     <Modal isOpen={isOpen} onClose={onClose} size="md" placement="center">
       <ModalContent className="bg-slate-900 border border-slate-700 text-slate-100">
         <ModalHeader className="text-sm font-semibold">
-          {port ? `编辑端口 · ${port.name}` : '新增端口'}
+          {port ? `编辑端口：${port.name}` : '新增端口'}
         </ModalHeader>
         <ModalBody className="gap-3">
           <Input
@@ -173,9 +173,8 @@ export function PortEditModal({ isOpen, deviceId, device, port, nextSeq, onClose
             </Select>
             <Input
               size="sm"
-              label="顺序位"
+              label="排序序号"
               type="number"
-              description="决定在面板上从左到右的排位"
               value={seq}
               onValueChange={setSeq}
               classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
@@ -192,7 +191,7 @@ export function PortEditModal({ isOpen, deviceId, device, port, nextSeq, onClose
               classNames={{ trigger: 'bg-slate-800 border-slate-700' }}
             >
               {[
-                <SelectItem key="__auto__">自动排布（不指定物理槽位）</SelectItem>,
+                <SelectItem key="__auto__">自动排布</SelectItem>,
                 ...selectableSlots.map((sl) => (
                   <SelectItem key={sl.id}>{sl.label}</SelectItem>
                 )),

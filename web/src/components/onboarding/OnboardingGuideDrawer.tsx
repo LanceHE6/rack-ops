@@ -157,11 +157,7 @@ export function OnboardingGuideDrawer({
     return (
       <div
         key={item.id}
-        className={`rounded-xl border p-3.5 transition-colors ${
-          item.completed
-            ? 'bg-emerald-500/10 border-emerald-500/35'
-            : 'bg-slate-800 border-slate-700'
-        }`}
+        className="rounded-xl border border-slate-700 bg-slate-800 p-3.5 transition-colors"
       >
         <div className="flex items-start gap-2.5">
           <div className="mt-0.5 shrink-0">
@@ -172,31 +168,15 @@ export function OnboardingGuideDrawer({
             )}
           </div>
           <div className="min-w-0 flex-1 space-y-2">
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <div className="text-xs font-semibold text-slate-100 leading-snug">
-                  {item.step}. {item.title}
-                </div>
-                <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed">{item.summary}</p>
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-slate-100 leading-snug">
+                {item.step}. {item.title}
               </div>
-              <Chip
-                size="sm"
-                variant="flat"
-                color={item.completed ? 'success' : item.autoDetected ? 'default' : 'primary'}
-                className="text-[10px] h-5 shrink-0"
-              >
-                {item.completed
-                  ? item.autoDetected
-                    ? '自动达标'
-                    : manualDoneLabel
-                  : item.autoDetected
-                  ? '自动检测'
-                  : '手动勾选'}
-              </Chip>
+              <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed">{item.summary}</p>
             </div>
 
             {item.metricBadge && (
-              <div className="inline-flex items-center px-2 py-0.5 rounded-md bg-sky-500/10 border border-sky-500/25 text-[11px] font-mono text-sky-400">
+              <div className="text-[11px] font-mono text-slate-400">
                 {item.metricBadge}
               </div>
             )}
@@ -276,9 +256,7 @@ export function OnboardingGuideDrawer({
         {/* 顶栏 */}
         <header className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="w-7 h-7 rounded-lg bg-sky-500/15 border border-sky-500/30 flex items-center justify-center text-sky-400 shrink-0">
-              <BookOpen className="w-4 h-4" />
-            </span>
+            <BookOpen className="w-4 h-4 text-slate-400 shrink-0" />
             <h2 className="text-sm font-bold text-slate-100 truncate">操作向导</h2>
             <Chip size="sm" variant="flat" color={roleChipColor(currentUser.role)} className="text-[11px] h-5 shrink-0">
               {roleLabel(currentUser.role)}
@@ -341,7 +319,7 @@ export function OnboardingGuideDrawer({
             />
             <Tab
               key="faq"
-              title={<span className="text-xs">常见排错 FAQ</span>}
+              title={<span className="text-xs">常见问题</span>}
             />
           </Tabs>
         </div>
@@ -362,26 +340,23 @@ export function OnboardingGuideDrawer({
                 </div>
                 <div className="w-full h-2 rounded-full bg-slate-700 overflow-hidden">
                   <div
-                    className="h-full rounded-full bg-gradient-to-r from-sky-500 to-emerald-400 transition-all duration-300"
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      progressPct >= 100 ? 'bg-emerald-500' : 'bg-sky-500'
+                    }`}
                     style={{ width: `${progressPct}%` }}
                   />
                 </div>
                 {metrics && (
-                  <div className="flex items-center gap-2 flex-wrap pt-0.5 text-[11px] text-slate-400 font-mono">
+                  <div className="flex items-center gap-x-3 gap-y-1 flex-wrap pt-0.5 text-[11px] text-slate-400 font-mono">
                     <span>
                       机房：{metrics.rowCount} 排 / {metrics.totalRacks} 机柜
                     </span>
-                    <span>·</span>
                     <span>真实设备：{metrics.realDeviceCount} 台</span>
                     {metrics.demoDeviceCount > 0 && (
-                      <>
-                        <span>·</span>
-                        <span className="text-amber-400">
-                          演示设备：{metrics.demoDeviceCount} 台
-                        </span>
-                      </>
+                      <span className="text-amber-400">
+                        演示设备：{metrics.demoDeviceCount} 台
+                      </span>
                     )}
-                    <span>·</span>
                     <span>真实连线：{metrics.realLinkCount} 条</span>
                   </div>
                 )}
@@ -401,9 +376,6 @@ export function OnboardingGuideDrawer({
 
           {activeTab === 'modules' && (
             <div className="space-y-3">
-              <div className="text-[11px] text-slate-400">
-                已按您当前账号权限展示 {moduleGuides.length} 个可用功能模块的核心用途与现场避坑提示：
-              </div>
               {moduleGuides.map((mod) => {
                 const modStepCount = getTourScenario(currentUser, mod.tourId).steps.length;
                 const hasModTour = modStepCount > 0;
@@ -452,9 +424,6 @@ export function OnboardingGuideDrawer({
 
           {activeTab === 'faq' && (
             <div className="space-y-2.5">
-              <div className="text-[11px] text-slate-400">
-                汇总现场实施与日常运维最常见的 6 类排查问题，点击展开查看处理步骤：
-              </div>
               {faqs.map((faq, idx) => {
                 const expanded = expandedFaqId === faq.id;
                 const availableAction =
@@ -523,11 +492,8 @@ export function OnboardingGuideDrawer({
           )}
         </div>
 
-        {/* 底部常驻导览入口 */}
-        <footer className="px-5 py-3 border-t border-slate-800 flex items-center justify-between gap-3 shrink-0">
-          <div className="text-[11px] text-slate-400 min-w-0 truncate">
-            {guideState.tourCompleted ? '已完成跨页引导，可随时重新体验' : '自动跨页跳转 + 可点击高亮气泡指引'}
-          </div>
+        {/* 底部常驻引导入口 */}
+        <footer className="px-5 py-3 border-t border-slate-800 flex items-center justify-end gap-3 shrink-0">
           <Button
             size="sm"
             color="primary"
@@ -536,7 +502,7 @@ export function OnboardingGuideDrawer({
             startContent={<Compass className="w-3.5 h-3.5" />}
             onPress={() => onStartTour(FULL_WALKTHROUGH_TOUR_ID)}
           >
-            全流程跨页气泡导览
+            {guideState.tourCompleted ? '重新引导' : '开始操作引导'}
           </Button>
         </footer>
       </aside>

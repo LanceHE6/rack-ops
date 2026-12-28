@@ -5,7 +5,7 @@ import {
   NavbarContent,
   NavbarItem,
   Button,
-  Chip,
+  Spinner,
   Dropdown,
   DropdownTrigger,
   DropdownMenu,
@@ -615,9 +615,9 @@ export default function App() {
 
   if (initializing) {
     return (
-      <div className="flex items-center justify-center min-h-screen bg-[#070a13] text-slate-400 text-sm">
-        <Server className="w-6 h-6 mr-2 animate-bounce text-sky-400" />
-        RackOps 正在加载环境...
+      <div className="flex items-center justify-center gap-2 min-h-screen bg-[#070a13] text-slate-400 text-sm">
+        <Spinner size="sm" color="primary" />
+        <span>正在加载...</span>
       </div>
     );
   }
@@ -635,14 +635,12 @@ export default function App() {
         classNames={{ wrapper: 'max-w-full px-4 lg:px-6' }}
       >
         <NavbarBrand className="gap-3 shrink-0">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-sky-500 to-indigo-600 flex items-center justify-center shadow-md shadow-sky-500/20">
+          <div className="w-8 h-8 rounded-lg bg-sky-600 flex items-center justify-center">
             <Server className="w-4 h-4 text-white" />
           </div>
           <div className="flex items-center gap-2">
             <span className="font-bold text-lg text-slate-100 tracking-tight">RackOps</span>
-            <Chip size="sm" variant="flat" color="primary" className="text-[10px] h-4 px-1 font-mono">
-              v0.5.1
-            </Chip>
+            <span className="text-[11px] text-slate-500 font-mono">v0.5.1</span>
           </div>
         </NavbarBrand>
 
@@ -661,7 +659,7 @@ export default function App() {
               onPress={() => switchTab('topology')}
               className="text-xs shrink-0 px-2.5"
             >
-              机房拓扑透视
+              机房拓扑
             </Button>
           </NavbarItem>
           <NavbarItem isActive={activeTab === 'nettopo'} className="shrink-0">
@@ -803,9 +801,6 @@ export default function App() {
               >
                 <UserIcon className="w-3.5 h-3.5 text-sky-400" />
                 <span>{currentUser.display_name || currentUser.username}</span>
-                <Chip size="sm" variant="bordered" className="text-[10px] h-4 border-slate-600">
-                  {roleLabel(currentUser.role)}
-                </Chip>
               </Button>
             </DropdownTrigger>
             <DropdownMenu aria-label="User Actions" variant="flat">
@@ -815,7 +810,7 @@ export default function App() {
                 </p>
                 <p className="text-xs text-sky-400">
                   {roleLabel(currentUser.role)}
-                  {currentUser.department ? ` · ${currentUser.department}` : ''}
+                  {currentUser.department ? ` / ${currentUser.department}` : ''}
                 </p>
               </DropdownItem>
               <DropdownItem
@@ -980,11 +975,9 @@ export default function App() {
 
       <ConfirmDialog
         isOpen={tourEditConfirmOpen}
-        title="当前处于 2D 布局编辑模式"
-        message={
-          '您当前处于 2D 布局编辑状态，可能包含尚未保存的机排/机柜草稿。\n启动本次跨页气泡引导需要退出编辑模式或离开机房拓扑页。\n\n请选择放弃未保存草稿并开始引导，或取消返回先点击「保存修改」。'
-        }
-        confirmLabel="放弃草稿并开始引导"
+        title="放弃未保存的布局修改？"
+        message="启动引导将退出 2D 布局编辑，未保存的修改会丢失。如需保留，请先取消并点击「保存修改」。"
+        confirmLabel="放弃并继续"
         confirmColor="warning"
         onConfirm={() => {
           const targetId = pendingTourIdRef.current || FULL_WALKTHROUGH_TOUR_ID;

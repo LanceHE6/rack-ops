@@ -316,7 +316,7 @@ export function buildTopologySvgString(options: BuildTopologySvgOptions): string
   // 顶部标题与统计角标
   const statsSummary =
     `节点 ${computedStats.total_nodes} (设备 ${computedStats.device_nodes} / 外部 ${computedStats.external_nodes})` +
-    ` · 链路 ${computedStats.total_links} (正常 ${computedStats.up_links} / 预留 ${computedStats.reserved_links} / 故障 ${computedStats.fault_links})`;
+    `，链路 ${computedStats.total_links} (正常 ${computedStats.up_links} / 预留 ${computedStats.reserved_links} / 故障 ${computedStats.fault_links})`;
 
   parts.push(
     `<g id="topo-header">` +

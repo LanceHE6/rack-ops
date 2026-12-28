@@ -226,6 +226,8 @@ html[data-theme='light'] [class*='text-slate-600'] { color: #64748b !important; 
 html[data-theme='light'] [class*='border-slate-800'] { border-color: #dce3ee !important; }
 html[data-theme='light'] [class*='border-slate-700'] { border-color: #cbd5e1 !important; }
 html[data-theme='light'] [class*='border-slate-600'] { border-color: #cbd5e1 !important; }
+html[data-theme='light'] [class*='divide-slate-800'] > :not([hidden]) ~ :not([hidden]) { border-color: #dce3ee !important; }
+html[data-theme='light'] [class*='divide-slate-700'] > :not([hidden]) ~ :not([hidden]) { border-color: #cbd5e1 !important; }
 
 /* 2D 地板与机柜卡片：浅色下改为浅灰蓝，保留深色卡片作为“设备面板”对比 */
 html[data-theme='light'] .floor-surface {

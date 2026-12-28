@@ -12,14 +12,11 @@ import {
   RadioGroup,
   Select,
   SelectItem,
-  Chip,
 } from '@heroui/react';
 import {
   ArrowRightLeft,
   Cable,
-  CheckCircle2,
   AlertTriangle,
-  Sparkles,
   Server,
 } from 'lucide-react';
 import {
@@ -173,7 +170,7 @@ export function DeviceMoveModal({ isOpen, onClose, device, onMoved }: Props) {
     const curRack = curRow?.racks?.find((rk) => rk.id === device.rack_id);
     const rowLabel = device.row_name || curRow?.name || '';
     const rackLabel = device.rack_code || curRack?.code || `#${device.rack_id}`;
-    return `${rowLabel ? `${rowLabel} · ` : ''}${rackLabel} · ${formatURange(
+    return `${rowLabel ? `${rowLabel} / ` : ''}${rackLabel} / ${formatURange(
       device.start_u,
       device.u_height
     )}`;
@@ -311,7 +308,7 @@ export function DeviceMoveModal({ isOpen, onClose, device, onMoved }: Props) {
 
   const confirmSummary = useMemo(() => {
     if (!device || !targetRack) return '';
-    const toDesc = `${targetRowName ? `${targetRowName} · ` : ''}${targetRack.code} · ${formatURange(
+    const toDesc = `${targetRowName ? `${targetRowName} / ` : ''}${targetRack.code} / ${formatURange(
       targetStartU,
       uHeight
     )}`;
@@ -357,22 +354,13 @@ export function DeviceMoveModal({ isOpen, onClose, device, onMoved }: Props) {
       >
         <ModalContent>
           <ModalHeader className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-sky-500/15 border border-sky-500/30 flex items-center justify-center">
-                <ArrowRightLeft className="w-4 h-4 text-sky-400" />
-              </div>
-              <div>
-                <div className="text-base font-bold text-slate-100">
-                  迁移设备
-                </div>
-                <div className="text-xs text-slate-400 font-normal flex items-center gap-2">
-                  <span className="font-semibold text-slate-200">{device.name}</span>
-                  <span>·</span>
-                  <span>当前位置：{currentLocationText}</span>
-                  <Chip size="sm" variant="flat" className="h-4 text-[10px]">
-                    {uHeight}U
-                  </Chip>
-                </div>
+            <div className="flex items-center gap-2">
+              <ArrowRightLeft className="w-4 h-4 text-sky-400 shrink-0" />
+              <div className="flex items-baseline gap-2 flex-wrap">
+                <span className="text-base font-bold text-slate-100">迁移设备</span>
+                <span className="text-xs text-slate-400 font-normal">
+                  {device.name}（{currentLocationText}，{uHeight}U）
+                </span>
               </div>
             </div>
           </ModalHeader>
@@ -385,10 +373,10 @@ export function DeviceMoveModal({ isOpen, onClose, device, onMoved }: Props) {
               </div>
             )}
 
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
               {/* 左侧：目标位置与连线可选项 */}
               <div className="md:col-span-7 space-y-4">
-                <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5 space-y-3">
+                <div className="space-y-3">
                   <div className="text-xs font-semibold text-slate-300">
                     1. 目标位置
                   </div>
@@ -423,7 +411,7 @@ export function DeviceMoveModal({ isOpen, onClose, device, onMoved }: Props) {
                     >
                       {rowRacks.map((rk) => (
                         <SelectItem key={String(rk.id)} textValue={`${rk.code} ${rk.name}`}>
-                          {rk.code} · {rk.name} ({rk.used_u}/{rk.total_u}U)
+                          {rk.code} {rk.name} ({rk.used_u}/{rk.total_u}U)
                         </SelectItem>
                       ))}
                     </Select>
@@ -448,7 +436,6 @@ export function DeviceMoveModal({ isOpen, onClose, device, onMoved }: Props) {
                       variant="flat"
                       color="primary"
                       className="h-10 px-3 shrink-0 text-xs"
-                      startContent={<Sparkles className="w-3.5 h-3.5" />}
                       isDisabled={!targetRack || loadingRack}
                       onPress={() => {
                         const first = findFirstFreeStartU();
@@ -464,39 +451,17 @@ export function DeviceMoveModal({ isOpen, onClose, device, onMoved }: Props) {
                     </Button>
                   </div>
 
-                  {/* 空间校验状态条 */}
-                  {targetRack && (
-                    <div
-                      className={`px-3 py-2 rounded-lg border text-xs flex items-center gap-2 ${
-                        placementCheck.valid
-                          ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-                          : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
-                      }`}
-                    >
-                      {placementCheck.valid ? (
-                        <>
-                          <CheckCircle2 className="w-4 h-4 shrink-0" />
-                          <span>
-                            目标区间{' '}
-                            <strong className="font-mono">
-                              {targetRack.code} · {formatURange(targetStartU, uHeight)}
-                            </strong>{' '}
-                            可用
-                            {isCrossRack ? '（跨机柜迁移）' : isUnchanged ? '（位置未变化）' : '（同机柜调位）'}
-                          </span>
-                        </>
-                      ) : (
-                        <>
-                          <AlertTriangle className="w-4 h-4 shrink-0" />
-                          <span>{placementCheck.reason}</span>
-                        </>
-                      )}
+                  {/* 空间校验：仅冲突时提示 */}
+                  {targetRack && !placementCheck.valid && (
+                    <div className="px-3 py-2 rounded-lg border text-xs flex items-center gap-2 bg-rose-500/10 border-rose-500/30 text-rose-300">
+                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                      <span>{placementCheck.reason}</span>
                     </div>
                   )}
                 </div>
 
                 {/* 连线处理选项 */}
-                <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5 space-y-2.5">
+                <div className="pt-4 border-t border-slate-800 space-y-2.5">
                   <div className="flex items-center justify-between">
                     <div className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
                       <Cable className="w-3.5 h-3.5 text-sky-400" />
@@ -519,7 +484,7 @@ export function DeviceMoveModal({ isOpen, onClose, device, onMoved }: Props) {
                       <p className="text-xs text-slate-400">
                         同机柜调位默认保留全部 {linkStats.total} 条连线
                       </p>
-                      <div className="p-2.5 rounded-lg border border-slate-800 bg-slate-900/50">
+                      <div className="py-1">
                         <Checkbox
                           size="sm"
                           color="danger"
@@ -542,7 +507,7 @@ export function DeviceMoveModal({ isOpen, onClose, device, onMoved }: Props) {
                     <RadioGroup
                       value={linkAction}
                       onValueChange={(v) => setLinkAction(v as DeviceLinkAction)}
-                      classNames={{ wrapper: 'gap-2' }}
+                      classNames={{ wrapper: 'gap-1.5' }}
                     >
                       {(
                         [
@@ -577,14 +542,14 @@ export function DeviceMoveModal({ isOpen, onClose, device, onMoved }: Props) {
                           onClick={() => {
                             if (!opt.disabled) setLinkAction(opt.value);
                           }}
-                          className={`p-2.5 rounded-lg border text-xs transition-colors ${
+                          className={`px-2 py-1.5 rounded-md text-xs transition-colors ${
                             opt.disabled
-                              ? 'opacity-45 border-slate-800/60 bg-slate-900/20 cursor-not-allowed'
+                              ? 'opacity-45 cursor-not-allowed'
                               : linkAction === opt.value
                               ? opt.value === 'keep'
-                                ? 'border-sky-500/60 bg-sky-500/10 cursor-pointer'
-                                : 'border-amber-500/60 bg-amber-500/10 cursor-pointer'
-                              : 'border-slate-800 bg-slate-900/40 hover:bg-slate-900/80 cursor-pointer'
+                                ? 'bg-sky-500/10 cursor-pointer'
+                                : 'bg-amber-500/10 cursor-pointer'
+                              : 'hover:bg-slate-800/50 cursor-pointer'
                           }`}
                         >
                           <Radio
@@ -607,13 +572,13 @@ export function DeviceMoveModal({ isOpen, onClose, device, onMoved }: Props) {
               </div>
 
               {/* 右侧：目标机柜 U 位可视化预览（点击直接选槽） */}
-              <div className="md:col-span-5 flex flex-col rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+              <div className="md:col-span-5 flex flex-col md:border-l md:border-slate-800 md:pl-4">
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-xs font-semibold text-slate-300">
                     目标机柜 U 位
                   </span>
                   <span className="text-[11px] font-mono text-slate-400">
-                    {targetRack ? `${targetRack.code} · ${totalU}U` : '--'}
+                    {targetRack ? `${targetRack.code} / ${totalU}U` : '--'}
                   </span>
                 </div>
 

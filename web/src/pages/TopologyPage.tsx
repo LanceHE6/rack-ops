@@ -1,5 +1,5 @@
 import { useMemo, useState, useEffect, useCallback, useRef } from 'react';
-import { Button, Input, Tabs, Tab, Chip } from '@heroui/react';
+import { Button, Input, Tabs, Tab, Chip, Tooltip } from '@heroui/react';
 import {
   Search,
   Plus,
@@ -721,7 +721,7 @@ export function TopologyPage({
   const inletMax = inletTemps.length ? Math.max(...inletTemps) : null;
   const inletText =
     inletMin == null || inletMax == null
-      ? '暂无进风口温度数据'
+      ? '--'
       : inletMin === inletMax
       ? `${inletMin.toFixed(1)}°C`
       : `${inletMin.toFixed(1)}~${inletMax.toFixed(1)}°C`;
@@ -778,7 +778,7 @@ export function TopologyPage({
                 title={
                   <div className="flex items-center gap-1.5 px-1">
                     <Box className="w-3.5 h-3.5" />
-                    <span>3D 全景</span>
+                    <span>3D 视图</span>
                   </div>
                 }
               />
@@ -786,27 +786,16 @@ export function TopologyPage({
           </div>
 
           {viewMode === '3d' && (
-            <div className="flex items-center gap-2">
-              <Button
-                size="sm"
-                variant={showAllCables ? 'flat' : 'bordered'}
-                color={showAllCables ? 'primary' : 'default'}
-                className="text-xs"
-                startContent={<Cable className="w-3.5 h-3.5" />}
-                onPress={() => setShowAllCables((v) => !v)}
-              >
-                {showAllCables ? '全部跳线' : '仅设备跳线'}
-              </Button>
-              <span className="text-[11px] text-slate-500 hidden lg:inline">
-                {(() => {
-                  const internal = links.filter((l) => l.b_port_id != null).length;
-                  if (!internal) return '暂无库内跳线（外部端点不画线）';
-                  return showAllCables
-                    ? `共 ${internal} 条在画（上限 300）`
-                    : '默认不画线，右键点击设备显示它的连线';
-                })()}
-              </span>
-            </div>
+            <Button
+              size="sm"
+              variant={showAllCables ? 'flat' : 'bordered'}
+              color={showAllCables ? 'primary' : 'default'}
+              className="text-xs"
+              startContent={<Cable className="w-3.5 h-3.5" />}
+              onPress={() => setShowAllCables((v) => !v)}
+            >
+              {showAllCables ? '隐藏全部跳线' : '显示全部跳线'}
+            </Button>
           )}
 
           {inRoom2D && canTopologyWrite && !editMode && (
@@ -839,26 +828,30 @@ export function TopologyPage({
           {editMode && (
             <>
               <div data-tour="edit-undo-redo" className="inline-flex items-center gap-2.5">
-                <Button
-                  size="sm"
-                  variant="flat"
-                  className="text-xs text-slate-300 bg-slate-800"
-                  startContent={<Undo2 className="w-3.5 h-3.5" />}
-                  isDisabled={!canUndo}
-                  onPress={undoEdit}
-                >
-                  撤销
-                </Button>
-                <Button
-                  size="sm"
-                  variant="flat"
-                  className="text-xs text-slate-300 bg-slate-800"
-                  startContent={<Redo2 className="w-3.5 h-3.5" />}
-                  isDisabled={!canRedo}
-                  onPress={redoEdit}
-                >
-                  重做
-                </Button>
+                <Tooltip content="撤销 (Ctrl+Z)" size="sm">
+                  <Button
+                    size="sm"
+                    variant="flat"
+                    className="text-xs text-slate-300 bg-slate-800"
+                    startContent={<Undo2 className="w-3.5 h-3.5" />}
+                    isDisabled={!canUndo}
+                    onPress={undoEdit}
+                  >
+                    撤销
+                  </Button>
+                </Tooltip>
+                <Tooltip content="重做 (Ctrl+Y)" size="sm">
+                  <Button
+                    size="sm"
+                    variant="flat"
+                    className="text-xs text-slate-300 bg-slate-800"
+                    startContent={<Redo2 className="w-3.5 h-3.5" />}
+                    isDisabled={!canRedo}
+                    onPress={redoEdit}
+                  >
+                    重做
+                  </Button>
+                </Tooltip>
               </div>
               <div data-tour="edit-save-discard" className="inline-flex items-center gap-2.5">
                 <Button
@@ -882,7 +875,7 @@ export function TopologyPage({
                 </Button>
               </div>
               <Chip size="sm" variant="flat" color="warning" className="text-[11px]">
-                编辑中 · 未保存
+                未保存
               </Chip>
             </>
           )}
@@ -926,88 +919,74 @@ export function TopologyPage({
             classNames={{ inputWrapper: 'bg-slate-800 border-slate-700 text-xs' }}
           />
           {searchQuery && searchResults.length > 0 && (
-            <div className="absolute right-0 top-11 w-96 max-h-80 overflow-y-auto z-50 bg-slate-900 border border-slate-700 rounded-lg shadow-2xl p-2 space-y-1">
-              <div className="text-[11px] font-semibold text-slate-400 px-2 py-1">
-                 {viewMode === '3d'
-                  ? `匹配到 ${searchResults.length} 台设备（点击在 3D 机柜上高亮该设备块）：`
-                  : `匹配到 ${searchResults.length} 台设备（点击定位并打开机柜）：`}
+            <div className="absolute right-0 top-11 w-96 max-h-80 overflow-y-auto z-50 bg-slate-900 border border-slate-700 rounded-lg shadow-2xl">
+              <div className="text-[11px] font-medium text-slate-400 px-3 py-2 border-b border-slate-800">
+                共找到 {searchResults.length} 台设备
               </div>
-              {searchResults.map((d) => (
-                <div
-                  key={d.id}
-                  onClick={() => {
-                    setHighlightRackId(d.rack_id);
-                    setHighlightDeviceId(d.id);
-                    setSearchResults([]);
-                    if (viewMode === '3d') {
-                      // 3D 视图只高亮设备块，不跳转机柜视图
-                      showToast(`已在 3D 视图中高亮：${d.name}`);
+              <div className="divide-y divide-slate-800">
+                {searchResults.map((d) => (
+                  <div
+                    key={d.id}
+                    onClick={() => {
+                      setHighlightRackId(d.rack_id);
+                      setHighlightDeviceId(d.id);
+                      setSearchResults([]);
+                      if (viewMode === '3d') {
+                        showToast(`已在 3D 视图中高亮：${d.name}`);
+                        setSearchQuery('');
+                        return;
+                      }
+                      const matchedRow = rows.find((r) => r.racks?.some((rk) => rk.id === d.rack_id));
+                      const matchedRack = matchedRow?.racks?.find((rk) => rk.id === d.rack_id);
+                      if (matchedRack) openRack(matchedRack, d.id);
                       setSearchQuery('');
-                      return;
-                    }
-                    const matchedRow = rows.find((r) => r.racks?.some((rk) => rk.id === d.rack_id));
-                    const matchedRack = matchedRow?.racks?.find((rk) => rk.id === d.rack_id);
-                    if (matchedRack) openRack(matchedRack, d.id);
-                    setSearchQuery('');
-                  }}
-                  className="p-2 rounded bg-slate-800 rk-sel-hover border border-slate-700 hover:border-sky-500 cursor-pointer transition-colors"
-                >
-                  <div className="flex justify-between items-center">
-                    <span className="text-xs font-bold text-slate-100">{d.name}</span>
-                    <span className="text-[10px] font-mono text-sky-400">
-                      {d.row_name} - {d.rack_code} / U{d.start_u}~U{d.start_u + d.u_height - 1}
-                    </span>
+                    }}
+                    className="px-3 py-2 rk-sel-hover hover:bg-slate-800/80 cursor-pointer transition-colors"
+                  >
+                    <div className="flex justify-between items-center gap-2">
+                      <span className="text-xs font-medium text-slate-100 truncate">{d.name}</span>
+                      <span className="text-[10px] font-mono text-sky-400 shrink-0">
+                        {d.row_name} {d.rack_code} / U{d.start_u}~U{d.start_u + d.u_height - 1}
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-slate-400 mt-0.5 font-mono flex items-center gap-3">
+                      {d.mgmt_ip && <span>IP: {d.mgmt_ip}</span>}
+                      {d.vendor && <span>{d.vendor} {d.model}</span>}
+                      {d.owner && <span>使用人: {d.owner}</span>}
+                    </div>
                   </div>
-                  <div className="text-[10px] text-slate-400 mt-0.5 font-mono flex items-center gap-3">
-                    {d.mgmt_ip && <span>IP: {d.mgmt_ip}</span>}
-                    {d.vendor && <span>{d.vendor} {d.model}</span>}
-                    {d.owner && <span>使用人: {d.owner}</span>}
-                  </div>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
           )}
           {searchQuery && searchResults.length === 0 && (
-            <div className="absolute right-0 top-11 w-80 z-50 bg-slate-900 border border-slate-700 rounded-lg shadow-2xl px-3 py-2.5">
-              <div className="text-[11px] text-slate-300">未找到匹配的设备</div>
-              <div className="text-[10px] text-slate-500 mt-1">
-                可尝试设备名、管理 IP、BMC 地址、厂商型号、资产号、序列号、使用人或标签名
-              </div>
+            <div className="absolute right-0 top-11 w-80 z-50 bg-slate-900 border border-slate-700 rounded-lg shadow-2xl px-3 py-2.5 text-xs text-slate-400">
+              未找到匹配设备
             </div>
           )}
         </div>
       </div>
 
       {/* 统计条 */}
-      <div className="flex items-center gap-2 px-5 py-1.5 border-b border-slate-800/60 bg-slate-950/60 text-[11px]">
-        <Chip size="sm" variant="flat" className="bg-slate-800/80 text-slate-300 h-5 text-[11px]" startContent={<Layers className="w-3 h-3 ml-1 text-sky-400" />}>
-          {rows.length} 排 · {totalRacks} 机柜
-        </Chip>
-        <Chip size="sm" variant="flat" className="bg-slate-800/80 text-slate-300 h-5 text-[11px]" startContent={<Server className="w-3 h-3 ml-1 text-emerald-400" />}>
-          {devices.length} 台设备 · 在线率 {onlinePct}%
-        </Chip>
-        <Chip
-          size="sm"
-          variant="flat"
-          className="bg-slate-800/80 text-slate-300 h-5 text-[11px]"
-          startContent={<Thermometer className="w-3 h-3 ml-1 text-amber-400" />}
-        >
-          进风口温度 {inletText}
-        </Chip>
-        {alertCount > 0 && (
-          <Chip size="sm" variant="flat" color="warning" className="h-5 text-[11px]" startContent={<AlertTriangle className="w-3 h-3 ml-1" />}>
-            {alertCount} 条告警
-          </Chip>
-        )}
-        <span className="ml-auto text-slate-600 hidden md:inline">
-          {viewMode === '2d'
-            ? subView === 'room'
-              ? editMode
-                ? '拖动按整格吸附 · Ctrl+Z 撤销 · Ctrl+Y 重做 · 保存后生效'
-                : '点击机排标签进入机排视角 · 点击机柜查看设备'
-              : '点击机柜卡片或设备格子查看详情'
-            : '左键设备打开详情 · 右键设备显示接线 · 右键拖动平移'}
+      <div className="flex items-center gap-4 px-5 py-1.5 border-b border-slate-800/60 bg-slate-950/60 text-xs text-slate-400">
+        <span className="inline-flex items-center gap-1.5">
+          <Layers className="w-3.5 h-3.5 text-slate-500" />
+          <span>{rows.length} 排 {totalRacks} 机柜</span>
         </span>
+        <span className="inline-flex items-center gap-1.5">
+          <Server className="w-3.5 h-3.5 text-slate-500" />
+          <span>{devices.length} 台设备，在线率 {onlinePct}%</span>
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <Thermometer className="w-3.5 h-3.5 text-slate-500" />
+          <span>进风温度 {inletText}</span>
+        </span>
+        {alertCount > 0 && (
+          <span className="inline-flex items-center gap-1 text-amber-400 font-medium">
+            <AlertTriangle className="w-3.5 h-3.5" />
+            <span>{alertCount} 条告警</span>
+          </span>
+        )}
       </div>
 
       {/* 主视图 */}

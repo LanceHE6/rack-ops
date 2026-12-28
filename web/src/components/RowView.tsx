@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useTheme } from '../useTheme';
-import { Button, Chip } from '@heroui/react';
+import { Button } from '@heroui/react';
 import {
   ArrowLeft,
   Plus,
@@ -31,10 +31,10 @@ interface Props {
 }
 
 const TYPE_STYLE: Record<string, { bg: string; border: string; icon: typeof Server }> = {
-  server: { bg: 'linear-gradient(135deg, #0284c7 0%, #1d4ed8 100%)', border: 'rgba(125, 211, 252, 0.5)', icon: Server },
-  switch: { bg: 'linear-gradient(135deg, #059669 0%, #047857 100%)', border: 'rgba(110, 231, 183, 0.5)', icon: EthernetPort },
-  storage: { bg: 'linear-gradient(135deg, #d97706 0%, #b45309 100%)', border: 'rgba(252, 211, 77, 0.5)', icon: Database },
-  other: { bg: 'linear-gradient(135deg, #7c3aed 0%, #6d28d9 100%)', border: 'rgba(196, 181, 253, 0.5)', icon: Cpu },
+  server: { bg: '#0369a1', border: 'rgba(125, 211, 252, 0.45)', icon: Server },
+  switch: { bg: '#047857', border: 'rgba(110, 231, 183, 0.45)', icon: EthernetPort },
+  storage: { bg: '#b45309', border: 'rgba(252, 211, 77, 0.45)', icon: Database },
+  other: { bg: '#6d28d9', border: 'rgba(196, 181, 253, 0.45)', icon: Cpu },
 };
 
 function DeviceCell({ dev, onOpen }: { dev: Device; onOpen: (d: Device) => void }) {
@@ -59,18 +59,17 @@ function DeviceCell({ dev, onOpen }: { dev: Device; onOpen: (d: Device) => void 
         background: style.bg,
         borderColor: style.border,
         filter: offline ? 'saturate(0.35) brightness(0.75)' : undefined,
-        boxShadow: '0 2px 6px rgba(0,0,0,0.4)',
       }}
       onClick={(e) => {
         e.stopPropagation();
         onOpen(dev);
       }}
-      title={`${dev.name} · U${dev.start_u}~U${dev.start_u + dev.u_height - 1} · ${dev.vendor} ${dev.model}`}
+      title={`${dev.name} / U${dev.start_u}~U${dev.start_u + dev.u_height - 1} / ${dev.vendor} ${dev.model}`}
     >
       <div className="flex items-center h-full px-1.5 gap-1">
         <span
           className={`w-1.5 h-1.5 rounded-full shrink-0 ${critical ? 'led-critical' : ''}`}
-          style={{ background: ledColor, boxShadow: `0 0 5px ${ledColor}` }}
+          style={{ background: ledColor }}
         />
         {h >= 20 && <Icon className="w-3 h-3 text-white/80 shrink-0" />}
         <span className="text-[9px] font-semibold text-white truncate leading-none">{dev.name}</span>
@@ -130,10 +129,10 @@ function RackElevationCard({
     <div
       data-rack={rack.code}
       data-rack-id={rack.id}
-      className={`shrink-0 w-[248px] rounded-xl border bg-slate-900/80 overflow-hidden transition-all hover:-translate-y-1 cursor-pointer ${
+      className={`shrink-0 w-[248px] rounded-xl border bg-slate-900/80 overflow-hidden transition-all hover:-translate-y-0.5 cursor-pointer ${
         highlight
           ? 'border-sky-400 rack-highlight'
-          : alarmClass || 'border-slate-700/80 hover:border-sky-500/60 hover:shadow-xl hover:shadow-sky-950/50'
+          : alarmClass || 'border-slate-700/80 hover:border-sky-500/60'
       }`}
       onClick={() => onOpen(rack)}
     >
@@ -141,10 +140,10 @@ function RackElevationCard({
       <div
         className={`px-3 py-2.5 border-b ${
           isCritical
-            ? 'border-red-500/40 bg-gradient-to-r from-red-950/50 to-slate-900/40'
+            ? 'border-red-500/40 bg-red-950/40'
             : isWarning
-            ? 'border-amber-500/35 bg-gradient-to-r from-amber-950/40 to-slate-900/40'
-            : 'border-slate-800 bg-gradient-to-r from-slate-800/80 to-slate-900/40'
+            ? 'border-amber-500/35 bg-amber-950/35'
+            : 'border-slate-800 bg-slate-800/60'
         }`}
       >
         <div className="flex items-center justify-between">
@@ -199,7 +198,7 @@ function RackElevationCard({
         {/* 空闲格提示（底层） */}
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
           {devices.length === 0 && (
-            <span className="text-[10px] text-slate-600 italic">空机柜 · 点击添加设备</span>
+            <span className="text-[10px] text-slate-600">空机柜</span>
           )}
         </div>
         {devices.map((dev) => (
@@ -278,17 +277,15 @@ export function RowView({ row, userRole, canEditTopology, highlightRackId, onBac
             机房总览
           </Button>
           <span className="text-slate-600">/</span>
-          <h2 className="text-base font-bold text-slate-100 flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded bg-sky-500" />
+          <h2 className="text-base font-bold text-slate-100">
             {row.name}
-            <span className="text-xs font-normal text-slate-500">机排视角 · 设备按真实 U 位显示</span>
           </h2>
         </div>
-        <div className="flex items-center gap-2">
-          <Chip size="sm" variant="flat" className="text-[11px] bg-slate-800 text-slate-300">{racks.length} 个机柜</Chip>
-          <Chip size="sm" variant="flat" className="text-[11px] bg-slate-800 text-slate-300">{allDevices.length} 台设备</Chip>
+        <div className="flex items-center gap-3">
+          <span className="text-xs text-slate-400">{racks.length} 个机柜</span>
+          <span className="text-xs text-slate-400">{allDevices.length} 台设备</span>
           {alerts > 0 && (
-            <Chip size="sm" variant="flat" color="warning" className="text-[11px]">{alerts} 条告警</Chip>
+            <span className="text-xs font-medium text-amber-400">{alerts} 条告警</span>
           )}
           {canEdit && (
             <Button size="sm" color="primary" variant="flat" className="text-xs" startContent={<Plus className="w-3.5 h-3.5" />} onPress={addRack}>

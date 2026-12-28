@@ -2177,7 +2177,7 @@ export function Room3DView({
       rig.grp.position.copy(anchor.mouth).addScaledVector(anchor.n, 0.009);
       rig.ringMesh.position.set(0, 0, 0);
       rig.ringMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), anchor.n);
-      const tex = epTagTexture(`${rig.roleLabel} · ${portName}`, rig.hexCss);
+      const tex = epTagTexture(`${rig.roleLabel}: ${portName}`, rig.hexCss);
       if (tex) {
         rig.spriteMat.map = tex;
         rig.spriteMat.needsUpdate = true;
@@ -2559,16 +2559,10 @@ export function Room3DView({
       <div ref={containerRef} className="w-full h-full" />
       <svg ref={leaderSvgRef} className="absolute inset-0 w-full h-full pointer-events-none z-20" />
 
-      <div className="absolute top-4 left-4 pointer-events-none flex items-center gap-2">
-        <span className="font-mono text-xs font-bold px-2.5 py-1 rounded bg-slate-900/90 border border-slate-700 text-sky-400">
-          机房 3D 全景
-        </span>
-      </div>
-
       <div className="absolute bottom-4 right-4 pointer-events-none z-10">
         <div className="text-[11px] leading-relaxed text-slate-300 bg-slate-900/85 backdrop-blur px-3 py-1.5 rounded-lg border border-slate-800 shadow-lg text-right">
-          <div>左键设备/端口 = 详情 · 左键线缆 = 聚焦 · 右键设备 = 接线</div>
-          <div>右键拖动 / WASD / 方向键 = 移动视角 · 滚轮 = 缩放</div>
+          <div>左键设备/端口详情 / 左键线缆聚焦 / 右键设备接线</div>
+          <div>右键拖动 / WASD / 方向键移动视角 / 滚轮缩放</div>
         </div>
       </div>
 
@@ -2622,7 +2616,7 @@ export function Room3DView({
             <span key={label} className="flex items-center gap-1">
               <span
                 className="w-1.5 h-1.5 rounded-full"
-                style={{ background: hexColor(c), boxShadow: `0 0 5px ${hexColor(c)}` }}
+                style={{ background: hexColor(c) }}
               />
               {label}
             </span>
@@ -2638,7 +2632,7 @@ export function Room3DView({
             ['故障', '#ef4444'],
           ] as const).map(([label, c]) => (
             <span key={label} className="flex items-center gap-1">
-              <span className="w-3 h-[2px] rounded" style={{ background: c, boxShadow: `0 0 4px ${c}` }} />
+              <span className="w-3 h-[2px] rounded" style={{ background: c }} />
               {label}
             </span>
           ))}
@@ -2651,23 +2645,29 @@ export function Room3DView({
           style={{ left: hoveredPort.x + 14, top: hoveredPort.y + 14 }}
         >
           <div className="text-[11px] font-mono text-emerald-300 leading-snug">
-            {hoveredPort.port.device_name} · {hoveredPort.port.name}
+            {hoveredPort.port.device_name}:{hoveredPort.port.name}
           </div>
-          <div className="text-[10px] text-slate-400 mt-0.5">
-            {({ rj45: 'RJ45', sfp: 'SFP', sfp_plus: 'SFP+', sfp28: 'SFP28', qsfp: 'QSFP', qsfp28: 'QSFP28', lc: 'LC' } as Record<string, string>)[hoveredPort.port.kind] || hoveredPort.port.kind.toUpperCase()}
-            {hoveredPort.port.speed_mbps ? ` · ${hoveredPort.port.speed_mbps >= 1000 ? `${hoveredPort.port.speed_mbps / 1000}G` : `${hoveredPort.port.speed_mbps}M`}` : ''}
-            {hoveredPort.port.media === 'fiber' ? ' · 光口' : ' · 电口'}
-            {(() => {
-              const lk = (cables || []).find(
-                (l) => l.a_port_id === hoveredPort.port.id || l.b_port_id === hoveredPort.port.id
-              );
-              if (lk) {
-                if (lk.status === 'reserved') return ' · 预留';
-                if (lk.b_port_id == null) return ` · 已连线（${lk.b_external || '外部端点'}）`;
-                return ' · 已连线';
-              }
-              return hoveredPort.port.link_status === 'up' ? ' · 已连线' : ' · 空闲';
-            })()}
+          <div className="flex items-center gap-2 text-[10px] text-slate-400 mt-0.5">
+            <span>
+              {({ rj45: 'RJ45', sfp: 'SFP', sfp_plus: 'SFP+', sfp28: 'SFP28', qsfp: 'QSFP', qsfp28: 'QSFP28', lc: 'LC' } as Record<string, string>)[hoveredPort.port.kind] || hoveredPort.port.kind.toUpperCase()}
+            </span>
+            {hoveredPort.port.speed_mbps ? (
+              <span>{hoveredPort.port.speed_mbps >= 1000 ? `${hoveredPort.port.speed_mbps / 1000}G` : `${hoveredPort.port.speed_mbps}M`}</span>
+            ) : null}
+            <span>{hoveredPort.port.media === 'fiber' ? '光口' : '电口'}</span>
+            <span>
+              {(() => {
+                const lk = (cables || []).find(
+                  (l) => l.a_port_id === hoveredPort.port.id || l.b_port_id === hoveredPort.port.id
+                );
+                if (lk) {
+                  if (lk.status === 'reserved') return '预留';
+                  if (lk.b_port_id == null) return `已连线（${lk.b_external || '外部端点'}）`;
+                  return '已连线';
+                }
+                return hoveredPort.port.link_status === 'up' ? '已连线' : '空闲';
+              })()}
+            </span>
           </div>
         </div>
       )}
@@ -2678,20 +2678,20 @@ export function Room3DView({
           style={{ left: hoveredCable.x + 14, top: hoveredCable.y + 14 }}
         >
           <div className="text-[11px] font-mono text-sky-300 leading-snug">
-            {hoveredCable.link.a_device_name} · {hoveredCable.link.a_port_name}
+            {hoveredCable.link.a_device_name}:{hoveredCable.link.a_port_name}
             <span className="text-slate-500"> ↔ </span>
             {hoveredCable.link.b_port_id != null
-              ? `${hoveredCable.link.b_device_name} · ${hoveredCable.link.b_port_name}`
-              : `外部端点 · ${hoveredCable.link.b_external || '未命名'}`}
+              ? `${hoveredCable.link.b_device_name}:${hoveredCable.link.b_port_name}`
+              : `外部端点: ${hoveredCable.link.b_external || '未命名'}`}
           </div>
-          <div className="text-[10px] text-slate-400 mt-0.5">
-            {hoveredCable.link.cable_kind.toUpperCase()}
-            {hoveredCable.link.cable_label ? ` · ${hoveredCable.link.cable_label}` : ''}
-            {hoveredCable.link.length_m ? ` · ${hoveredCable.link.length_m}m` : ''}
-            {hoveredCable.link.a_rack_code && hoveredCable.link.b_rack_code
-              ? ` · ${hoveredCable.link.a_rack_code}柜 → ${hoveredCable.link.b_rack_code}柜`
-              : ''}
-            {hoveredCable.link.status === 'reserved' ? ' · 预留' : ''}
+          <div className="flex items-center gap-2 flex-wrap text-[10px] text-slate-400 mt-0.5">
+            <span>{hoveredCable.link.cable_kind.toUpperCase()}</span>
+            {hoveredCable.link.cable_label && <span>{hoveredCable.link.cable_label}</span>}
+            {hoveredCable.link.length_m ? <span>{hoveredCable.link.length_m}m</span> : null}
+            {hoveredCable.link.a_rack_code && hoveredCable.link.b_rack_code && (
+              <span>{hoveredCable.link.a_rack_code}柜 → {hoveredCable.link.b_rack_code}柜</span>
+            )}
+            {hoveredCable.link.status === 'reserved' && <span>预留</span>}
           </div>
         </div>
       )}
@@ -2704,7 +2704,7 @@ export function Room3DView({
           }}
           data-device-id={pd.device.id}
           data-panel-kind={pd.kind}
-          className="absolute z-30 pointer-events-none w-64 p-2.5 rounded-lg bg-slate-900 border-2 border-sky-500/60 shadow-[0_12px_32px_rgba(2,132,199,0.35)]"
+          className="absolute z-30 pointer-events-none w-64 p-2.5 rounded-lg bg-slate-900 border border-sky-500/60 shadow-xl"
           style={{ left: 0, top: 0, opacity: 0, transition: 'opacity 100ms linear' }}
         >
           {pd.kind === 'highlight' && (
@@ -2727,35 +2727,37 @@ export function Room3DView({
               }}
             />
           </div>
-          <div className="text-[10px] text-sky-300 font-mono mt-1">
-            {pd.rackCode} / U{pd.device.start_u}
-            {pd.device.u_height > 1
-              ? `~U${pd.device.start_u + pd.device.u_height - 1}`
-              : ''}
-            {pd.device.type === 'server'
-              ? ' · 服务器'
-              : pd.device.type === 'switch'
-              ? ' · 交换机'
-              : pd.device.type === 'storage'
-              ? ' · 存储'
-              : ' · 其他'}
+          <div className="flex items-center gap-2 text-[10px] text-sky-300 font-mono mt-1">
+            <span>
+              {pd.rackCode} / U{pd.device.start_u}
+              {pd.device.u_height > 1
+                ? `~U${pd.device.start_u + pd.device.u_height - 1}`
+                : ''}
+            </span>
+            <span className="text-slate-400 font-sans">
+              {pd.device.type === 'server'
+                ? '服务器'
+                : pd.device.type === 'switch'
+                ? '交换机'
+                : pd.device.type === 'storage'
+                ? '存储'
+                : '其他'}
+            </span>
           </div>
           <div className="text-[10px] text-slate-400 mt-1 truncate">
             {[pd.device.vendor, pd.device.model].filter(Boolean).join(' ') || '厂商/型号未录入'}
           </div>
           {(pd.device.mgmt_ip || pd.device.sp_b_ip || pd.device.bmc_ip) && (
-            <div className="text-[10px] text-slate-400 font-mono mt-0.5">
+            <div className="flex items-center gap-2 flex-wrap text-[10px] text-slate-400 font-mono mt-0.5">
               {pd.device.type === 'storage' ? (
                 <>
-                  {pd.device.mgmt_ip ? `SP-1 ${pd.device.mgmt_ip}` : ''}
-                  {pd.device.mgmt_ip && pd.device.sp_b_ip ? ' · ' : ''}
-                  {pd.device.sp_b_ip ? `SP-2 ${pd.device.sp_b_ip}` : ''}
+                  {pd.device.mgmt_ip && <span>SP-1 {pd.device.mgmt_ip}</span>}
+                  {pd.device.sp_b_ip && <span>SP-2 {pd.device.sp_b_ip}</span>}
                 </>
               ) : (
                 <>
-                  {pd.device.mgmt_ip ? `管理 ${pd.device.mgmt_ip}` : ''}
-                  {pd.device.mgmt_ip && pd.device.bmc_ip ? ' · ' : ''}
-                  {pd.device.bmc_ip ? `BMC ${pd.device.bmc_ip}` : ''}
+                  {pd.device.mgmt_ip && <span>管理 {pd.device.mgmt_ip}</span>}
+                  {pd.device.bmc_ip && <span>BMC {pd.device.bmc_ip}</span>}
                 </>
               )}
             </div>
@@ -2818,7 +2820,7 @@ export function Room3DView({
                 </span>
                 <span className="text-slate-300 font-mono shrink-0">
                   {PORT_KIND_TEXT[pd.portInfo.portKind] || pd.portInfo.portKind}
-                  {formatSpeed(pd.portInfo.speedMbps) ? ` · ${formatSpeed(pd.portInfo.speedMbps)}` : ''}
+                  {formatSpeed(pd.portInfo.speedMbps) ? ` ${formatSpeed(pd.portInfo.speedMbps)}` : ''}
                 </span>
               </div>
               <div className="text-slate-300 flex items-center gap-1.5 flex-wrap">

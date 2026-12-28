@@ -52,7 +52,7 @@ function formatLinkShortLabel(link: NetworkTopologyLink): string {
   const ports = link.b_port_name
     ? `${link.a_port_name || '?'}↔${link.b_port_name}`
     : link.a_port_name || '';
-  return [ports, speedTag, link.cable_label].filter(Boolean).join(' · ');
+  return [ports, speedTag, link.cable_label].filter(Boolean).join(' ');
 }
 
 function computeLinkStrokeWidth(link: NetworkTopologyLink): number {
@@ -570,7 +570,7 @@ function computeCompactRackLayout(
       b = {
         id,
         title: rackCode,
-        subtitle: n.rack_name && n.rack_name !== rackCode ? `${rowName} · ${n.rack_name}` : rowName,
+        subtitle: n.rack_name && n.rack_name !== rackCode ? `${rowName} / ${n.rack_name}` : rowName,
         kind: 'rack',
         rowName,
         rackCode,

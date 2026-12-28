@@ -56,7 +56,7 @@ function makeThreeColumn2ULayout(id: string, label: string): ServerRearLayout {
   return {
     id,
     label,
-    description: '三等分 2U 背板 · 左 3 PCIe+USB/BMC网口 · 中 4 PCIe · 右上 2×2 系统盘 / 右下双电源',
+    description: '三等分 2U 背板，左 3 PCIe+USB/BMC网口，中 4 PCIe，右上 2×2 系统盘 / 右下双电源',
     psus: [
       { id: 'PSU1', label: 'PSU 1', x: 0.248, y: -0.235, w: 0.142, h: 0.42 },
       { id: 'PSU2', label: 'PSU 2', x: 0.402, y: -0.235, w: 0.142, h: 0.42 },
@@ -174,7 +174,7 @@ function makeMacroSanMs2500G216ALayout(): ServerRearLayout {
   return {
     id: 'macrosan_ms2500g2_16a',
     label: '宏杉 MS2500G2-16A (4U SAN)',
-    description: '4U 双控对称 SAN · 左/右对角电源 · 中间双横向 BBU/风扇抽屉 · 每控 6电口+2光口+MGMT+SAS+扩展槽',
+    description: '4U 双控对称 SAN，左/右对角电源，中间双横向 BBU/风扇抽屉，每控 6电口+2光口+MGMT+SAS+扩展槽',
     deviceType: 'storage',
     psus: [
       { id: 'PSU1', label: '左上电源 PSU 1', x: -0.422, y: 0.235, w: 0.104, h: 0.445, variant: 'psu_grid_bottom' },
@@ -204,7 +204,7 @@ function makeMacroSanMs5520G3Layout(): ServerRearLayout {
   return {
     id: 'macrosan_ms5520g3',
     label: '宏杉 MS5520G3 (2U SAN)',
-    description: '2U 双控对称 SAN · 两侧立式电源+竖向风扇 · 中间上下双控各 3×4 口扩展槽 + MGMT',
+    description: '2U 双控对称 SAN，两侧立式电源+竖向风扇，中间上下双控各 3×4 口扩展槽 + MGMT',
     deviceType: 'storage',
     psus: [
       { id: 'PSU1', label: '左电源 PSU 1', x: -0.425, y: 0.0, w: 0.095, h: 0.92, variant: 'psu_fan_top' },
@@ -234,7 +234,7 @@ function makeMacroSanMs2500G212ELayout(): ServerRearLayout {
   return {
     id: 'macrosan_ms2500g2_12e',
     label: '宏杉 MS2500G2-12E (2U SAN)',
-    description: '2U 双控对称 SAN · 两侧电网电源+宽幅蜂窝风扇 · 中间上下双控各 1扩展槽+SAS+双电口+2光口',
+    description: '2U 双控对称 SAN，两侧电网电源+宽幅蜂窝风扇，中间上下双控各 1扩展槽+SAS+双电口+2光口',
     deviceType: 'storage',
     psus: [
       { id: 'PSU1', label: '左电源 PSU 1', x: -0.422, y: 0.0, w: 0.10, h: 0.92, variant: 'psu_grid_top' },
@@ -255,12 +255,12 @@ export const STORAGE_REAR_LAYOUTS: Record<string, ServerRearLayout> = {
   macrosan_ms5520g2: makeMacroSanMs5520G2Layout(
     'macrosan_ms5520g2',
     '宏杉 MS5520G2 (4U SAN)',
-    '4U 双控对称 SAN · 对角风扇电源 · 双 BBU 抽屉 · 每控 3×IO槽 + 2电口/MGMT + SAS + 2光口'
+    '4U 双控对称 SAN，对角风扇电源，双 BBU 抽屉，每控 3×IO槽 + 2电口/MGMT + SAS + 2光口'
   ),
   macrosan_msbk55d: makeMacroSanMs5520G2Layout(
     'macrosan_msbk55d',
     '宏杉 MSBK55D (4U 备份 SAN)',
-    '4U 双控对称备份一体机 · 与 MS5520G2 同构（空扩展槽位以黑色挡板展示）'
+    '4U 双控对称备份一体机，与 MS5520G2 同构（空扩展槽位以黑色挡板展示）'
   ),
   macrosan_ms5520g3: makeMacroSanMs5520G3Layout(),
   macrosan_ms2500g2_12e: makeMacroSanMs2500G212ELayout(),

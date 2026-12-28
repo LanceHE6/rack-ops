@@ -388,8 +388,8 @@ export function DeviceModal({
         .sort((a, b) => a.col_index - b.col_index || a.id - b.id)
         .map((rk) => ({
           id: rk.id,
-          label: `${row.name} · ${rk.code}（${rk.name}，${rk.used_u}/${rk.total_u}U）`,
-          shortLabel: `${row.name} · ${rk.code}`,
+          label: `${row.name} / ${rk.code}（${rk.name}，${rk.used_u}/${rk.total_u}U）`,
+          shortLabel: `${row.name} / ${rk.code}`,
         }))
     );
 
@@ -512,14 +512,9 @@ export function DeviceModal({
     >
       <ModalContent>
         <ModalHeader>
-          <div className="flex flex-col">
-            <span className="text-lg font-bold">
-              {editingDevice ? `编辑设备: ${editingDevice.name}` : `在 ${rackCode} 机柜新增设备`}
-            </span>
-            <span className="text-xs text-slate-400 font-normal">
-              机柜空间: 总 {totalU}U 位
-            </span>
-          </div>
+          <span className="text-lg font-bold">
+            {editingDevice ? `编辑设备: ${editingDevice.name}` : `在 ${rackCode} 机柜新增设备`}
+          </span>
         </ModalHeader>
         <ModalBody className="py-4">
           {error && (
@@ -551,10 +546,10 @@ export function DeviceModal({
                   onChange={(e) => handleTypeChange(e.target.value)}
                   classNames={{ trigger: 'bg-slate-800 border-slate-700' }}
                 >
-                  <SelectItem key="server">服务器 (Server)</SelectItem>
-                  <SelectItem key="switch">交换机 (Switch)</SelectItem>
-                  <SelectItem key="storage">存储设备 (Storage)</SelectItem>
-                  <SelectItem key="other">其他网络/辅助设备</SelectItem>
+                  <SelectItem key="server">服务器</SelectItem>
+                  <SelectItem key="switch">交换机</SelectItem>
+                  <SelectItem key="storage">存储设备</SelectItem>
+                  <SelectItem key="other">其他设备</SelectItem>
                 </Select>
 
                 <Autocomplete
@@ -576,7 +571,7 @@ export function DeviceModal({
 
                 <div className="col-span-2">
                   <Autocomplete
-                    label="型号 (Model)"
+                    label="型号"
                     size="sm"
                     allowsCustomValue
                     items={modelOptions}
@@ -599,7 +594,7 @@ export function DeviceModal({
                     <div className="col-span-2">
                       <Select
                         disableAnimation
-                        label="3D 背面版型模板（物理卡槽布局）"
+                        label="3D 背面版型模板"
                         size="sm"
                         selectedKeys={[
                           layoutOpts.some((o) => o.id === rearLayout) ? rearLayout : '__auto__',
@@ -634,7 +629,7 @@ export function DeviceModal({
                       <div className="flex items-end gap-2">
                         <Select
                           disableAnimation
-                          label="所属机柜（支持跨机柜迁移）"
+                          label="所属机柜"
                           size="sm"
                           selectedKeys={selectedRackId ? [String(selectedRackId)] : []}
                           onChange={(e) => {
@@ -723,7 +718,7 @@ export function DeviceModal({
                 />
 
                 <Input
-                  label="主机名 (Hostname)"
+                  label="主机名"
                   size="sm"
                   value={hostname}
                   onChange={(e) => setHostname(e.target.value)}
@@ -731,7 +726,7 @@ export function DeviceModal({
                 />
 
                 <Input
-                  label="资产编号 (Asset Tag)"
+                  label="资产编号"
                   size="sm"
                   value={assetTag}
                   onChange={(e) => setAssetTag(e.target.value)}
@@ -739,7 +734,7 @@ export function DeviceModal({
                 />
 
                 <Input
-                  label="序列号 (SN)"
+                  label="序列号"
                   size="sm"
                   value={serialNumber}
                   onChange={(e) => setSerialNumber(e.target.value)}
@@ -747,7 +742,7 @@ export function DeviceModal({
                 />
 
                 <Input
-                  label="使用人 (Owner)"
+                  label="使用人"
                   size="sm"
                   value={owner}
                   onChange={(e) => setOwner(e.target.value)}
@@ -758,11 +753,11 @@ export function DeviceModal({
               <div className="mt-3">
                 <span className="text-xs text-slate-400 mb-1.5 flex items-center gap-1.5">
                   <TagIcon className="w-3.5 h-3.5 text-sky-400" />
-                  设备标签（可多选，在标签管理中维护）
+                  设备标签
                 </span>
                 {availableTags.length === 0 ? (
-                  <div className="text-[11px] text-slate-500 px-2 py-1.5 rounded border border-dashed border-slate-700">
-                    暂无可用标签，可先到「标签管理」新建
+                  <div className="text-[11px] text-slate-500">
+                    暂无可用标签
                   </div>
                 ) : (
                   <div className="flex flex-wrap gap-1.5">
@@ -790,7 +785,7 @@ export function DeviceModal({
 
               <div className="mt-3">
                 <Textarea
-                  label="备注信息"
+                  label="备注"
                   size="sm"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
@@ -803,9 +798,9 @@ export function DeviceModal({
 
             <Tab key="network" title={type === 'storage' ? '双控 SP 网络与管理配置' : '网络与带外管理配置'}>
               <div data-tour="device-modal-network" className="space-y-4 mt-3">
-                <div className="p-3 rounded-lg border border-slate-800 bg-slate-950/50">
-                  <div className="flex items-center justify-between gap-2 mb-2">
-                    <span className="text-xs font-semibold text-sky-400">
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-2.5">
+                    <span className="text-xs font-semibold text-slate-200">
                       {type === 'storage'
                         ? 'SP-1（控制器 1）管理 IP 与终端通道'
                         : '业务 / 管理口 SSH 通道'}
@@ -937,9 +932,9 @@ export function DeviceModal({
                 </div>
 
                 {type === 'storage' && (
-                  <div className="p-3 rounded-lg border border-amber-500/30 bg-slate-950/50">
-                    <div className="flex items-center justify-between gap-2 mb-2">
-                      <span className="text-xs font-semibold text-amber-400">
+                  <div className="pt-4 border-t border-slate-800">
+                    <div className="flex items-center justify-between gap-2 mb-2.5">
+                      <span className="text-xs font-semibold text-slate-200">
                         SP-2（控制器 2）管理 IP 与终端通道
                       </span>
                       <div className="flex items-center gap-2">
@@ -1051,9 +1046,6 @@ export function DeviceModal({
                         </>
                       )}
                     </div>
-                    <p className="text-[11px] text-slate-500 mt-2">
-                      提示：SAN 存储同步网卡/MAC 时会自动同时连接 SP-1 与 SP-2，采集并区分两组控制器网口。
-                    </p>
                     {verifyResults.sp2 && (
                       <div
                         className={`mt-2 flex items-center gap-1.5 px-2.5 py-1.5 rounded border text-[11px] ${
@@ -1079,9 +1071,9 @@ export function DeviceModal({
                 )}
 
                 {type !== 'storage' && (
-                  <div className="p-3 rounded-lg border border-slate-800 bg-slate-950/50">
-                    <div className="flex items-center justify-between gap-2 mb-2">
-                      <span className="text-xs font-semibold text-amber-400">
+                  <div className="pt-4 border-t border-slate-800">
+                    <div className="flex items-center justify-between gap-2 mb-2.5">
+                      <span className="text-xs font-semibold text-slate-200">
                         BMC / IPMI 带外管理通道
                       </span>
                       <Button

@@ -56,7 +56,7 @@ export function RackEditModal({ isOpen, rack, onClose, onSaved, showToast }: Pro
     <Modal isOpen={isOpen} onClose={onClose} size="md" placement="center">
       <ModalContent className="bg-slate-900 border border-slate-700 text-slate-100">
         <ModalHeader className="text-sm font-semibold">
-          编辑机柜 {rack ? `${rack.code} · ${rack.name}` : ''}
+          编辑机柜 {rack ? `${rack.code} (${rack.name})` : ''}
         </ModalHeader>
         <ModalBody className="gap-3">
           <Input
@@ -72,7 +72,7 @@ export function RackEditModal({ isOpen, rack, onClose, onSaved, showToast }: Pro
             type="number"
             value={String(totalU)}
             onValueChange={(v) => setTotalU(Number(v) || 0)}
-            description="改小不能小于已占用到的最大 U 位"
+            description="不得小于当前已占用的最高 U 位"
             classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
           />
           <Textarea

@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
   Checkbox,
-  Chip,
   Input,
   Popover,
   PopoverContent,
@@ -43,7 +42,6 @@ import {
   PAGE_SHELL_CLASS,
   PAGE_TOOLBAR_CLASS,
   TOOLBAR_ACTION_BTN_CLASS,
-  TOOLBAR_CHIP_CLASS,
   TOOLBAR_INPUT_CLASSNAMES,
   TOOLBAR_REFRESH_BTN_CLASS,
   TOOLBAR_SELECT_CLASSNAMES,
@@ -63,13 +61,6 @@ const TYPE_LABEL: Record<DeviceType, string> = {
   switch: '交换机',
   storage: '存储',
   other: '其他',
-};
-
-const TYPE_COLOR: Record<DeviceType, 'primary' | 'success' | 'warning' | 'secondary'> = {
-  server: 'primary',
-  switch: 'success',
-  storage: 'warning',
-  other: 'secondary',
 };
 
 const ONLINE_LABEL: Record<string, string> = {
@@ -380,22 +371,16 @@ export function DevicesPage({
     <div className={PAGE_SHELL_CLASS}>
       {/* 顶部工具栏与筛选 */}
       <div className={PAGE_TOOLBAR_CLASS}>
-        <Chip
-          size="sm"
-          variant="flat"
-          className={TOOLBAR_CHIP_CLASS}
-          startContent={<Server className="w-3 h-3 ml-1 text-sky-400" />}
-        >
-          共 {filtered.length} 台设备
-        </Chip>
-        <Chip size="sm" variant="flat" color="success" className="h-7 text-[11px]">
-          在线 {onlineCount}
-        </Chip>
-        {alertCount > 0 && (
-          <Chip size="sm" variant="flat" color="warning" className="h-7 text-[11px]">
-            告警 {alertCount}
-          </Chip>
-        )}
+        <div className="inline-flex items-center gap-3 text-xs text-slate-400">
+          <span className="inline-flex items-center gap-1.5">
+            <Server className="w-3.5 h-3.5 text-slate-500" />
+            <span>共 {filtered.length} 台</span>
+          </span>
+          <span>在线 {onlineCount}</span>
+          {alertCount > 0 && (
+            <span className="text-amber-400 font-medium">告警 {alertCount}</span>
+          )}
+        </div>
 
         <div data-tour="devices-filters" className="flex flex-wrap items-center gap-2">
           <Input
@@ -484,10 +469,7 @@ export function DevicesPage({
             <PopoverContent className="bg-slate-900 border border-slate-700 text-slate-100 p-3 w-72">
               <div className="w-full space-y-2.5">
                 <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                  <div>
-                    <div className="text-xs font-semibold text-slate-200">自定义表格字段</div>
-                    <div className="text-[11px] text-slate-400">勾选显隐，拖拽或点箭头调整列顺序</div>
-                  </div>
+                  <div className="text-xs font-semibold text-slate-200">自定义表格字段</div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
@@ -627,7 +609,7 @@ export function DevicesPage({
             onPress={exportXlsx}
             isDisabled={filtered.length === 0}
           >
-            导出 Excel (.xlsx)
+            导出 Excel
           </Button>
         </div>
       </div>
@@ -674,15 +656,15 @@ export function DevicesPage({
                   <div className="whitespace-nowrap text-slate-300">
                     <div>{d.row_name || '—'}</div>
                     <div className="text-[11px] font-mono text-sky-400">
-                      {d.rack_code ? `${d.rack_code} 柜` : `机柜#${d.rack_id}`} · {formatURange(d.start_u, d.u_height)}
+                      {d.rack_code ? `${d.rack_code} 柜` : `机柜#${d.rack_id}`} {formatURange(d.start_u, d.u_height)}
                     </div>
                   </div>
                 );
               case 'type':
                 return (
-                  <Chip size="sm" variant="flat" color={TYPE_COLOR[d.type] || 'default'} className="h-5 text-[11px]">
+                  <span className="text-slate-300 whitespace-nowrap">
                     {TYPE_LABEL[d.type] || d.type}
-                  </Chip>
+                  </span>
                 );
               case 'status':
                 return (
@@ -839,8 +821,8 @@ export function DevicesPage({
                   >
                     <Button
                       size="sm"
-                      variant="flat"
-                      className="h-6 px-2 min-w-0 text-[11px] bg-slate-800 text-slate-200"
+                      variant="light"
+                      className="h-6 px-2 min-w-0 text-[11px] text-slate-300 hover:text-slate-100"
                       startContent={<ExternalLink className="w-3 h-3" />}
                       onPress={() => onLocateDevice(d.id, d.rack_id, 'drawer')}
                     >
@@ -849,9 +831,8 @@ export function DevicesPage({
                     {(currentUser ? hasPermission(currentUser, 'device:write') : role === 'admin') && (
                       <Button
                         size="sm"
-                        variant="flat"
-                        color="secondary"
-                        className="h-6 px-2 min-w-0 text-[11px]"
+                        variant="light"
+                        className="h-6 px-2 min-w-0 text-[11px] text-slate-300 hover:text-sky-300"
                         startContent={<ArrowRightLeft className="w-3 h-3" />}
                         onPress={() => setMoveTarget(d)}
                       >
@@ -860,9 +841,8 @@ export function DevicesPage({
                     )}
                     <Button
                       size="sm"
-                      variant="flat"
-                      color="primary"
-                      className="h-6 px-2 min-w-0 text-[11px]"
+                      variant="light"
+                      className="h-6 px-2 min-w-0 text-[11px] text-sky-400 hover:text-sky-300"
                       startContent={<Box className="w-3 h-3" />}
                       onPress={() => onLocateDevice(d.id, d.rack_id, '3d')}
                     >

@@ -14,15 +14,15 @@ import {
 } from '@heroui/react';
 import { ResizableTable } from '../components/ResizableTable';
 import { useFullScreenLoading } from '../components/FullScreenLoading';
-import { Calendar, History, RefreshCw, RotateCcw, Search } from 'lucide-react';
-import { AuditLog } from '../types';
+import { History, RefreshCw, RotateCcw, Search } from 'lucide-react';
+import { AuditLog, Role } from '../types';
 import { api } from '../api/client';
+import { roleLabel } from '../utils/permissions';
 import {
   MANAGEMENT_TABLE_CLASSNAMES,
   PAGE_CONTENT_CLASS,
   PAGE_SHELL_CLASS,
   PAGE_TOOLBAR_CLASS,
-  TOOLBAR_CHIP_CLASS,
   TOOLBAR_INPUT_CLASSNAMES,
   TOOLBAR_REFRESH_BTN_CLASS,
   TOOLBAR_SELECT_CLASSNAMES,
@@ -102,13 +102,18 @@ const STATUS_LABELS: Record<string, string> = {
 };
 
 function formatActionLabel(action: string): string {
-  const cn = ACTION_LABELS[action];
-  return cn ? `${cn} (${action})` : action;
+  return ACTION_LABELS[action] || action;
 }
 
 function formatTargetTypeLabel(targetType: string): string {
-  const cn = TARGET_TYPE_LABELS[targetType];
-  return cn ? `${cn} (${targetType})` : targetType;
+  return TARGET_TYPE_LABELS[targetType] || targetType;
+}
+
+function formatRoleLabel(role: string): string {
+  if (role === 'admin' || role === 'operator' || role === 'viewer') {
+    return roleLabel(role as Role);
+  }
+  return role;
 }
 
 function formatStatusLabel(status: string): string {
@@ -318,26 +323,15 @@ export function AuditLogsPage() {
     setPage(1);
   };
 
-  const getActionColor = (action: string) => {
-    if (action.includes('delete')) return 'danger';
-    if (action.includes('create') || action.includes('connect')) return 'primary';
-    if (action.includes('update')) return 'warning';
-    return 'default';
-  };
-
   return (
     <div className={PAGE_SHELL_CLASS}>
       {/* 顶部工具栏与筛选 */}
       <div className={`${PAGE_TOOLBAR_CLASS} flex-col items-stretch`} data-tour="audit-filters">
         <div className="flex flex-wrap items-center gap-2">
-          <Chip
-            size="sm"
-            variant="flat"
-            className={TOOLBAR_CHIP_CLASS}
-            startContent={<History className="w-3 h-3 ml-1 text-sky-400" />}
-          >
-            共 {total} 条审计记录
-          </Chip>
+          <span className="inline-flex items-center gap-1.5 text-xs text-slate-400">
+            <History className="w-3.5 h-3.5 text-slate-500" />
+            <span>共 {total} 条审计记录</span>
+          </span>
 
           <Input
             size="sm"
@@ -443,11 +437,6 @@ export function AuditLogsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs text-slate-400 flex items-center gap-1 mr-1">
-            <Calendar className="w-3.5 h-3.5 text-sky-400" />
-            时间范围:
-          </span>
-
           <div className="flex flex-wrap items-center gap-1">
             {TIME_PRESETS.map((preset) => {
               const active = timePreset === preset.key;
@@ -522,15 +511,22 @@ export function AuditLogsPage() {
                 </TableCell>
                 <TableCell>
                   <span className="font-semibold">{item.username}</span>
-                  <span className="text-[10px] text-slate-400 ml-1">({item.role})</span>
+                  <span className="text-[11px] text-slate-400 ml-1">({formatRoleLabel(item.role)})</span>
                 </TableCell>
                 <TableCell>
-                  <Chip size="sm" variant="flat" color={getActionColor(item.action)} className="text-[11px] h-5">
+                  <span
+                    title={item.action}
+                    className={
+                      item.action.includes('delete')
+                        ? 'text-rose-400 font-medium'
+                        : 'text-slate-200'
+                    }
+                  >
                     {formatActionLabel(item.action)}
-                  </Chip>
+                  </span>
                 </TableCell>
                 <TableCell>
-                  <span className="font-mono text-slate-300">
+                  <span className="font-mono text-slate-300" title={item.target_type}>
                     {formatTargetTypeLabel(item.target_type)}: {item.target_name || item.target_id}
                   </span>
                 </TableCell>

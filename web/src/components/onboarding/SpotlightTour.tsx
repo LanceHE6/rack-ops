@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Button, Chip } from '@heroui/react';
-import { ChevronLeft, ChevronRight, Compass, MousePointerClick, X } from 'lucide-react';
-import { GUIDE_TAB_LABEL, GuideAppTab, TourStepConfig } from './guideConfig';
+import { Button } from '@heroui/react';
+import { ChevronLeft, ChevronRight, MousePointerClick, X } from 'lucide-react';
+import { GuideAppTab, TourStepConfig } from './guideConfig';
 
 interface Props {
   isOpen: boolean;
@@ -159,17 +159,17 @@ function computeCardPosition(
 function getDefaultActionHint(step: TourStepConfig): string | null {
   if (step.actionHint) return step.actionHint;
   if (step.interactionMode === 'click-finish') {
-    return '可以直接点击高亮按钮开始操作，或点下方继续预览';
+    return '可直接点击高亮区域操作，或点击「完成」结束';
   }
   if (step.interactionMode === 'click-next') {
-    return '可以直接点击高亮区域体验，或点击下方「下一步」继续';
+    return '可直接点击高亮区域操作，或点击「下一步」继续';
   }
   return null;
 }
 
 export function SpotlightTour({
   isOpen,
-  tourTitle = '交互式界面导览',
+  tourTitle = '操作引导',
   steps,
   activeTab,
   onEnsureStepContext,
@@ -606,30 +606,15 @@ export function SpotlightTour({
         }}
       >
         <div className="flex items-start justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="w-6 h-6 rounded-md bg-sky-500/15 border border-sky-500/30 flex items-center justify-center text-sky-400 shrink-0">
-              <Compass className="w-3.5 h-3.5" />
-            </span>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-[10px] font-mono text-sky-400 truncate">{tourTitle}</span>
-                <span className="text-[10px] font-mono text-slate-400 shrink-0">
-                  {currentIndex + 1} / {steps.length}
-                </span>
-                {activeStep.tab && (
-                  <Chip
-                    size="sm"
-                    variant="flat"
-                    color="primary"
-                    className="h-4 px-1 text-[10px] leading-none"
-                  >
-                    {GUIDE_TAB_LABEL[activeStep.tab]}
-                  </Chip>
-                )}
-              </div>
-              <div className="text-xs font-bold text-slate-100 leading-snug mt-0.5">
-                {activeStep.title}
-              </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-[11px] font-medium text-slate-400 truncate">{tourTitle}</span>
+              <span className="text-[10px] font-mono text-slate-500 shrink-0">
+                {currentIndex + 1} / {steps.length}
+              </span>
+            </div>
+            <div className="text-xs font-bold text-slate-100 leading-snug mt-1">
+              {activeStep.title}
             </div>
           </div>
           <button
@@ -638,7 +623,7 @@ export function SpotlightTour({
               clearClickTimer();
               onClose();
             }}
-            aria-label="退出导览"
+            aria-label="退出引导"
             className="rk-guide-icon-btn p-0.5 rounded transition-colors shrink-0"
           >
             <X className="w-4 h-4" />
@@ -648,7 +633,7 @@ export function SpotlightTour({
         <p className="text-xs text-slate-300 leading-relaxed">{activeStep.description}</p>
 
         {actionHint && (
-          <div className="flex items-start gap-1.5 rounded-lg bg-sky-500/10 border border-sky-500/25 px-2.5 py-1.5 text-[11px] text-sky-300 leading-snug">
+          <div className="flex items-start gap-1.5 text-[11px] text-slate-400 leading-snug">
             <MousePointerClick className="w-3.5 h-3.5 text-sky-400 shrink-0 mt-0.5" />
             <span>{actionHint}</span>
           </div>

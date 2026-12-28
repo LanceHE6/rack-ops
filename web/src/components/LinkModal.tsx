@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Button, Input, Select, SelectItem, Tabs, Tab, Chip,
+  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Button, Input, Select, SelectItem, Tabs, Tab,
 } from '@heroui/react';
 import { api } from '../api/client';
 import { Device, DevicePort } from '../types';
@@ -131,9 +131,9 @@ export function LinkModal({ isOpen, port, deviceName, onClose, onSaved }: Props)
         <ModalHeader className="text-sm font-semibold flex items-center gap-2">
           <span>接线</span>
           {port && (
-            <Chip size="sm" variant="flat" className="bg-slate-800 text-sky-300 text-[11px]">
-              {deviceName} · {port.name}
-            </Chip>
+            <span className="text-xs font-mono font-normal text-sky-300">
+              {deviceName}:{port.name}
+            </span>
           )}
         </ModalHeader>
         <ModalBody className="gap-3">
@@ -175,7 +175,7 @@ export function LinkModal({ isOpen, port, deviceName, onClose, onSaved }: Props)
                   <div className="flex items-center justify-between text-xs text-slate-400">
                     <span>
                       对端：<span className="text-slate-200">{peerDevice.name}</span>
-                      {peerDevice.rack_code ? ` · ${peerDevice.rack_code} 机柜` : ''}
+                      {peerDevice.rack_code ? `（${peerDevice.rack_code} 机柜）` : ''}
                     </span>
                     <button className="text-sky-400 hover:underline" onClick={() => { setPeerDevice(null); setPeerPorts([]); }}>
                       重新选择
@@ -202,8 +202,8 @@ export function LinkModal({ isOpen, port, deviceName, onClose, onSaved }: Props)
                           }`}
                           title={
                             occupied
-                              ? `${p.name} · 已占用${p.link?.peer_device_name ? ` → ${p.link.peer_device_name}` : p.link?.peer_external ? ` → ${p.link.peer_external}` : ''}`
-                              : `${p.name} · ${p.kind} ${SPEED_TEXT(p.speed_mbps)}`
+                              ? `${p.name} / 已占用${p.link?.peer_device_name ? ` → ${p.link.peer_device_name}` : p.link?.peer_external ? ` → ${p.link.peer_external}` : ''}`
+                              : `${p.name} / ${p.kind} ${SPEED_TEXT(p.speed_mbps)}`
                           }
                         >
                           <span className="block truncate">{p.name}</span>
@@ -267,7 +267,7 @@ export function LinkModal({ isOpen, port, deviceName, onClose, onSaved }: Props)
             classNames={{ trigger: 'bg-slate-800 border-slate-700' }}
           >
             <SelectItem key="up">在用</SelectItem>
-            <SelectItem key="reserved">预留（占口但不算在用）</SelectItem>
+            <SelectItem key="reserved">预留</SelectItem>
           </Select>
           {error && <p className="text-xs text-rose-400">{error}</p>}
         </ModalBody>

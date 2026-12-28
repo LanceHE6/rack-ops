@@ -613,12 +613,11 @@ export function ServerRear3DPreview({
     <div className="mt-2 rounded border border-slate-800 bg-slate-950/60 overflow-hidden">
       <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-slate-800/80 text-[11px]">
         <span className="text-slate-300 font-medium">
-          3D 面板实时渲染
+          3D 面板预览
           <span className="text-[10px] text-slate-500 ml-1.5">
-            {isSwitch ? '1U 交换机 · 左侧带外 Console / MGMT' : rearLayout?.label || ''}
+            {isSwitch ? '1U 交换机（左侧 Console / MGMT）' : rearLayout?.label || ''}
           </span>
         </span>
-        <span className="text-[10px] text-slate-500">点击上方卡片或 3D 端口可高亮</span>
       </div>
       <div className={`relative w-full ${isSwitch ? 'h-28' : uCount >= 4 ? 'h-56' : 'h-36'}`}>
         {webglFailed ? (

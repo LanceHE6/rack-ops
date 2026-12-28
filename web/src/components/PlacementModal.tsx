@@ -9,7 +9,7 @@ import {
   Chip,
   Input,
 } from '@heroui/react';
-import { ArrowDown, ArrowUp, Check, Cpu, Database, EthernetPort, Grid2x2, Server, ShieldAlert } from 'lucide-react';
+import { ArrowDown, ArrowUp, Cpu, Database, EthernetPort, Grid2x2, Server, ShieldAlert } from 'lucide-react';
 import { Rack, Device } from '../types';
 import { useTheme } from '../useTheme';
 
@@ -26,10 +26,10 @@ interface Props {
 }
 
 const TYPE_STYLE: Record<string, { bg: string; border: string; icon: typeof Server }> = {
-  server: { bg: 'linear-gradient(135deg, #0284c7 0%, #1d4ed8 100%)', border: 'rgba(125, 211, 252, 0.5)', icon: Server },
-  switch: { bg: 'linear-gradient(135deg, #059669 0%, #047857 100%)', border: 'rgba(110, 231, 183, 0.5)', icon: EthernetPort },
-  storage: { bg: 'linear-gradient(135deg, #d97706 0%, #b45309 100%)', border: 'rgba(252, 211, 77, 0.5)', icon: Database },
-  other: { bg: 'linear-gradient(135deg, #7c3aed 0%, #6d28d9 100%)', border: 'rgba(196, 181, 253, 0.5)', icon: Cpu },
+  server: { bg: '#0369a1', border: 'rgba(125, 211, 252, 0.45)', icon: Server },
+  switch: { bg: '#047857', border: 'rgba(110, 231, 183, 0.45)', icon: EthernetPort },
+  storage: { bg: '#b45309', border: 'rgba(252, 211, 77, 0.45)', icon: Database },
+  other: { bg: '#6d28d9', border: 'rgba(196, 181, 253, 0.45)', icon: Cpu },
 };
 
 function findOverlap(devices: Device[], start: number, height: number): Device | null {
@@ -98,7 +98,7 @@ export function PlacementModal({ isOpen, onClose, rack, initialStartU, onConfirm
           选择设备 U 数与安装位置
           {rack && (
             <span className="text-xs font-mono text-sky-400 ml-1">
-              ({rack.code} · {rack.name})
+              ({rack.code} {rack.name})
             </span>
           )}
         </ModalHeader>
@@ -155,7 +155,7 @@ export function PlacementModal({ isOpen, onClose, rack, initialStartU, onConfirm
 
                 {devices.length === 0 && (
                   <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                    <span className="text-[10px] text-slate-600 italic">空机柜 · 点击任意 U 位放置</span>
+                    <span className="text-[10px] text-slate-600">空机柜，点击任意 U 位放置</span>
                   </div>
                 )}
 
@@ -180,13 +180,12 @@ export function PlacementModal({ isOpen, onClose, rack, initialStartU, onConfirm
                         background: style.bg,
                         borderColor: style.border,
                         filter: offline ? 'saturate(0.35) brightness(0.75)' : undefined,
-                        boxShadow: '0 2px 6px rgba(0,0,0,0.4)',
                       }}
                     >
                       <div className="flex items-center h-full px-1.5 gap-1">
                         <span
                           className="w-1.5 h-1.5 rounded-full shrink-0"
-                          style={{ background: ledColor, boxShadow: `0 0 5px ${ledColor}` }}
+                          style={{ background: ledColor }}
                         />
                         {h >= 20 && <Icon className="w-3 h-3 text-white/80 shrink-0" />}
                         <span className="text-[9px] font-semibold text-white truncate leading-none">
@@ -204,8 +203,8 @@ export function PlacementModal({ isOpen, onClose, rack, initialStartU, onConfirm
                 <div
                   className={`absolute rounded-[4px] border-2 border-dashed pointer-events-none flex items-center px-2 transition-all ${
                     valid
-                      ? 'bg-sky-500/30 border-sky-400 shadow-[0_0_12px_rgba(56,189,248,0.45)]'
-                      : 'bg-red-500/30 border-red-400 shadow-[0_0_12px_rgba(248,113,113,0.45)]'
+                      ? 'bg-sky-500/25 border-sky-400'
+                      : 'bg-red-500/25 border-red-400'
                   }`}
                   style={{
                     left: RAIL_W + 3,
@@ -249,13 +248,9 @@ export function PlacementModal({ isOpen, onClose, rack, initialStartU, onConfirm
             <span className={`font-mono font-semibold ${valid ? 'text-sky-300' : 'text-red-300'}`}>
               将占用 U{startU} ~ U{startU + uHeight - 1}（{uHeight}U）
             </span>
-            {overlap ? (
+            {overlap && (
               <Chip size="sm" color="danger" variant="flat" startContent={<ShieldAlert className="w-3 h-3" />}>
                 与「{overlap.name}」(U{overlap.start_u}~U{overlap.start_u + overlap.u_height - 1}) 冲突
-              </Chip>
-            ) : (
-              <Chip size="sm" color="success" variant="flat" startContent={<Check className="w-3 h-3" />}>
-                位置可用
               </Chip>
             )}
           </div>

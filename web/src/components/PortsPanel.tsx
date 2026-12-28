@@ -313,12 +313,12 @@ export function PortsPanel({
   };
 
   return (
-    <div data-tour="rack-device-ports" className="rounded-lg border border-slate-800 bg-slate-900/40 p-3">
+    <div data-tour="rack-device-ports" className="border-t border-slate-800 pt-3">
       <div className="flex items-center justify-between mb-2">
         <div className="flex items-center gap-2">
           <Plug className="w-3.5 h-3.5 text-sky-400" />
-          <span className="text-xs font-medium text-slate-200">
-            网口 <span className="text-slate-400">{used}/{total} 已用</span>
+          <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+            网口 <span className="font-normal normal-case text-slate-500 ml-1">{used}/{total} 已用</span>
           </span>
         </div>
         {(canWriteProp ?? role === 'admin') && (
@@ -381,7 +381,7 @@ export function PortsPanel({
 
       {loading && total === 0 && <span className="text-[11px] text-slate-500">加载中…</span>}
       {total === 0 && !loading && (
-        <span className="text-[11px] text-slate-500">该设备还没有端口信息（可在设备上采集或按模板生成）</span>
+        <span className="text-[11px] text-slate-500">暂无端口</span>
       )}
 
       {total > 0 && (() => {
@@ -402,10 +402,10 @@ export function PortsPanel({
                 setActive(null);
               }}
               title={isServer || isStorage || isSwitch ? '点击在下方 3D 视图中高亮整组网口' : undefined}
-              className={`rounded border p-1.5 transition cursor-pointer ${
+              className={`py-2 px-1 rounded transition cursor-pointer ${
                 cardSelected
-                  ? 'border-sky-400 bg-sky-500/10 ring-1 ring-sky-400/60'
-                  : 'border-slate-800 bg-slate-950/40 hover:border-slate-700'
+                  ? 'bg-sky-500/10 ring-1 ring-sky-400/50'
+                  : 'hover:bg-slate-800/30'
               }`}
             >
               <div className="flex items-center justify-between mb-1.5 px-0.5 gap-1">
@@ -477,7 +477,7 @@ export function PortsPanel({
                 {g.ports.map((p) => {
                   const peer = p.link
                     ? p.link.peer_device_id
-                      ? `${p.link.peer_device_name} · ${p.link.peer_port_name}`
+                      ? `${p.link.peer_device_name}:${p.link.peer_port_name}`
                       : p.link.peer_external || '外部端点'
                     : '';
                   const stateText = p.link
@@ -486,7 +486,7 @@ export function PortsPanel({
                       : `已接 → ${peer}`
                     : '空闲';
                   return (
-                    <Tooltip key={p.id} content={`${p.name} · ${stateText}${p.slot ? ` · 槽位 ${p.slot}` : ''}`} placement="top" className="text-[11px]">
+                    <Tooltip key={p.id} content={`${p.name} / ${stateText}${p.slot ? ` / 槽位 ${p.slot}` : ''}`} placement="top" className="text-[11px]">
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
@@ -521,30 +521,30 @@ export function PortsPanel({
               <div>
                 <div className="flex items-center justify-between text-[11px] mb-1 px-0.5">
                   <span className="font-semibold text-sky-400">
-                    控 1 (SP-1){device?.mgmt_ip ? ` · ${device.mgmt_ip}` : ''}
+                    控 1 (SP-1){device?.mgmt_ip ? ` ${device.mgmt_ip}` : ''}
                   </span>
                   <span className="text-slate-500">
                     {spAGroups.reduce((s, g) => s + g.ports.length, 0)} 口
                   </span>
                 </div>
-                <div className="space-y-2">{spAGroups.map(renderCardGroup)}</div>
+                <div className="divide-y divide-slate-800/70">{spAGroups.map(renderCardGroup)}</div>
               </div>
               <div>
                 <div className="flex items-center justify-between text-[11px] mb-1 px-0.5">
                   <span className="font-semibold text-amber-400">
-                    控 2 (SP-2){device?.sp_b_ip ? ` · ${device.sp_b_ip}` : ''}
+                    控 2 (SP-2){device?.sp_b_ip ? ` ${device.sp_b_ip}` : ''}
                   </span>
                   <span className="text-slate-500">
                     {spBGroups.reduce((s, g) => s + g.ports.length, 0)} 口
                   </span>
                 </div>
                 {spBGroups.length > 0 ? (
-                  <div className="space-y-2">{spBGroups.map(renderCardGroup)}</div>
+                  <div className="divide-y divide-slate-800/70">{spBGroups.map(renderCardGroup)}</div>
                 ) : (
-                  <div className="text-[11px] text-slate-500 px-2 py-1.5 rounded border border-dashed border-slate-800">
+                  <div className="text-[11px] text-slate-500 py-1.5">
                     {device?.sp_b_ip
-                      ? '暂未采集到 SP-2 网口，点击上方「同步网卡/MAC」可自动抓取第二组控制器网口'
-                      : '可在设备编辑「双控 SP 网络配置」中填写 SP-2 管理 IP'}
+                      ? '暂未采集到 SP-2 网口，可点击「同步网卡/MAC」获取'
+                      : '未配置 SP-2 管理 IP'}
                   </div>
                 )}
               </div>
@@ -552,11 +552,11 @@ export function PortsPanel({
           );
         }
 
-        return <div className="space-y-2">{groups.map(renderCardGroup)}</div>;
+        return <div className="divide-y divide-slate-800/70">{groups.map(renderCardGroup)}</div>;
       })()}
 
       {active && (
-        <div className="mt-2 rounded border border-slate-700 bg-slate-800/60 p-2 text-[11px] space-y-1">
+        <div className="mt-2 pt-2 border-t border-slate-800 text-[11px] space-y-1">
           <div className="flex items-center justify-between">
             <span className="font-mono text-slate-200">{active.name}</span>
             {(canWriteProp ?? role === 'admin') && (
@@ -608,35 +608,37 @@ export function PortsPanel({
               </div>
             )}
           </div>
-          <div className="text-slate-400">
-            {KIND_TEXT[active.kind] || active.kind} · {SPEED_TEXT(active.speed_mbps)} ·{' '}
-            {active.media === 'fiber' ? '光纤' : '铜缆'}
-            {active.slot ? ` · 槽位 ${active.slot}` : ''}
-            {active.adapter ? ` · ${active.adapter}` : ''}
-            {active.mac ? ` · ${active.mac}` : ''}
+          <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 text-slate-400">
+            <span>{KIND_TEXT[active.kind] || active.kind}</span>
+            <span>{SPEED_TEXT(active.speed_mbps)}</span>
+            <span>{active.media === 'fiber' ? '光纤' : '铜缆'}</span>
+            {active.slot && <span>槽位 {active.slot}</span>}
+            {active.adapter && <span>{active.adapter}</span>}
+            {active.mac && <span className="font-mono">{active.mac}</span>}
           </div>
           {active.link ? (
-            <div className="text-sky-300">
-              连接 →{' '}
-              {active.link.peer_device_id ? (
-                <button
-                  onClick={() => onJumpToPeer?.(active.link!.peer_device_id!, active.link!.peer_rack_id, active.link!.id)}
-                  className="underline decoration-dotted underline-offset-2 hover:text-sky-200 hover:decoration-solid inline-flex items-center gap-0.5"
-                  title="在 3D 视图中定位该对端设备"
-                >
-                  {active.link.peer_device_name} · {active.link.peer_port_name}
-                  {active.link.peer_rack_code ? `（${active.link.peer_rack_code} 柜）` : ''}
-                  <Box className="w-3 h-3" />
-                </button>
-              ) : (
-                active.link.peer_external || '外部端点'
-              )}
-              {' · '}
+            <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 text-sky-300">
+              <span>
+                连接 →{' '}
+                {active.link.peer_device_id ? (
+                  <button
+                    onClick={() => onJumpToPeer?.(active.link!.peer_device_id!, active.link!.peer_rack_id, active.link!.id)}
+                    className="underline decoration-dotted underline-offset-2 hover:text-sky-200 hover:decoration-solid inline-flex items-center gap-0.5"
+                    title="在 3D 视图中定位该对端设备"
+                  >
+                    {active.link.peer_device_name}:{active.link.peer_port_name}
+                    {active.link.peer_rack_code ? `（${active.link.peer_rack_code} 柜）` : ''}
+                    <Box className="w-3 h-3" />
+                  </button>
+                ) : (
+                  active.link.peer_external || '外部端点'
+                )}
+              </span>
               <span className="text-slate-400">
                 {active.link.cable_kind}
                 {active.link.cable_label ? ` / ${active.link.cable_label}` : ''}
                 {active.link.length_m ? ` / ${active.link.length_m}m` : ''}
-                {active.link.status === 'reserved' ? ' · 预留' : ''}
+                {active.link.status === 'reserved' ? ' / 预留' : ''}
               </span>
             </div>
           ) : (

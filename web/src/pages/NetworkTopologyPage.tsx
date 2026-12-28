@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
-  Chip,
   Input,
   Select,
   SelectItem,
@@ -10,6 +9,7 @@ import {
 import {
   ArrowLeft,
   ArrowLeftRight,
+  ArrowRight,
   Check,
   Download,
   Filter,
@@ -54,8 +54,6 @@ import { FocusNodeRequest, NetworkTopoCanvas } from '../components/NetworkTopoCa
 import { NetworkTopoInspector } from '../components/NetworkTopoInspector';
 import {
   PAGE_SHELL_CLASS,
-  TOOLBAR_ACTION_BTN_CLASS,
-  TOOLBAR_CHIP_CLASS,
   TOOLBAR_INPUT_CLASSNAMES,
   TOOLBAR_REFRESH_BTN_CLASS,
   TOOLBAR_SELECT_CLASSNAMES,
@@ -497,7 +495,7 @@ export function NetworkTopologyPage({
     setSelectedLinkId(null);
     setSubgraphFocus({
       kind: 'custom',
-      title: `自定义组合（已选 ${multiFocusKeys.length} 台设备）`,
+      title: `多选聚焦（已选 ${multiFocusKeys.length} 台设备）`,
       seedKeys: [...multiFocusKeys],
       expandHops: multiFocusHops,
     });
@@ -594,16 +592,19 @@ export function NetworkTopologyPage({
             </Button>
           )}
 
-          <Chip
-            size="sm"
-            variant="flat"
+          <div
             data-testid="topo-stats-chip"
-            className={TOOLBAR_CHIP_CLASS}
-            startContent={<Network className="w-3.5 h-3.5 ml-1 text-sky-400" />}
+            className="inline-flex items-center gap-2.5 text-xs text-slate-400 shrink-0"
           >
-            节点 {filtered.stats.total_nodes} · 链路 {filtered.stats.total_links}
-            {filtered.stats.fault_links > 0 ? ` · 故障 ${filtered.stats.fault_links}` : ''}
-          </Chip>
+            <span className="inline-flex items-center gap-1.5">
+              <Network className="w-3.5 h-3.5 text-slate-500" />
+              <span>节点 {filtered.stats.total_nodes}</span>
+            </span>
+            <span>链路 {filtered.stats.total_links}</span>
+            {filtered.stats.fault_links > 0 && (
+              <span className="text-rose-400 font-medium">故障 {filtered.stats.fault_links}</span>
+            )}
+          </div>
 
           {/* 排版模式与连线样式切换 */}
           <div data-tour="nettopo-layout" className="inline-flex flex-wrap items-center gap-2 shrink-0">
@@ -718,7 +719,7 @@ export function NetworkTopologyPage({
             <Button
               size="sm"
               variant={pathPanelOpen ? 'flat' : 'bordered'}
-              color={pathPanelOpen ? 'secondary' : 'default'}
+              color={pathPanelOpen ? 'primary' : 'default'}
               data-testid="topo-path-toggle"
               className={`h-8 text-xs shrink-0 ${pathPanelOpen ? '' : 'border-slate-700 text-slate-200 bg-slate-900'}`}
               startContent={<Route className="w-3.5 h-3.5" />}
@@ -766,10 +767,9 @@ export function NetworkTopologyPage({
             <div data-tour="nettopo-export" className="inline-flex items-center gap-1.5">
               <Button
                 size="sm"
-                color="primary"
                 variant="flat"
                 data-testid="topo-export-svg"
-                className={TOOLBAR_ACTION_BTN_CLASS}
+                className={TOOLBAR_REFRESH_BTN_CLASS}
                 isLoading={exporting === 'svg'}
                 startContent={<Download className="w-3.5 h-3.5" />}
                 onPress={handleExportSvg}
@@ -778,10 +778,9 @@ export function NetworkTopologyPage({
               </Button>
               <Button
                 size="sm"
-                color="secondary"
                 variant="flat"
                 data-testid="topo-export-png"
-                className={TOOLBAR_ACTION_BTN_CLASS}
+                className={TOOLBAR_REFRESH_BTN_CLASS}
                 isLoading={exporting === 'png'}
                 startContent={<ImageIcon className="w-3.5 h-3.5" />}
                 onPress={handleExportPng}
@@ -961,7 +960,7 @@ export function NetworkTopologyPage({
         </div>
       </div>
 
-      {/* 多选聚焦（自定义环境子图）面板 */}
+      {/* 多选设备聚焦面板 */}
       {multiFocusOpen && (
         <div
           data-testid="topo-multi-focus-panel"
@@ -970,7 +969,7 @@ export function NetworkTopologyPage({
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-semibold text-sky-400 flex items-center gap-1.5 shrink-0">
               <Filter className="w-3.5 h-3.5" />
-              自定义组合子图
+              多选设备聚焦
             </span>
             <Input
               size="sm"
@@ -988,8 +987,8 @@ export function NetworkTopologyPage({
             <div className="inline-flex items-center rounded-lg border border-slate-700/80 bg-slate-950/80 p-0.5 text-[11px]">
               {(
                 [
-                  { hops: 1 as const, label: '含直连交换机 (1跳)' },
-                  { hops: 2 as const, label: '含上联汇聚 (2跳)' },
+                  { hops: 1 as const, label: '直连设备 (1跳)' },
+                  { hops: 2 as const, label: '2跳范围' },
                   { hops: 0 as const, label: '仅所选设备' },
                 ] as const
               ).map((opt) => (
@@ -1029,7 +1028,7 @@ export function NetworkTopologyPage({
                 className="h-7 px-3 text-xs font-semibold"
                 onPress={handleApplyMultiFocus}
               >
-                生成关联拓扑 ({multiFocusKeys.length})
+                应用聚焦 ({multiFocusKeys.length})
               </Button>
               <Button
                 size="sm"
@@ -1067,7 +1066,7 @@ export function NetworkTopologyPage({
           )}
 
           {/* 设备多选网格 */}
-          <div className="max-h-40 overflow-y-auto grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-1.5 pr-1">
+          <div className="max-h-40 overflow-y-auto grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-1 pr-1">
             {multiFocusCandidates.map((n) => {
               const checked = multiFocusKeys.includes(n.key);
               return (
@@ -1082,10 +1081,10 @@ export function NetworkTopologyPage({
                         : [...prev, n.key],
                     )
                   }
-                  className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-left text-[11px] transition ${
+                  className={`flex items-center gap-1.5 rounded px-2 py-1 text-left text-[11px] transition ${
                     checked
-                      ? 'border-sky-500/80 bg-sky-500/15 text-sky-200'
-                      : 'border-slate-800 bg-slate-950/70 text-slate-300 hover:border-slate-600'
+                      ? 'bg-sky-500/15 text-sky-200'
+                      : 'text-slate-300 hover:bg-slate-800/70'
                   }`}
                 >
                   <span
@@ -1117,7 +1116,7 @@ export function NetworkTopologyPage({
           className="border-b border-slate-800 bg-slate-900/90 px-4 py-2.5 space-y-2 shrink-0"
         >
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-semibold text-violet-400 flex items-center gap-1.5 shrink-0">
+            <span className="text-xs font-semibold text-sky-400 flex items-center gap-1.5 shrink-0">
               <Route className="w-3.5 h-3.5" />
               路径追踪
             </span>
@@ -1235,7 +1234,7 @@ export function NetworkTopologyPage({
                       >
                         {p.isSelf
                           ? '同节点 (0 跳)'
-                          : `路径 ${idx + 1} · ${p.hopCount} 跳`}
+                          : `路径 ${idx + 1}（${p.hopCount} 跳）`}
                       </Button>
                     ))}
                   </div>
@@ -1243,7 +1242,7 @@ export function NetworkTopologyPage({
                   {activePath && !activePath.isSelf && (
                     <div
                       data-testid="topo-path-hops"
-                      className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-[11px]"
+                      className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px]"
                     >
                       {activePath.hops.map((hop, idx) => {
                         const fromNode = nodeMap[hop.fromKey];
@@ -1265,7 +1264,7 @@ export function NetworkTopologyPage({
                           getNetworkPlaneLabel(link.network_plane),
                         ]
                           .filter(Boolean)
-                          .join(' · ');
+                          .join(' / ');
                         return (
                           <div key={idx} className="inline-flex items-center gap-1.5 flex-wrap">
                             <button
@@ -1281,13 +1280,15 @@ export function NetworkTopologyPage({
                             <span className="font-mono text-slate-400">({fromPort || '?'})</span>
                             <button
                               type="button"
-                              className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-emerald-300 font-mono text-[10px] hover:border-sky-400"
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-emerald-300 hover:bg-slate-800 font-mono text-[10px] transition-colors"
                               onClick={() => handleSelectLink(link.id)}
                             >
-                              ──[{edgeMeta}]──&gt;
-                              {hop.parallelCount > 1
-                                ? ` (+${hop.parallelCount - 1} 冗余)`
-                                : ''}
+                              <ArrowRight className="w-3 h-3 text-slate-500" />
+                              <span>{edgeMeta}</span>
+                              {hop.parallelCount > 1 && (
+                                <span className="text-slate-400">(+{hop.parallelCount - 1} 冗余)</span>
+                              )}
+                              <ArrowRight className="w-3 h-3 text-slate-500" />
                             </button>
                             <span className="font-mono text-slate-400">({toPort || '?'})</span>
                             {idx === activePath.hops.length - 1 && (
@@ -1350,10 +1351,10 @@ export function NetworkTopologyPage({
                 {displayGraph.activeFocus.title}
               </span>
               <span className="text-slate-400 text-[11px] shrink-0">
-                {displayGraph.nodes.length} 节点 · {displayGraph.links.length} 链路
+                {displayGraph.nodes.length} 节点 / {displayGraph.links.length} 链路
               </span>
               {displayGraph.activeFocus.kind !== 'node' && (
-                <div className="inline-flex items-center rounded-full border border-slate-700 bg-slate-950/80 p-0.5 text-[10px]">
+                <div className="inline-flex items-center gap-1 border-l border-slate-700/80 pl-2 text-[11px]">
                   {(
                     [
                       { hops: 1 as const, label: '1跳' },
@@ -1369,9 +1370,9 @@ export function NetworkTopologyPage({
                           prev ? { ...prev, expandHops: opt.hops } : prev,
                         )
                       }
-                      className={`px-2 py-0.5 rounded-full transition ${
+                      className={`px-1.5 py-0.5 rounded transition ${
                         displayGraph.activeFocus?.expandHops === opt.hops
-                          ? 'bg-sky-500/25 text-sky-300 font-semibold'
+                          ? 'bg-sky-500/15 text-sky-300 font-semibold'
                           : 'text-slate-400 hover:text-slate-200'
                       }`}
                     >

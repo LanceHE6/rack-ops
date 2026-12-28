@@ -306,11 +306,8 @@ export function Rack3DView({ rack, selectedDeviceId, onSelectDevice }: Props) {
       <div ref={containerRef} className="w-full h-full" />
 
       <div className="absolute top-3 left-4 pointer-events-none flex items-center gap-2">
-        <span className="font-mono text-xs font-bold px-2 py-1 rounded bg-slate-900/90 border border-slate-700 text-sky-400">
-          {rack.code} 3D 透视
-        </span>
         <span className="text-[11px] text-slate-300 bg-slate-900/70 px-2 py-1 rounded border border-slate-800">
-          左键旋转 · 滚轮缩放（跟随光标）· 右键/双指平移 · 点击设备联动
+          左键旋转 / 滚轮缩放 / 右键平移 / 点击选中
         </span>
       </div>
 

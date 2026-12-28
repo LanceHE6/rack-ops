@@ -140,7 +140,7 @@ export function ChangePasswordModal({ isOpen, onClose, onSuccess }: Props) {
               classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
             />
             <p className="text-xs text-slate-400">
-              修改成功后当前会话自动续期，其他设备的旧登录会话将立即失效。
+              修改成功后，其他设备的登录状态将立即失效。
             </p>
           </ModalBody>
           <ModalFooter className="border-t border-slate-800">

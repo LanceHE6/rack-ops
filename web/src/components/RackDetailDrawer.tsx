@@ -620,14 +620,14 @@ export function RackDetailDrawer({
 
                 const hasSpecificTemp = cpuTemp !== null || inletTemp !== null || exhaustTemp !== null;
 
-                const pillStyle = (val: number, warnAt: number, critAt: number) => {
+                const tempTextStyle = (val: number, warnAt: number, critAt: number) => {
                   if (val >= critAt) {
-                    return 'text-red-300 bg-red-500/15 border-red-500/40';
+                    return 'text-red-400 font-semibold';
                   }
                   if (val >= warnAt) {
-                    return 'text-amber-300 bg-amber-500/15 border-amber-500/40';
+                    return 'text-amber-400 font-semibold';
                   }
-                  return 'text-sky-300 bg-sky-500/12 border-sky-500/30';
+                  return 'text-slate-400';
                 };
 
                 return (
@@ -649,7 +649,7 @@ export function RackDetailDrawer({
                     {dev.type === 'server' && dev.telemetry.mcloud_version && (
                       <span
                         title={`MCloud 版本：${dev.telemetry.mcloud_version}`}
-                        className="inline-flex items-center px-1.5 h-5 rounded-full border text-[10px] font-mono shrink-0 text-violet-300 bg-violet-500/15 border-violet-500/35"
+                        className="text-[10px] font-mono shrink-0 text-slate-400"
                       >
                         {dev.telemetry.mcloud_version.includes('_')
                           ? dev.telemetry.mcloud_version
@@ -659,7 +659,7 @@ export function RackDetailDrawer({
                     {cpuTemp !== null && (
                       <span
                         title={`CPU 最高温度：${Math.round(cpuTemp)}°C`}
-                        className={`inline-flex items-center px-1.5 h-5 rounded-full border text-[10px] font-mono shrink-0 ${pillStyle(cpuTemp, 65, 78)}`}
+                        className={`text-[10px] font-mono shrink-0 ${tempTextStyle(cpuTemp, 65, 78)}`}
                       >
                         CPU {Math.round(cpuTemp)}°C
                       </span>
@@ -667,7 +667,7 @@ export function RackDetailDrawer({
                     {inletTemp !== null && (
                       <span
                         title={`进风口温度：${Math.round(inletTemp)}°C`}
-                        className={`inline-flex items-center px-1.5 h-5 rounded-full border text-[10px] font-mono shrink-0 ${pillStyle(inletTemp, 30, 36)}`}
+                        className={`text-[10px] font-mono shrink-0 ${tempTextStyle(inletTemp, 30, 36)}`}
                       >
                         进风 {Math.round(inletTemp)}°C
                       </span>
@@ -675,20 +675,17 @@ export function RackDetailDrawer({
                     {exhaustTemp !== null && (
                       <span
                         title={`出风口温度：${Math.round(exhaustTemp)}°C`}
-                        className={`inline-flex items-center px-1.5 h-5 rounded-full border text-[10px] font-mono shrink-0 ${pillStyle(exhaustTemp, 50, 60)}`}
+                        className={`text-[10px] font-mono shrink-0 ${tempTextStyle(exhaustTemp, 50, 60)}`}
                       >
                         出风 {Math.round(exhaustTemp)}°C
                       </span>
                     )}
                     {!hasSpecificTemp && dev.telemetry.max_temp_c != null && (
-                      <Chip
-                        size="sm"
-                        variant="flat"
-                        color={dev.telemetry.max_temp_c >= 70 ? 'danger' : 'warning'}
-                        className="text-[10px] h-5 font-mono"
+                      <span
+                        className={`text-[10px] font-mono shrink-0 ${tempTextStyle(dev.telemetry.max_temp_c, 60, 70)}`}
                       >
                         {Math.round(dev.telemetry.max_temp_c)}°C
-                      </Chip>
+                      </span>
                     )}
                   </>
                 );
@@ -769,9 +766,6 @@ export function RackDetailDrawer({
               <span className="text-sm font-semibold text-slate-200">
                 {rack?.name}
               </span>
-              <Chip size="sm" variant="bordered" className="text-xs border-slate-700">
-                总容量 {rack?.total_u || 42}U
-              </Chip>
               {(() => {
                 const siblings = [...(rowRacks || [])].sort(
                   (a, b) => a.rel_x - b.rel_x || a.rel_y - b.rel_y || a.col_index - b.col_index || a.id - b.id
@@ -889,7 +883,7 @@ export function RackDetailDrawer({
                       title={
                         <div className="flex items-center gap-1 px-1">
                           <Box className="w-3 h-3" />
-                          <span className="text-xs">3D透视</span>
+                          <span className="text-xs">3D视图</span>
                         </div>
                       }
                     />
@@ -966,12 +960,12 @@ export function RackDetailDrawer({
                   </div>
 
                   {/* 1. 在线探测（状态徽标与快捷刷新） */}
-                  <div className="flex items-center justify-between p-2.5 rounded bg-slate-850 border border-slate-800">
+                  <div className="flex items-center justify-between py-1">
                     <div className="flex items-center gap-2">
                       <span
                         className={`w-2 h-2 rounded-full ${
                           selectedDevice.telemetry?.online_status === 'online'
-                            ? 'bg-emerald-400 ring-2 ring-emerald-500/20'
+                            ? 'bg-emerald-400'
                             : 'bg-red-400'
                         }`}
                       />
@@ -993,21 +987,21 @@ export function RackDetailDrawer({
                   </div>
 
                   {/* 2. 硬件状态 */}
-                  <div className="space-y-2 text-xs">
+                  <div className="space-y-2 text-xs border-t border-slate-800 pt-3">
                     <span className="font-semibold text-slate-400 block text-[11px] uppercase tracking-wider">
                       硬件状态
                     </span>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div className="p-2 rounded bg-slate-900 border border-slate-800">
+                    <div className="grid grid-cols-2 gap-x-4 gap-y-1.5">
+                      <div>
                         <span className="text-[10px] text-slate-500 block">CPU 规格</span>
-                        <span className="text-xs text-slate-200 truncate block" title={selectedDevice.telemetry?.cpu_model}>
+                        <span className="text-xs text-slate-200 truncate block mt-0.5" title={selectedDevice.telemetry?.cpu_model}>
                           {selectedDevice.telemetry?.cpu_count ? `${selectedDevice.telemetry.cpu_count} × ` : ''}
                           {selectedDevice.telemetry?.cpu_model || '--'}
                         </span>
                       </div>
-                      <div className="p-2 rounded bg-slate-900 border border-slate-800">
+                      <div>
                         <span className="text-[10px] text-slate-500 block">总内存</span>
-                        <span className="font-mono text-xs font-bold text-slate-200">
+                        <span className="font-mono text-xs font-semibold text-slate-200 block mt-0.5">
                           {selectedDevice.telemetry?.memory_gb ? `${selectedDevice.telemetry.memory_gb} GB` : '--'}
                         </span>
                       </div>
@@ -1176,7 +1170,8 @@ export function RackDetailDrawer({
                       <span>{selectedDevice.owner || '（未指定）'}</span>
                     </div>
                     {selectedDevice.notes && (
-                      <div className="pt-1 text-[11px] text-slate-400 bg-slate-900 p-2 rounded border border-slate-800">
+                      <div className="pt-1 text-[11px] text-slate-400 whitespace-pre-wrap">
+                        <span className="text-slate-500">备注：</span>
                         {selectedDevice.notes}
                       </div>
                     )}
@@ -1185,8 +1180,7 @@ export function RackDetailDrawer({
               ) : (
                 <div className="flex flex-col items-center justify-center h-full text-slate-500 text-xs text-center py-12">
                   <Server className="w-8 h-8 mb-2 opacity-30" />
-                  <span>点击左侧 U 位中的设备</span>
-                  <span>即可查看实时硬件指标与打开 Web 控制台</span>
+                  <span>选择左侧设备查看详情</span>
                 </div>
               )}
             </div>
@@ -1330,21 +1324,20 @@ function TemperaturePanel({ telemetry }: { telemetry?: DeviceTelemetry }) {
     return (
       <div className="space-y-2 border-t border-slate-800 pt-3">
         <span className="font-semibold text-slate-400 block text-[11px] uppercase tracking-wider">温度</span>
-        <div className="grid grid-cols-2 gap-2">
-          <div className="p-2 rounded bg-slate-900 border border-slate-800">
+        <div className="grid grid-cols-2 gap-x-4 gap-y-1.5">
+          <div>
             <span className="text-[10px] text-slate-500 block">进风温度</span>
-            <span className="font-mono text-sm font-bold text-sky-300">
+            <span className="font-mono text-sm font-semibold text-sky-300">
               {telemetry.inlet_temp_c != null ? `${Math.round(telemetry.inlet_temp_c)}°C` : '--'}
             </span>
           </div>
-          <div className="p-2 rounded bg-slate-900 border border-slate-800">
-            <span className="text-[10px] text-slate-500 block">最高传感器温度</span>
-            <span className="font-mono text-sm font-bold" style={{ color: tempColor(telemetry.max_temp_c || 0) }}>
+          <div>
+            <span className="text-[10px] text-slate-500 block">最高温度</span>
+            <span className="font-mono text-sm font-semibold" style={{ color: tempColor(telemetry.max_temp_c || 0) }}>
               {telemetry.max_temp_c != null ? `${Math.round(telemetry.max_temp_c)}°C` : '--'}
             </span>
           </div>
         </div>
-        <span className="text-[10px] text-slate-600 block">该设备未上报逐项传感器，仅提供汇总值</span>
       </div>
     );
   }
@@ -1363,20 +1356,16 @@ function TemperaturePanel({ telemetry }: { telemetry?: DeviceTelemetry }) {
       <div className="space-y-1.5">
         {grouped.map((g) => (
           <div key={g.key} className="flex items-start gap-2">
-            <span className="text-[10px] text-slate-500 w-12 shrink-0 pt-1">{g.label}</span>
-            <div className="flex flex-wrap gap-1">
+            <span className="text-[10px] text-slate-500 w-12 shrink-0 pt-0.5">{g.label}</span>
+            <div className="flex flex-wrap gap-x-2.5 gap-y-1">
               {g.items.map((t, i) => (
                 <span
                   key={`${t.name}-${i}`}
-                  className="px-1.5 py-0.5 rounded font-mono text-[10px]"
-                  style={{
-                    color: tempColor(t.value),
-                    background: `${tempColor(t.value)}14`,
-                    border: `1px solid ${tempColor(t.value)}44`,
-                  }}
-                  title={`${t.name}${t.status ? ` · ${t.status}` : ''}`}
+                  className="font-mono text-[11px]"
+                  style={{ color: tempColor(t.value) }}
+                  title={`${t.name}${t.status ? ` (${t.status})` : ''}`}
                 >
-                  {shortTempName(t.name)} {Math.round(t.value)}°C
+                  <span className="text-slate-400">{shortTempName(t.name)}</span> {Math.round(t.value)}°C
                 </span>
               ))}
             </div>
@@ -1420,17 +1409,17 @@ function DiskPanel({ telemetry }: { telemetry?: DeviceTelemetry }) {
         <div className="text-[11px] text-slate-400">{telemetry.disk_health_summary}</div>
       )}
       {rows.length > 0 && (
-        <div className="space-y-1">
+        <div className="divide-y divide-slate-800/70">
           {rows.map((r) => (
             <div
               key={`${r.model}-${r.size}-${r.media}`}
-              className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-slate-900 border border-slate-800 text-[11px]"
+              className="flex items-center justify-between gap-2 py-1 text-[11px]"
             >
               <span className="text-slate-200 truncate" title={r.model}>{r.model}</span>
               <span className="flex items-center gap-2 shrink-0 font-mono text-slate-400">
                 {r.media && <span className="text-slate-500">{r.media}</span>}
                 <span>{sizeText(r.size)}</span>
-                <span className="text-amber-300 font-bold">× {r.count}</span>
+                <span className="text-amber-300 font-semibold">× {r.count}</span>
               </span>
             </div>
           ))}
@@ -1444,7 +1433,7 @@ function DiskPanel({ telemetry }: { telemetry?: DeviceTelemetry }) {
               <div key={i} className="flex items-center justify-between gap-2 font-mono">
                 <span className="truncate">{d.name || `Disk${i + 1}`}</span>
                 <span className="shrink-0">
-                  {sizeText(d.size_gb || 0)} {d.media || ''} {d.health ? `· ${d.health}` : ''}
+                  {sizeText(d.size_gb || 0)} {d.media || ''}{d.health ? ` / ${d.health}` : ''}
                 </span>
               </div>
             ))}
@@ -1452,7 +1441,7 @@ function DiskPanel({ telemetry }: { telemetry?: DeviceTelemetry }) {
         </details>
       )}
       {disks.length === 0 && (
-        <span className="text-[10px] text-slate-600 block">暂无逐块明细（由 OS 视图统计，待带外采集补齐）</span>
+        <span className="text-[10px] text-slate-600 block">暂无逐块明细</span>
       )}
     </div>
   );

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Button, Input, Select, SelectItem, Chip,
+  Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Button, Input, Select, SelectItem,
 } from '@heroui/react';
 import { api } from '../api/client';
 import { Device, DevicePort } from '../types';
@@ -221,7 +221,7 @@ export function CardAddModal({
           </div>
 
           {layout && (
-            <div className="rounded-lg border border-slate-800 bg-slate-950/50 p-2.5 space-y-2">
+            <div className="pt-2 border-t border-slate-800 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <Select
                   disableAnimation
@@ -238,7 +238,7 @@ export function CardAddModal({
                   classNames={{ trigger: 'bg-slate-800 border-slate-700' }}
                 >
                   {[
-                    <SelectItem key="__auto__">自动排布（不指定物理槽位）</SelectItem>,
+                    <SelectItem key="__auto__">自动排布</SelectItem>,
                     ...selectableSlots.map((sl) => (
                       <SelectItem key={sl.id}>
                         {`${sl.label}${occupiedMap[sl.id] ? ` (已有: ${occupiedMap[sl.id]})` : ''}`}
@@ -268,18 +268,8 @@ export function CardAddModal({
             classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
           />
 
-          <div className="rounded border border-slate-700 bg-slate-800/50 px-2 py-1.5 text-[11px] text-slate-400 flex items-center gap-2 flex-wrap">
-            <Chip size="sm" variant="flat" className="bg-slate-700/60 text-sky-300 text-[10px] h-5">
-              {kindMeta.label}
-            </Chip>
-            {slot && (
-              <Chip size="sm" variant="flat" color="primary" className="text-[10px] h-5 font-mono">
-                槽位: {slot}
-              </Chip>
-            )}
-            <span>
-              将生成 {n} 个端口：<span className="font-mono text-slate-200">{preview}</span>
-            </span>
+          <div className="text-[11px] text-slate-400">
+            将生成 {n} 个端口：<span className="font-mono text-slate-200">{preview}</span>
           </div>
           {error && <p className="text-xs text-rose-400">{error}</p>}
         </ModalBody>

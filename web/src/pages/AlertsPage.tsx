@@ -43,7 +43,6 @@ import {
   PAGE_CONTENT_CLASS,
   PAGE_SHELL_CLASS,
   PAGE_TOOLBAR_CLASS,
-  TOOLBAR_CHIP_CLASS,
   TOOLBAR_INPUT_CLASSNAMES,
   TOOLBAR_REFRESH_BTN_CLASS,
   TOOLBAR_SELECT_CLASSNAMES,
@@ -106,6 +105,47 @@ const TEMP_GROUP_LABEL: Record<string, string> = {
   board: '主板',
   other: '其他',
 };
+
+const ONLINE_STATUS_LABEL: Record<string, string> = {
+  online: '在线',
+  offline: '离线',
+  unknown: '未知',
+};
+
+const HEALTH_STATUS_LABEL: Record<string, string> = {
+  ok: '正常',
+  normal: '正常',
+  warning: '告警',
+  degraded: '降级',
+  critical: '严重',
+  failed: '故障',
+  unknown: '未知',
+};
+
+const POWER_STATE_LABEL: Record<string, string> = {
+  on: '开机',
+  off: '关机',
+  poweringon: '开机中',
+  poweringoff: '关机中',
+  unknown: '未知',
+};
+
+function formatOnlineStatus(val?: string): string {
+  if (!val) return '--';
+  return ONLINE_STATUS_LABEL[val.toLowerCase()] || val;
+}
+
+function formatHealthStatus(val?: string): string {
+  if (!val) return '--';
+  const key = val.trim().toLowerCase();
+  if (!key) return '--';
+  return HEALTH_STATUS_LABEL[key] || val;
+}
+
+function formatPowerState(val?: string): string {
+  if (!val) return '--';
+  return POWER_STATE_LABEL[val.toLowerCase()] || val;
+}
 
 function formatURange(startU: number, uHeight: number): string {
   const h = Math.max(1, uHeight || 1);
@@ -244,7 +284,7 @@ function deriveDeviceAlert(d: Device): AlertItem | null {
     deviceId: d.id,
     uRange: formatURange(d.start_u, d.u_height),
     ipText: ips || '--',
-    tempText: tempParts.join(' · ') || '--',
+    tempText: tempParts.join(' / ') || '--',
     reasons,
     updatedAt: t.last_collected_at,
     kind: 'device',
@@ -263,7 +303,7 @@ function deriveLinkAlert(l: CablingLinkRow): AlertItem {
     l.note ? `备注：${l.note}` : '',
   ].filter(Boolean);
 
-  const linkReasons = details.length > 0 ? details : ['网口接线状态标记为故障 (fault)'];
+  const linkReasons = details.length > 0 ? details : ['网口接线状态标记为故障'];
   return {
     id: `link-${l.id}`,
     fingerprint: `critical|link_fault|${linkReasons.join('||')}`,
@@ -271,7 +311,7 @@ function deriveLinkAlert(l: CablingLinkRow): AlertItem {
     categories: ['link_fault'],
     primaryCategory: 'link_fault',
     title: `${endpointA} ↔ ${endpointB}`,
-    subtitle: '端口链路人工标记为故障 (fault)',
+    subtitle: '端口链路已标记为故障',
     rowName: '',
     rackCode: [l.a_rack_code, l.b_rack_code].filter(Boolean).join(' ↔ '),
     rackId: l.a_rack_id,
@@ -279,7 +319,7 @@ function deriveLinkAlert(l: CablingLinkRow): AlertItem {
     uRange: '--',
     ipText: l.cable_label || '--',
     tempText: '--',
-    reasons: details.length > 0 ? details : ['网口接线状态标记为故障 (fault)'],
+    reasons: linkReasons,
     kind: 'link',
     link: l,
   };
@@ -413,7 +453,7 @@ export function AlertsPage({
         categories: ['auth_connect'],
         primaryCategory: 'auth_connect',
         title: ig.title || ig.alert_key,
-        subtitle: '原一般告警已消退（可点击取消忽略清理记录）',
+        subtitle: '原一般告警已消退',
         rowName: '',
         rackCode: '',
         uRange: '--',
@@ -623,91 +663,39 @@ export function AlertsPage({
   const summary = useMemo(() => {
     let critical = 0;
     let warning = 0;
-    let offline = 0;
-    let temp = 0;
-    let hardware = 0;
-    let authConnect = 0;
-    let linkFault = 0;
     for (const item of filtered) {
       if (item.severity === 'critical') critical += 1;
       else warning += 1;
-      if (item.categories.includes('offline')) offline += 1;
-      if (item.categories.includes('temp')) temp += 1;
-      if (item.categories.includes('hardware')) hardware += 1;
-      if (item.categories.includes('auth_connect')) authConnect += 1;
-      if (item.categories.includes('link_fault')) linkFault += 1;
     }
-    return { critical, warning, offline, temp, hardware, authConnect, linkFault };
+    return { critical, warning };
   }, [filtered]);
 
   const renderCategoryBadge = (cat: AlertCategory) => {
+    const iconClass = 'w-3 h-3 shrink-0 text-slate-400';
+    let icon: React.ReactNode;
     switch (cat) {
       case 'offline':
-        return (
-          <Chip
-            key={cat}
-            size="sm"
-            variant="flat"
-            color="danger"
-            className="h-5 text-[10px]"
-            startContent={<WifiOff className="w-3 h-3 ml-0.5" />}
-          >
-            {CATEGORY_LABEL[cat]}
-          </Chip>
-        );
+        icon = <WifiOff className={iconClass} />;
+        break;
       case 'temp':
-        return (
-          <Chip
-            key={cat}
-            size="sm"
-            variant="flat"
-            color="warning"
-            className="h-5 text-[10px]"
-            startContent={<Thermometer className="w-3 h-3 ml-0.5" />}
-          >
-            {CATEGORY_LABEL[cat]}
-          </Chip>
-        );
+        icon = <Thermometer className={iconClass} />;
+        break;
       case 'auth_connect':
-        return (
-          <Chip
-            key={cat}
-            size="sm"
-            variant="flat"
-            color="warning"
-            className="h-5 text-[10px]"
-            startContent={<KeyRound className="w-3 h-3 ml-0.5" />}
-          >
-            {CATEGORY_LABEL[cat]}
-          </Chip>
-        );
+        icon = <KeyRound className={iconClass} />;
+        break;
       case 'link_fault':
-        return (
-          <Chip
-            key={cat}
-            size="sm"
-            variant="flat"
-            color="danger"
-            className="h-5 text-[10px]"
-            startContent={<Cable className="w-3 h-3 ml-0.5" />}
-          >
-            {CATEGORY_LABEL[cat]}
-          </Chip>
-        );
+        icon = <Cable className={iconClass} />;
+        break;
       default:
-        return (
-          <Chip
-            key={cat}
-            size="sm"
-            variant="flat"
-            color="secondary"
-            className="h-5 text-[10px]"
-            startContent={<HardDrive className="w-3 h-3 ml-0.5" />}
-          >
-            {CATEGORY_LABEL[cat]}
-          </Chip>
-        );
+        icon = <HardDrive className={iconClass} />;
+        break;
     }
+    return (
+      <span key={cat} className="inline-flex items-center gap-1 text-xs text-slate-300 whitespace-nowrap">
+        {icon}
+        <span>{CATEGORY_LABEL[cat]}</span>
+      </span>
+    );
   };
 
   const sortedTemps = useMemo<TempReading[]>(() => {
@@ -749,7 +737,7 @@ export function AlertsPage({
             onClick={() => setViewScope('resolved')}
             className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition ${
               viewScope === 'resolved'
-                ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-500/40'
+                ? 'bg-sky-500/20 text-sky-200 border border-sky-500/40'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -759,30 +747,22 @@ export function AlertsPage({
             onClick={() => setViewScope('ignored')}
             className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition ${
               viewScope === 'ignored'
-                ? 'bg-amber-500/20 text-amber-200 border border-amber-500/40'
+                ? 'bg-sky-500/20 text-sky-200 border border-sky-500/40'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
             已忽略 ({ignoredAlerts.length})
           </button>
         </div>
-        <Chip
-          size="sm"
-          variant="flat"
-          className={TOOLBAR_CHIP_CLASS}
-          startContent={<AlertTriangle className="w-3 h-3 ml-1 text-amber-400" />}
-        >
-          当前显示 {filtered.length} 条
-        </Chip>
-        <Chip size="sm" variant="flat" color="danger" className="h-7 text-[11px]">
-          严重 {summary.critical}
-        </Chip>
-        <Chip size="sm" variant="flat" color="warning" className="h-7 text-[11px]">
-          一般 {summary.warning}
-        </Chip>
-        <Chip size="sm" variant="flat" className={TOOLBAR_CHIP_CLASS}>
-          离线 {summary.offline} · 凭据/连接 {summary.authConnect} · 硬件 {summary.hardware} · 高温 {summary.temp} · 链路 {summary.linkFault}
-        </Chip>
+        <div className="inline-flex items-center gap-3 text-xs text-slate-400">
+          <span>共 {filtered.length} 条</span>
+          <span className={summary.critical > 0 ? 'text-rose-400 font-medium' : ''}>
+            严重 {summary.critical}
+          </span>
+          <span className={summary.warning > 0 ? 'text-amber-400 font-medium' : ''}>
+            一般 {summary.warning}
+          </span>
+        </div>
 
         <Input
           size="sm"
@@ -897,7 +877,7 @@ export function AlertsPage({
                       </Chip>
                     </TableCell>
                     <TableCell className="py-2.5 px-3">
-                      <div className="flex flex-wrap gap-1">
+                      <div className="flex flex-wrap gap-x-2 gap-y-0.5">
                         {item.categories.map((cat) => renderCategoryBadge(cat))}
                       </div>
                     </TableCell>
@@ -906,7 +886,7 @@ export function AlertsPage({
                       <div className="text-[11px] text-slate-400 mt-0.5">{item.subtitle}</div>
                     </TableCell>
                     <TableCell className="py-2.5 px-3 font-mono text-slate-300">
-                      <div>{[item.rowName, item.rackCode].filter(Boolean).join(' · ') || '--'}</div>
+                      <div>{[item.rowName, item.rackCode].filter(Boolean).join(' / ') || '--'}</div>
                       {item.uRange !== '--' && (
                         <div className="text-[11px] text-slate-400">{item.uRange}</div>
                       )}
@@ -918,12 +898,9 @@ export function AlertsPage({
                       {item.tempText}
                     </TableCell>
                     <TableCell className="py-2.5 px-3">
-                      <ul className="space-y-1.5">
+                      <ul className="space-y-1 text-slate-200">
                         {item.reasons.map((r, idx) => (
-                          <li
-                            key={idx}
-                            className="rk-alert-reason-card rounded-md px-2.5 py-1.5 leading-relaxed break-words"
-                          >
+                          <li key={idx} className="leading-relaxed break-words">
                             {r}
                           </li>
                         ))}
@@ -937,7 +914,7 @@ export function AlertsPage({
                       {item.resolvedMeta && (
                         <div className="mt-1 text-[10px] text-emerald-300/80">
                           由 {item.resolvedMeta.resolved_by || 'admin'} 标记恢复于{' '}
-                          {new Date(item.resolvedMeta.created_at).toLocaleString()}（同原因不再报警）
+                          {new Date(item.resolvedMeta.created_at).toLocaleString()}
                         </div>
                       )}
                     </TableCell>
@@ -952,7 +929,7 @@ export function AlertsPage({
                         {(currentUser ? hasPermission(currentUser, 'alert:manage') : role === 'admin') && viewScope === 'active' && (
                           <Button
                             size="sm"
-                            variant="flat"
+                            variant="light"
                             color="success"
                             isLoading={actingId === item.id}
                             className="h-6 min-w-0 px-2 text-[11px]"
@@ -965,7 +942,7 @@ export function AlertsPage({
                         {(currentUser ? hasPermission(currentUser, 'alert:manage') : role === 'admin') && viewScope === 'active' && item.severity === 'warning' && (
                           <Button
                             size="sm"
-                            variant="flat"
+                            variant="light"
                             color="warning"
                             isLoading={actingId === item.id}
                             className="h-6 min-w-0 px-2 text-[11px]"
@@ -978,10 +955,9 @@ export function AlertsPage({
                         {(currentUser ? hasPermission(currentUser, 'alert:manage') : role === 'admin') && viewScope === 'resolved' && (
                           <Button
                             size="sm"
-                            variant="flat"
-                            color="default"
+                            variant="light"
                             isLoading={actingId === item.id}
-                            className="h-6 min-w-0 px-2 text-[11px] bg-slate-800 text-slate-200"
+                            className="h-6 min-w-0 px-2 text-[11px] text-slate-300 hover:text-slate-100"
                             startContent={<RotateCcw className="w-3 h-3" />}
                             onPress={() => askUnresolve(item)}
                           >
@@ -991,7 +967,7 @@ export function AlertsPage({
                         {(currentUser ? hasPermission(currentUser, 'alert:manage') : role === 'admin') && viewScope === 'ignored' && (
                           <Button
                             size="sm"
-                            variant="flat"
+                            variant="light"
                             color="warning"
                             isLoading={actingId === item.id}
                             className="h-6 min-w-0 px-2 text-[11px]"
@@ -1003,8 +979,8 @@ export function AlertsPage({
                         )}
                         <Button
                           size="sm"
-                          variant="flat"
-                          className="h-6 min-w-0 px-2 text-[11px] bg-slate-800 text-slate-200"
+                          variant="light"
+                          className="h-6 min-w-0 px-2 text-[11px] text-slate-300 hover:text-slate-100"
                           startContent={<Info className="w-3 h-3" />}
                           onPress={() => setDetailAlert(item)}
                         >
@@ -1013,7 +989,7 @@ export function AlertsPage({
                         {item.kind === 'device' && item.deviceId && item.rackId ? (
                           <Button
                             size="sm"
-                            variant="flat"
+                            variant="light"
                             color="primary"
                             className="h-6 min-w-0 px-2 text-[11px]"
                             startContent={<Box className="w-3 h-3" />}
@@ -1024,7 +1000,7 @@ export function AlertsPage({
                         ) : (
                           <Button
                             size="sm"
-                            variant="flat"
+                            variant="light"
                             color="warning"
                             className="h-6 min-w-0 px-2 text-[11px]"
                             startContent={<Cable className="w-3 h-3" />}
@@ -1074,27 +1050,24 @@ export function AlertsPage({
                 <p className="text-xs font-normal text-slate-400">{detailAlert.subtitle}</p>
               </ModalHeader>
 
-              <ModalBody className="py-4 space-y-4 text-xs">
+              <ModalBody className="py-4 text-xs divide-y divide-slate-800">
                 {/* 告警原因与原始错误 */}
-                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 space-y-2">
+                <div className="pb-4 space-y-2">
                   <div className="text-slate-300 font-semibold flex items-center gap-1.5">
                     <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
                     告警原因与诊断
                   </div>
-                  <ul className="space-y-1.5">
+                  <ul className="space-y-1 text-slate-200">
                     {detailAlert.reasons.map((r, idx) => (
-                      <li
-                        key={idx}
-                        className="rk-alert-reason-card rounded-md px-2.5 py-1.5 leading-relaxed break-words"
-                      >
+                      <li key={idx} className="leading-relaxed break-words">
                         {r}
                       </li>
                     ))}
                   </ul>
                   {detailAlert.device?.telemetry?.last_error && (
-                    <div className="mt-2 pt-2 border-t border-slate-800/80">
-                      <div className="text-[11px] text-slate-400 mb-1">原始报错（last_error）</div>
-                      <pre className="p-2 rounded bg-rose-950/40 border border-rose-900/60 text-rose-200 font-mono text-[11px] whitespace-pre-wrap break-all">
+                    <div className="pt-2">
+                      <div className="text-[11px] text-slate-400 mb-1">错误详情</div>
+                      <pre className="p-2 rounded bg-slate-950/70 border border-slate-800 text-rose-300 font-mono text-[11px] whitespace-pre-wrap break-all">
                         {detailAlert.device.telemetry.last_error}
                       </pre>
                     </div>
@@ -1104,7 +1077,7 @@ export function AlertsPage({
                 {/* 设备告警详情 */}
                 {detailAlert.kind === 'device' && detailAlert.device && (
                   <>
-                    <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+                    <div className="py-4">
                       <div className="text-slate-300 font-semibold mb-2">设备位置与采集快照</div>
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2">
                         <div>
@@ -1112,7 +1085,7 @@ export function AlertsPage({
                           <span className="font-mono text-slate-200">
                             {[detailAlert.rowName, detailAlert.rackCode, detailAlert.uRange]
                               .filter(Boolean)
-                              .join(' · ') || '--'}
+                              .join(' / ') || '--'}
                           </span>
                         </div>
                         <div>
@@ -1135,20 +1108,20 @@ export function AlertsPage({
                         </div>
                         <div>
                           <span className="text-slate-400">在线状态：</span>
-                          <span className="font-mono text-slate-200">
-                            {detailAlert.device.telemetry?.online_status || '--'}
+                          <span className="text-slate-200">
+                            {formatOnlineStatus(detailAlert.device.telemetry?.online_status)}
                           </span>
                         </div>
                         <div>
                           <span className="text-slate-400">电源状态：</span>
-                          <span className="font-mono text-slate-200">
-                            {detailAlert.device.telemetry?.power_state || '--'}
+                          <span className="text-slate-200">
+                            {formatPowerState(detailAlert.device.telemetry?.power_state)}
                           </span>
                         </div>
                         <div>
                           <span className="text-slate-400">健康状态：</span>
-                          <span className="font-mono text-slate-200">
-                            {detailAlert.device.telemetry?.health_status || '--'}
+                          <span className="text-slate-200">
+                            {formatHealthStatus(detailAlert.device.telemetry?.health_status)}
                           </span>
                         </div>
                         <div>
@@ -1176,7 +1149,7 @@ export function AlertsPage({
 
                     {/* 温度传感器明细 */}
                     {(sortedTemps.length > 0 || detailAlert.tempText !== '--') && (
-                      <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 space-y-2">
+                      <div className="py-4 space-y-2">
                         <div className="flex items-center justify-between">
                           <span className="text-slate-300 font-semibold flex items-center gap-1.5">
                             <Thermometer className="w-3.5 h-3.5 text-amber-400" />
@@ -1187,11 +1160,11 @@ export function AlertsPage({
                         {sortedTemps.length > 0 && (
                           <ResizableTable
                             aria-label="温度传感器明细"
-                            radius="lg"
+                            radius="sm"
                             classNames={{
-                              wrapper: 'max-h-44 bg-slate-900/70 border border-slate-800/80 shadow-none rounded-2xl p-2 overflow-auto',
+                              wrapper: 'max-h-44 bg-transparent border border-slate-800 shadow-none rounded-lg p-0 overflow-auto',
                               table: 'min-w-full text-[11px]',
-                              th: 'bg-slate-800/80 text-slate-400 text-[11px] font-medium h-8 px-2.5 whitespace-nowrap first:rounded-l-lg last:rounded-r-lg',
+                              th: 'bg-slate-800/80 text-slate-400 text-[11px] font-medium h-8 px-2.5 whitespace-nowrap',
                               td: 'text-[11px] py-2 px-2.5',
                             }}
                           >
@@ -1226,8 +1199,8 @@ export function AlertsPage({
                                       <TableCell className="font-mono font-semibold">
                                         {Math.round(temp.value * 10) / 10}°C
                                       </TableCell>
-                                      <TableCell className="font-mono">
-                                        {temp.status || '--'}
+                                      <TableCell>
+                                        {formatHealthStatus(temp.status)}
                                       </TableCell>
                                     </TableRow>
                                   );
@@ -1240,7 +1213,7 @@ export function AlertsPage({
 
                     {/* 物理磁盘明细 */}
                     {(sortedDisks.length > 0 || (detailAlert.device.telemetry?.disk_count || 0) > 0) && (
-                      <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 space-y-2">
+                      <div className="pt-4 space-y-2">
                         <div className="flex items-center justify-between">
                           <span className="text-slate-300 font-semibold flex items-center gap-1.5">
                             <HardDrive className="w-3.5 h-3.5 text-sky-400" />
@@ -1253,11 +1226,11 @@ export function AlertsPage({
                         {sortedDisks.length > 0 && (
                           <ResizableTable
                             aria-label="物理磁盘明细"
-                            radius="lg"
+                            radius="sm"
                             classNames={{
-                              wrapper: 'max-h-48 bg-slate-900/70 border border-slate-800/80 shadow-none rounded-2xl p-2 overflow-auto',
+                              wrapper: 'max-h-48 bg-transparent border border-slate-800 shadow-none rounded-lg p-0 overflow-auto',
                               table: 'min-w-full text-[11px]',
-                              th: 'bg-slate-800/80 text-slate-400 text-[11px] font-medium h-8 px-2.5 whitespace-nowrap first:rounded-l-lg last:rounded-r-lg',
+                              th: 'bg-slate-800/80 text-slate-400 text-[11px] font-medium h-8 px-2.5 whitespace-nowrap',
                               td: 'text-[11px] py-2 px-2.5',
                             }}
                           >
@@ -1293,10 +1266,10 @@ export function AlertsPage({
                                       <TableCell className="font-mono">{disk.serial || '--'}</TableCell>
                                       <TableCell className="font-mono">
                                         {disk.size_gb ? `${disk.size_gb}GB` : '--'}
-                                        {disk.media ? ` · ${disk.media}` : ''}
+                                        {disk.media ? ` / ${disk.media}` : ''}
                                       </TableCell>
-                                      <TableCell className="font-mono">
-                                        {disk.health || '--'}
+                                      <TableCell>
+                                        {formatHealthStatus(disk.health)}
                                       </TableCell>
                                     </TableRow>
                                   );
@@ -1311,7 +1284,7 @@ export function AlertsPage({
 
                 {/* 链路故障详情 */}
                 {detailAlert.kind === 'link' && detailAlert.link && (
-                  <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+                  <div className="pt-4">
                     <div className="text-slate-300 font-semibold mb-2">故障链路详情</div>
                     <div className="grid grid-cols-2 gap-x-4 gap-y-2">
                       <div>
@@ -1399,9 +1372,6 @@ export function AlertsPage({
                   >
                     取消忽略
                   </Button>
-                )}
-                {(currentUser ? hasPermission(currentUser, 'alert:manage') : role === 'admin') && detailAlert.severity === 'critical' && (
-                  <span className="text-[11px] text-rose-400/80 mr-auto">严重告警不可忽略（已修复可点击标记恢复）</span>
                 )}
                 <Button variant="flat" onPress={() => setDetailAlert(null)}>
                   关闭

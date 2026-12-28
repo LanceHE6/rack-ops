@@ -520,7 +520,7 @@ export function FloorPlan2D({
       {editMode && (
         <div className="shrink-0 px-4 py-2 rk-floor-edit-banner flex items-center justify-between gap-3 flex-wrap">
           <span className="text-xs leading-relaxed">
-            编辑模式：拖动机柜或机排标签按整格吸附 · 虚线框添加机柜 · × 删除 · 修改需点击「保存修改」生效
+            编辑模式：拖拽机柜或机排调整位置，点击虚线框添加机柜，完成后点击「保存修改」生效
           </span>
           {(canEditTopology ?? userRole === 'admin') && (
             <Button
@@ -556,7 +556,7 @@ export function FloorPlan2D({
         }}
       >
         {/* 机房范围轮廓 */}
-        <div className="absolute inset-0 rounded-2xl border border-sky-500/25 shadow-[inset_0_0_120px_rgba(14,116,144,0.14)] pointer-events-none" />
+        <div className="absolute inset-0 rounded-2xl border border-sky-500/25 pointer-events-none" />
 
         {(() => {
           const anchorRow = localRows.find((r) => (r.racks?.length || 0) > 0) || localRows[0];
@@ -654,13 +654,13 @@ export function FloorPlan2D({
                 }
                 const healthStateText =
                   rack.health_state === 'critical'
-                    ? `严重告警：${criticalCount} 台设备健康态为 critical`
+                    ? `严重告警：${criticalCount} 台设备状态严重`
                     : rack.health_state === 'warning'
-                    ? `告警：${warningCount} 台设备健康态为 warning`
+                    ? `告警：${warningCount} 台设备状态预警`
                     : rack.health_state === 'ok'
                     ? '全部已采集设备健康'
-                    : '无采集数据（设备未上报遥测）';
-                const healthTitle = `${healthStateText}${offlineCount > 0 ? ` · ${offlineCount} 台离线` : ''}`;
+                    : '暂无采集数据';
+                const healthTitle = `${healthStateText}${offlineCount > 0 ? `，${offlineCount} 台离线` : ''}`;
                 const isCritical = rack.health_state === 'critical';
                 const isWarning = rack.health_state === 'warning';
                 const alarmClass = isCritical
@@ -714,18 +714,20 @@ export function FloorPlan2D({
                             : '0 6px 18px rgba(0,0,0,0.45)',
                       }}
                     >
-                      <div
-                        className={`absolute inset-x-2 top-1.5 h-1 rounded-full ${
-                          isCritical ? 'bg-red-500/90' : isWarning ? 'bg-amber-400/90' : 'bg-slate-600/40'
-                        }`}
-                      />
+                      {(isCritical || isWarning) && (
+                        <div
+                          className={`absolute inset-x-2 top-1.5 h-1 rounded-full ${
+                            isCritical ? 'bg-red-500/90' : 'bg-amber-400/90'
+                          }`}
+                        />
+                      )}
                       <div className="relative h-full flex flex-col justify-between p-2 pr-4 pt-3">
                         <div className="flex items-start justify-between gap-1">
                           <span className="font-mono text-sm font-bold text-sky-300">{rack.code}</span>
                           <span
                             title={healthTitle}
                             className={`w-2 h-2 rounded-full mt-1 shrink-0 ${rack.health_state === 'critical' ? 'led-critical' : ''}`}
-                            style={{ background: healthColor(rack.health_state), boxShadow: `0 0 6px ${healthColor(rack.health_state)}` }}
+                            style={{ background: healthColor(rack.health_state) }}
                           />
                         </div>
                         <div className="text-[10px] text-slate-400 truncate">{rack.name}</div>
@@ -855,10 +857,10 @@ export function FloorPlan2D({
         <span className="w-px h-3 bg-slate-700" />
         <span className="flex items-center gap-1" title="机柜右上角指示灯：柜内设备健康状态聚合"><span className="w-2 h-2 rounded-full bg-emerald-400" />正常</span>
         <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-400" />告警</span>
-        <span className="flex items-center gap-1" title="红色闪烁：柜内存在 critical 健康态设备"><span className="w-2 h-2 rounded-full bg-red-400 led-critical" />严重(闪烁)</span>
-        <span className="flex items-center gap-1" title="灰色：设备尚未采集到遥测数据"><span className="w-2 h-2 rounded-full bg-slate-500" />无数据</span>
+        <span className="flex items-center gap-1" title="红色闪烁表示柜内存在严重告警设备"><span className="w-2 h-2 rounded-full bg-red-400 led-critical" />严重</span>
+        <span className="flex items-center gap-1" title="灰色表示设备尚未采集到遥测数据"><span className="w-2 h-2 rounded-full bg-slate-500" />无数据</span>
         <span className="w-px h-3 bg-slate-700" />
-        <span className="flex items-center gap-1" title="卡片内温度：渲染的是设备传感器读数，不是机房环境温度">
+        <span className="flex items-center gap-1" title="卡片内温度为设备传感器读数，非机房环境温度">
           <Thermometer className="w-3 h-3 text-amber-300" />最高温
           <Wind className="w-3 h-3 text-slate-400" />进风温
         </span>
@@ -898,16 +900,20 @@ export function FloorPlan2D({
             />
           </div>
           <div className="text-[10px] font-mono text-sky-300 mt-1">{hoverInfo.device.mgmt_ip || '无管理 IP'}</div>
-          <div className="text-[10px] text-slate-400 mt-1">
-            {hoverInfo.device.vendor} {hoverInfo.device.model} · U{hoverInfo.device.start_u}~U
-            {hoverInfo.device.start_u + hoverInfo.device.u_height - 1}
+          <div className="flex items-center gap-2 text-[10px] text-slate-400 mt-1">
+            <span className="truncate">{hoverInfo.device.vendor} {hoverInfo.device.model}</span>
+            <span className="shrink-0 font-mono">U{hoverInfo.device.start_u}~U{hoverInfo.device.start_u + hoverInfo.device.u_height - 1}</span>
           </div>
-          <div className="text-[10px] text-slate-400">
-            {hoverInfo.device.telemetry?.online_status === 'online' ? '在线' : hoverInfo.device.telemetry?.online_status === 'offline' ? '离线' : '状态未知'}
-            {hoverInfo.device.telemetry?.max_temp_c != null && hoverInfo.device.telemetry.max_temp_c > 0
-              ? ` · ${Math.round(hoverInfo.device.telemetry.max_temp_c)}°C`
-              : ''}
-            {hoverInfo.device.owner ? ` · 使用人 ${hoverInfo.device.owner}` : ''}
+          <div className="flex items-center gap-2 text-[10px] text-slate-400 mt-0.5">
+            <span>
+              {hoverInfo.device.telemetry?.online_status === 'online' ? '在线' : hoverInfo.device.telemetry?.online_status === 'offline' ? '离线' : '状态未知'}
+            </span>
+            {hoverInfo.device.telemetry?.max_temp_c != null && hoverInfo.device.telemetry.max_temp_c > 0 && (
+              <span className="font-mono">{Math.round(hoverInfo.device.telemetry.max_temp_c)}°C</span>
+            )}
+            {hoverInfo.device.owner && (
+              <span className="truncate">使用人 {hoverInfo.device.owner}</span>
+            )}
           </div>
         </div>
       )}

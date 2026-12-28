@@ -115,7 +115,7 @@ export function NetworkTopoInspector({
         {selectedNode && (
           <>
             {/* 节点主标题与状态 */}
-            <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2">
+            <div className="space-y-2.5">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div
@@ -223,7 +223,7 @@ export function NetworkTopoInspector({
                       >
                         在机柜中查看
                       </Button>
-                      <Tooltip content="在 3D 机房透视中定位" placement="top" className="text-[11px]">
+                      <Tooltip content="在 3D 视图中定位" placement="top" className="text-[11px]">
                         <Button
                           size="sm"
                           isIconOnly
@@ -244,7 +244,7 @@ export function NetworkTopoInspector({
 
             {/* 设备属性明细 */}
             {selectedNode.kind === 'device' && (
-              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2">
+              <div className="pt-4 border-t border-slate-800 space-y-2">
                 <div className="text-[11px] font-semibold text-slate-300 flex items-center gap-1.5">
                   <Layers className="w-3.5 h-3.5 text-sky-400" />
                   资产与网络属性
@@ -260,7 +260,7 @@ export function NetworkTopoInspector({
                         : '',
                     ]
                       .filter(Boolean)
-                      .join(' · ') || '—'}
+                      .join(' / ') || '—'}
                   </dd>
                   <dt className="text-slate-500">厂商型号</dt>
                   <dd className="text-slate-200 break-words">
@@ -332,7 +332,7 @@ export function NetworkTopoInspector({
             )}
 
             {/* 关联链路列表 */}
-            <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2">
+            <div className="pt-4 border-t border-slate-800 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-semibold text-slate-300 flex items-center gap-1.5">
                   <Network className="w-3.5 h-3.5 text-emerald-400" />
@@ -342,7 +342,7 @@ export function NetworkTopoInspector({
               {connectedLinks.length === 0 ? (
                 <div className="text-[11px] text-slate-500 py-2">当前可见视图下暂无关联链路</div>
               ) : (
-                <div className="space-y-1.5">
+                <div className="divide-y divide-slate-800/70">
                   {connectedLinks.map((l) => {
                     const isSource = l.source_key === selectedNode.key;
                     const peerKey = isSource ? l.target_key : l.source_key;
@@ -355,7 +355,7 @@ export function NetworkTopoInspector({
                     return (
                       <div
                         key={l.id}
-                        className="rounded-lg border border-slate-800 bg-slate-900/70 p-2 hover:border-sky-500/50 transition"
+                        className="py-2 transition"
                       >
                         <div className="flex items-center justify-between gap-1.5">
                           <button
@@ -385,7 +385,7 @@ export function NetworkTopoInspector({
                             {localPort || '?'} → {peerPort || '?'}
                           </span>
                           <span className="shrink-0">
-                            {formatSpeed(spd)} · {getNetworkPlaneLabel(l.network_plane)}
+                            {formatSpeed(spd)} / {getNetworkPlaneLabel(l.network_plane)}
                           </span>
                         </div>
                         <div className="mt-1 flex items-center gap-2 text-[10px]">
@@ -421,7 +421,7 @@ export function NetworkTopoInspector({
         {selectedLink && (
           <>
             {/* 链路端点概览 */}
-            <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2.5">
+            <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono text-xs font-semibold text-slate-200">
                   链路 #{selectedLink.id}
@@ -442,12 +442,12 @@ export function NetworkTopoInspector({
                 </Chip>
               </div>
 
-              <div className="space-y-1.5 text-[11px]">
-                <div className="rounded-lg bg-slate-900/80 border border-slate-800 p-2">
+              <div className="divide-y divide-slate-800/70 text-[11px]">
+                <div className="py-2">
                   <div className="text-[10px] text-slate-500">本端 (A)</div>
                   <button
                     type="button"
-                    className="font-semibold text-sky-300 hover:underline text-left break-words"
+                    className="font-semibold text-sky-300 hover:underline text-left break-words mt-0.5"
                     onClick={() => {
                       onSelectNode(selectedLink.source_key);
                       onFocusNode(selectedLink.source_key);
@@ -456,17 +456,17 @@ export function NetworkTopoInspector({
                     {nodeMap[selectedLink.source_key]?.name || selectedLink.source_key}
                   </button>
                   <div className="font-mono text-slate-300 mt-0.5">
-                    {selectedLink.a_port_name || '—'} ·{' '}
-                    {formatSpeed(selectedLink.a_port_speed_mbps)} ·{' '}
+                    {selectedLink.a_port_name || '—'} /{' '}
+                    {formatSpeed(selectedLink.a_port_speed_mbps)} /{' '}
                     {selectedLink.a_port_media || selectedLink.a_port_kind || '—'}
                   </div>
                 </div>
 
-                <div className="rounded-lg bg-slate-900/80 border border-slate-800 p-2">
+                <div className="py-2">
                   <div className="text-[10px] text-slate-500">对端 (B)</div>
                   <button
                     type="button"
-                    className="font-semibold text-emerald-300 hover:underline text-left break-words"
+                    className="font-semibold text-emerald-300 hover:underline text-left break-words mt-0.5"
                     onClick={() => {
                       onSelectNode(selectedLink.target_key);
                       onFocusNode(selectedLink.target_key);
@@ -478,7 +478,7 @@ export function NetworkTopoInspector({
                   </button>
                   <div className="font-mono text-slate-300 mt-0.5">
                     {selectedLink.b_port_id
-                      ? `${selectedLink.b_port_name || '—'} · ${formatSpeed(selectedLink.b_port_speed_mbps)} · ${selectedLink.b_port_media || selectedLink.b_port_kind || '—'}`
+                      ? `${selectedLink.b_port_name || '—'} / ${formatSpeed(selectedLink.b_port_speed_mbps)} / ${selectedLink.b_port_media || selectedLink.b_port_kind || '—'}`
                       : `外部端点: ${selectedLink.b_external || '—'}`}
                   </div>
                 </div>
@@ -486,7 +486,7 @@ export function NetworkTopoInspector({
             </div>
 
             {/* 链路属性（只读展示） */}
-            <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2.5">
+            <div className="pt-4 border-t border-slate-800 space-y-2.5">
               <div className="text-[11px] font-semibold text-slate-300 flex items-center gap-1.5">
                 <Activity className="w-3.5 h-3.5 text-sky-400" />
                 链路属性

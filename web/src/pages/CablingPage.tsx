@@ -34,7 +34,6 @@ import {
   PAGE_SHELL_CLASS,
   PAGE_TOOLBAR_CLASS,
   TOOLBAR_ACTION_BTN_CLASS,
-  TOOLBAR_CHIP_CLASS,
   TOOLBAR_INPUT_CLASSNAMES,
   TOOLBAR_REFRESH_BTN_CLASS,
   TOOLBAR_SELECT_CLASSNAMES,
@@ -346,14 +345,10 @@ export function CablingPage({
             {returnLabel}
           </Button>
         )}
-        <Chip
-          size="sm"
-          variant="flat"
-          className={TOOLBAR_CHIP_CLASS}
-          startContent={<Cable className="w-3 h-3 ml-1 text-sky-400" />}
-        >
-          共 {filtered.length} 条链路
-        </Chip>
+        <span className="inline-flex items-center gap-1.5 text-xs text-slate-400">
+          <Cable className="w-3.5 h-3.5 text-slate-500" />
+          <span>共 {filtered.length} 条链路</span>
+        </span>
         <div data-tour="cabling-filters" className="flex flex-wrap items-center gap-2">
           <Input
             size="sm"
@@ -420,14 +415,14 @@ export function CablingPage({
           {((currentUser ? hasPermission(currentUser, 'cabling:write') : role === 'admin')) && (
             <Button
               size="sm"
-              color="secondary"
+              color="primary"
               variant="flat"
               data-tour="cabling-discover"
               className={TOOLBAR_ACTION_BTN_CLASS}
               startContent={<Wand2 className="w-3.5 h-3.5" />}
               onPress={() => setDiscoverOpen(true)}
             >
-              自动发现连线 (LLDP/MAC)
+              自动发现连线
             </Button>
           )}
           <Button
@@ -442,10 +437,9 @@ export function CablingPage({
           </Button>
           <Button
             size="sm"
-            color="primary"
             variant="flat"
             data-tour="cabling-export"
-            className={TOOLBAR_ACTION_BTN_CLASS}
+            className={TOOLBAR_REFRESH_BTN_CLASS}
             startContent={<Download className="w-3.5 h-3.5" />}
             onPress={exportCsv}
           >
@@ -472,8 +466,8 @@ export function CablingPage({
         >
           <TableHeader>
             <TableColumn className="w-12 text-center">序号</TableColumn>
-            <TableColumn>本端（设备 / 端口 / 规格）</TableColumn>
-            <TableColumn>对端（设备 / 端口 / 规格）</TableColumn>
+            <TableColumn>本端</TableColumn>
+            <TableColumn>对端</TableColumn>
             <TableColumn>线缆信息</TableColumn>
             <TableColumn className="w-20">状态</TableColumn>
             <TableColumn>备注</TableColumn>
@@ -481,11 +475,7 @@ export function CablingPage({
             <TableColumn className="text-center w-28">操作</TableColumn>
           </TableHeader>
           <TableBody
-            emptyContent={
-              loading
-                ? '加载中...'
-                : '暂无接线记录，可在机柜抽屉网口面板接线或使用「自动发现连线」'
-            }
+            emptyContent={loading ? '加载中...' : '暂无接线记录'}
             items={filtered.map((l, idx) => ({ ...l, _idx: idx + 1 }))}
           >
             {(l) => (
@@ -510,10 +500,10 @@ export function CablingPage({
                       </Chip>
                     )}
                   </div>
-                  <div className="mt-0.5 flex items-center flex-wrap gap-1.5">
+                  <div className="mt-0.5 flex items-center flex-wrap gap-2">
                     <span className="text-sky-300 font-mono">{l.a_port_name}</span>
-                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-800/80 text-slate-300 border border-slate-700/70">
-                      {KIND_TEXT[l.a_port_kind] || l.a_port_kind || '未知'} · {SPEED_TEXT(l.a_port_speed_mbps)}
+                    <span className="text-[11px] text-slate-400">
+                      {KIND_TEXT[l.a_port_kind] || l.a_port_kind || '未知'} {SPEED_TEXT(l.a_port_speed_mbps)}
                     </span>
                   </div>
                 </TableCell>
@@ -543,10 +533,10 @@ export function CablingPage({
                           </Chip>
                         )}
                       </div>
-                      <div className="mt-0.5 flex items-center flex-wrap gap-1.5">
+                      <div className="mt-0.5 flex items-center flex-wrap gap-2">
                         <span className="text-emerald-300 font-mono">{l.b_port_name}</span>
-                        <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-800/80 text-slate-300 border border-slate-700/70">
-                          {KIND_TEXT[l.b_port_kind] || l.b_port_kind || '未知'} · {SPEED_TEXT(l.b_port_speed_mbps)}
+                        <span className="text-[11px] text-slate-400">
+                          {KIND_TEXT[l.b_port_kind] || l.b_port_kind || '未知'} {SPEED_TEXT(l.b_port_speed_mbps)}
                         </span>
                       </div>
                     </>
@@ -561,7 +551,7 @@ export function CablingPage({
                   <div>{CABLE_TEXT[l.cable_kind] || l.cable_kind}</div>
                   {(l.cable_label || l.length_m != null) && (
                     <div className="text-[11px] text-slate-500 mt-0.5">
-                      {[l.cable_label, l.length_m != null ? `${l.length_m}m` : ''].filter(Boolean).join(' · ')}
+                      {[l.cable_label, l.length_m != null ? `${l.length_m}m` : ''].filter(Boolean).join(' / ')}
                     </div>
                   )}
                 </TableCell>
@@ -591,7 +581,7 @@ export function CablingPage({
                 <TableCell className="px-3 py-2 align-top text-right">
                   <div className="inline-flex items-center gap-1">
                     {onLocateDevice && (
-                      <Tooltip content="在 3D 视图中定位该线缆及本端/对端设备" placement="top" className="text-[11px]">
+                      <Tooltip content="3D 定位线缆" placement="top" className="text-[11px]">
                         <Button
                           size="sm"
                           isIconOnly
@@ -606,7 +596,7 @@ export function CablingPage({
                     )}
                     {((currentUser ? hasPermission(currentUser, 'cabling:write') : role === 'admin')) && (
                       <>
-                        <Tooltip content="修改线缆 / 状态 / 备注" placement="top" className="text-[11px]">
+                        <Tooltip content="编辑链路" placement="top" className="text-[11px]">
                           <Button
                             size="sm"
                             isIconOnly
@@ -618,7 +608,7 @@ export function CablingPage({
                             <Edit className="w-3.5 h-3.5" />
                           </Button>
                         </Tooltip>
-                        <Tooltip content="断开该条网线" placement="top" className="text-[11px]">
+                        <Tooltip content="断开链路" placement="top" className="text-[11px]">
                           <Button
                             size="sm"
                             isIconOnly
@@ -640,17 +630,15 @@ export function CablingPage({
         </ResizableTable>
       </div>
 
-      {/* 修改链路信息弹窗 */}
+      {/* 编辑链路弹窗 */}
       <Modal isOpen={!!editLink} onClose={() => setEditLink(null)} size="md" placement="center">
         <ModalContent className="bg-slate-900 border border-slate-700 text-slate-100">
-          <ModalHeader className="text-sm font-semibold">
-            修改链路 · {editLink?.a_device_name}:{editLink?.a_port_name}
-          </ModalHeader>
+          <ModalHeader className="text-sm font-semibold">编辑链路</ModalHeader>
           <ModalBody className="gap-3">
-            <div className="text-xs text-slate-400 bg-slate-800/50 rounded px-2.5 py-1.5">
-              对端：
+            <div className="text-xs text-slate-400 font-mono truncate">
+              {editLink?.a_device_name}:{editLink?.a_port_name} →{' '}
               {editLink?.b_port_id
-                ? `${editLink.b_device_name} : ${editLink.b_port_name}`
+                ? `${editLink.b_device_name}:${editLink.b_port_name}`
                 : editLink?.b_external || '外部端点'}
             </div>
             <div className="grid grid-cols-2 gap-2">

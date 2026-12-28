@@ -54,7 +54,6 @@ import {
   PAGE_SHELL_CLASS,
   PAGE_TOOLBAR_CLASS,
   TOOLBAR_ACTION_BTN_CLASS,
-  TOOLBAR_CHIP_CLASS,
   TOOLBAR_INPUT_CLASSNAMES,
   TOOLBAR_REFRESH_BTN_CLASS,
   TOOLBAR_SELECT_CLASSNAMES,
@@ -452,28 +451,18 @@ export function UsersPage({
 
       {/* 工具栏 */}
       <div className={PAGE_TOOLBAR_CLASS}>
-        <Chip
-          size="sm"
-          variant="flat"
-          className={TOOLBAR_CHIP_CLASS}
-          startContent={<UsersIcon className="w-3.5 h-3.5 ml-1 text-sky-400" />}
-        >
-          共 {stats.total} 人
-        </Chip>
-        <Chip size="sm" variant="flat" color="primary" className="h-7 text-xs">
-          管理员 {stats.admin}
-        </Chip>
-        <Chip size="sm" variant="flat" color="secondary" className="h-7 text-xs">
-          运维 {stats.operator}
-        </Chip>
-        <Chip size="sm" variant="flat" className={TOOLBAR_CHIP_CLASS}>
-          只读 {stats.viewer}
-        </Chip>
-        {stats.disabled > 0 && (
-          <Chip size="sm" variant="flat" color="danger" className="h-7 text-xs">
-            已禁用 {stats.disabled}
-          </Chip>
-        )}
+        <div className="inline-flex items-center gap-3 text-xs text-slate-400">
+          <span className="inline-flex items-center gap-1.5">
+            <UsersIcon className="w-3.5 h-3.5 text-slate-500" />
+            <span>共 {stats.total} 人</span>
+          </span>
+          <span>管理员 {stats.admin}</span>
+          <span>运维 {stats.operator}</span>
+          <span>只读 {stats.viewer}</span>
+          {stats.disabled > 0 && (
+            <span className="text-rose-400 font-medium">已禁用 {stats.disabled}</span>
+          )}
+        </div>
 
         <Input
           size="sm"
@@ -569,7 +558,7 @@ export function UsersPage({
             <TableColumn className="w-12 text-center">序号</TableColumn>
             <TableColumn>账号 / 姓名</TableColumn>
             <TableColumn>部门 / 备注</TableColumn>
-            <TableColumn className="w-32">角色模板</TableColumn>
+            <TableColumn className="w-32">角色</TableColumn>
             <TableColumn>生效权限</TableColumn>
             <TableColumn className="w-32">账号状态</TableColumn>
             <TableColumn className="w-44">最后登录</TableColumn>
@@ -617,22 +606,19 @@ export function UsersPage({
                       content={
                         <div className="max-w-xs py-1 text-xs space-y-1">
                           <div className="font-semibold text-sky-300">
-                            {u.has_custom_permissions ? '自定义权限集合' : `${roleLabel(u.role)}默认权限`}
+                            {u.has_custom_permissions ? '自定义权限' : `${roleLabel(u.role)}默认权限`}
                           </div>
                           <div className="text-slate-200 leading-relaxed">{permSummaryText}</div>
                         </div>
                       }
                     >
-                      <div className="inline-flex items-center gap-1.5 cursor-help">
-                        <Chip
-                          size="sm"
-                          variant="flat"
-                          color={u.has_custom_permissions ? 'warning' : 'default'}
-                          className="text-xs"
-                        >
-                          {u.has_custom_permissions ? '自定义' : '角色默认'} · {effPerms.length} 项
-                        </Chip>
-                      </div>
+                      <span
+                        className={`text-xs cursor-help ${
+                          u.has_custom_permissions ? 'text-amber-400 font-medium' : 'text-slate-300'
+                        }`}
+                      >
+                        {u.has_custom_permissions ? '自定义' : '默认'}（{effPerms.length} 项）
+                      </span>
                     </Tooltip>
                   </TableCell>
                   <TableCell>
@@ -774,7 +760,7 @@ export function UsersPage({
                 />
                 <Select
                   disableAnimation
-                  label="基础角色模板"
+                  label="角色"
                   size="sm"
                   isDisabled={isEditingDefaultAdmin}
                   selectedKeys={[role]}
@@ -782,9 +768,7 @@ export function UsersPage({
                   classNames={{ trigger: 'bg-slate-800 border-slate-700' }}
                 >
                   {rolesMeta.map((rm) => (
-                    <SelectItem key={rm.role}>
-                      {rm.name}（{rm.role}）
-                    </SelectItem>
+                    <SelectItem key={rm.role}>{rm.name}</SelectItem>
                   ))}
                 </Select>
               </div>
@@ -812,12 +796,10 @@ export function UsersPage({
             </div>
 
             {editingUser && (
-              <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-slate-800/60 border border-slate-700/70">
+              <div className="flex items-center justify-between pt-3 border-t border-slate-800">
                 <div>
-                  <div className="text-sm font-medium text-slate-200">账号启用状态</div>
-                  <div className="text-xs text-slate-400">
-                    禁用后该账号无法登录，且已有登录会话会立即失效
-                  </div>
+                  <div className="text-sm font-medium text-slate-200">账号启用</div>
+                  <div className="text-xs text-slate-400">禁用后无法登录且现有会话失效</div>
                 </div>
                 <Switch
                   size="sm"
@@ -829,20 +811,17 @@ export function UsersPage({
               </div>
             )}
 
-            {/* 细粒度模块权限配置 */}
-            <div data-tour="user-form-role" className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5 space-y-3">
+            {/* 模块权限配置 */}
+            <div data-tour="user-form-role" className="border-t border-slate-800 pt-3 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <div className="text-sm font-semibold text-slate-200 flex items-center gap-1.5">
-                    <ShieldCheck className="w-4 h-4 text-sky-400" />
-                    细粒度模块权限
-                  </div>
+                  <div className="text-sm font-medium text-slate-200">模块权限</div>
                   <div className="text-xs text-slate-400 mt-0.5">
                     {isEditingDefaultAdmin
-                      ? '默认管理员 admin 始终保留全部系统权限'
+                      ? '默认管理员保留全部权限'
                       : useCustomPerms
-                      ? '已启用自定义权限，可按模块自由勾选或取消'
-                      : `当前沿用「${roleLabel(role)}」默认权限（共 ${(ROLE_DEFAULT_PERMISSIONS[role] || []).length} 项）`}
+                      ? '自定义模块权限'
+                      : `沿用「${roleLabel(role)}」默认权限（${(ROLE_DEFAULT_PERMISSIONS[role] || []).length} 项）`}
                   </div>
                 </div>
                 {!isEditingDefaultAdmin && (
@@ -850,14 +829,14 @@ export function UsersPage({
                     {useCustomPerms && (
                       <Button
                         size="sm"
-                        variant="flat"
-                        className="h-7 text-xs bg-slate-800 text-slate-300"
+                        variant="light"
+                        className="h-7 text-xs text-slate-300"
                         onPress={() => {
                           setUseCustomPerms(false);
                           setSelectedPerms(ROLE_DEFAULT_PERMISSIONS[role] || []);
                         }}
                       >
-                        恢复角色默认
+                        恢复默认
                       </Button>
                     )}
                     <Switch
@@ -876,13 +855,12 @@ export function UsersPage({
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4">
                 {groupedPerms.map(([groupName, items]) => (
-                  <div
-                    key={groupName}
-                    className="rounded-lg border border-slate-800/80 bg-slate-900/60 p-2.5 space-y-2"
-                  >
-                    <div className="text-xs font-semibold text-sky-400">{groupName}</div>
+                  <div key={groupName} className="space-y-2">
+                    <div className="text-xs font-medium text-slate-400 border-b border-slate-800/80 pb-1">
+                      {groupName}
+                    </div>
                     <div className="space-y-1.5">
                       {items.map((pm) => {
                         const checked = isEditingDefaultAdmin
@@ -994,11 +972,8 @@ export function UsersPage({
             <ShieldCheck className="w-4 h-4 text-sky-400" />
             <span>角色与模块权限矩阵</span>
           </ModalHeader>
-          <ModalBody className="py-4 space-y-3">
-            <p className="text-xs text-slate-400">
-              下方展示三种预设角色的默认权限；编辑具体成员时，还可在角色模板基础上开启「自定义权限」按需微调。
-            </p>
-            <div className="overflow-auto rounded-xl border border-slate-800">
+          <ModalBody className="py-4">
+            <div className="overflow-auto rounded-lg border border-slate-800">
               <table className="w-full text-xs">
                 <thead>
                   <tr>
@@ -1014,9 +989,8 @@ export function UsersPage({
                 <tbody>
                   {permsMeta.map((pm) => (
                     <tr key={pm.code}>
-                      <td className="py-2 px-3 font-medium text-slate-200 whitespace-nowrap">
+                      <td className="py-2 px-3 font-medium text-slate-200 whitespace-nowrap" title={pm.code}>
                         {pm.name}
-                        <span className="ml-1.5 text-[11px] font-mono text-slate-500">{pm.code}</span>
                       </td>
                       <td className="py-2 px-3 text-slate-400">{pm.description}</td>
                       {rolesMeta.map((rm) => {
@@ -1038,8 +1012,8 @@ export function UsersPage({
             </div>
           </ModalBody>
           <ModalFooter className="border-t border-slate-800">
-            <Button color="primary" variant="flat" onPress={() => setMatrixOpen(false)}>
-              知道了
+            <Button variant="flat" onPress={() => setMatrixOpen(false)}>
+              关闭
             </Button>
           </ModalFooter>
         </ModalContent>

@@ -9,7 +9,7 @@ import {
   Checkbox,
   Chip,
 } from '@heroui/react';
-import { BookOpen, Compass, Sparkles } from 'lucide-react';
+import { BookOpen, Compass } from 'lucide-react';
 import { User } from '../../types';
 import { roleChipColor, roleLabel } from '../../utils/permissions';
 import { getWelcomeConfig } from './guideConfig';
@@ -52,11 +52,8 @@ export function WelcomeGuideModal({
       }}
     >
       <ModalContent>
-        <ModalHeader className="border-b border-slate-800 flex flex-col gap-1.5 pb-3">
+        <ModalHeader className="border-b border-slate-800 pb-3">
           <div className="flex items-center gap-2 flex-wrap pr-6">
-            <span className="w-7 h-7 rounded-lg bg-sky-500/15 border border-sky-500/30 flex items-center justify-center text-sky-400 shrink-0">
-              <Sparkles className="w-4 h-4" />
-            </span>
             <span className="text-base font-bold text-slate-100">
               欢迎使用 RackOps，{displayName}
             </span>
@@ -64,27 +61,20 @@ export function WelcomeGuideModal({
               {roleLabel(currentUser.role)}
             </Chip>
           </div>
-          <p className="text-xs font-normal text-slate-400">{welcome.subtitle}</p>
         </ModalHeader>
 
         <ModalBody className="py-4 space-y-4">
-          <div className="p-3 rounded-lg bg-sky-500/10 border border-sky-500/25 text-xs text-slate-200 leading-relaxed">
-            <div className="font-semibold text-sky-300 mb-1">{welcome.title}</div>
-            <div>{welcome.description}</div>
-          </div>
+          {welcome.description && (
+            <p className="text-xs text-slate-400 leading-relaxed">{welcome.description}</p>
+          )}
 
-          <div className="space-y-2">
-            <div className="text-xs font-semibold text-slate-300">
-              为您准备的核心上手路径（共 {welcome.steps.length} 步）
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="space-y-1.5">
+            <div className="text-xs font-semibold text-slate-300">上手步骤</div>
+            <div className="divide-y divide-slate-800">
               {welcome.steps.map((step, idx) => (
-                <div
-                  key={step.title}
-                  className="p-3 rounded-lg bg-slate-800 border border-slate-700 flex items-start gap-2.5"
-                >
-                  <span className="w-5 h-5 rounded-full bg-sky-500/20 border border-sky-500/40 text-sky-400 text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5">
-                    {idx + 1}
+                <div key={step.title} className="py-2.5 flex items-baseline gap-3">
+                  <span className="text-xs font-mono text-slate-500 w-4 shrink-0">
+                    {idx + 1}.
                   </span>
                   <div className="min-w-0">
                     <div className="text-xs font-semibold text-slate-100">{step.title}</div>
@@ -105,7 +95,7 @@ export function WelcomeGuideModal({
             onValueChange={setDontShowAgain}
             classNames={{ label: 'text-xs text-slate-400' }}
           >
-            不再自动弹出（后续可随时点击顶栏「操作向导」打开）
+            下次不再弹出
           </Checkbox>
 
           <div className="flex items-center justify-end gap-2 flex-wrap shrink-0">
@@ -124,7 +114,7 @@ export function WelcomeGuideModal({
               startContent={<BookOpen className="w-3.5 h-3.5 text-sky-400" />}
               onPress={onOpenDrawer}
             >
-              打开上手清单与指南
+              查看上手清单
             </Button>
             <Button
               size="sm"
@@ -133,7 +123,7 @@ export function WelcomeGuideModal({
               startContent={<Compass className="w-3.5 h-3.5" />}
               onPress={onStartTour}
             >
-              开始交互式跨页引导
+              开始引导
             </Button>
           </div>
         </ModalFooter>
