@@ -221,13 +221,21 @@ export function FloorPlan2D({
     const b = computeRackBounds(useRows || localRowsRef.current);
     const w = (b.maxX - b.minX) * UNIT;
     const h = (b.maxY - b.minY) * UNIT;
-    const s = clamp(Math.min((rect.width - 48) / w, (rect.height - 48) / h), 0.3, 2.2);
+    // 为顶部机排标签（zy - 14）与底部图例/缩放条预留留白，确保默认适配不贴边不遮挡
+    const padX = 64;
+    const padTop = 56;
+    const padBottom = 60;
+    const availW = Math.max(80, rect.width - padX * 2);
+    const availH = Math.max(80, rect.height - padTop - padBottom);
+    const s = clamp(Math.min(availW / w, availH / h), 0.3, 2.2);
     setScale(s);
-    // 以机柜包围盒为中心；容器与世界共用 computeFloorBounds 原点
+    // 以机柜包围盒为中心；容器与世界共用 computeFloorBounds 原点，Y 轴居中于安全可视带
     const floor = computeFloorBounds(useRows || localRowsRef.current);
+    const centerX = rect.width / 2;
+    const centerY = padTop + availH / 2;
     setOffset({
-      x: rect.width / 2 - ((b.minX + b.maxX) / 2 - floor.minX) * UNIT * s,
-      y: rect.height / 2 - ((b.minY + b.maxY) / 2 - floor.minY) * UNIT * s,
+      x: centerX - ((b.minX + b.maxX) / 2 - floor.minX) * UNIT * s,
+      y: centerY - ((b.minY + b.maxY) / 2 - floor.minY) * UNIT * s,
     });
   };
 
@@ -507,13 +515,36 @@ export function FloorPlan2D({
   };
 
   return (
-    <div
-      ref={containerRef}
-      data-floor-container="1"
-      className={`relative w-full h-full overflow-hidden ${dragging ? 'dragging' : ''}`}
-      style={{ ...gridStyle, cursor: dragging ? 'grabbing' : editMode ? 'default' : 'grab' }}
-      onPointerDown={startPan}
-    >
+    <div className={`w-full h-full flex flex-col overflow-hidden ${dragging ? 'dragging' : ''}`}>
+      {/* 编辑模式独立流式提示栏：与画布上下分离，彻底避免与机排标签重叠遮挡 */}
+      {editMode && (
+        <div className="shrink-0 px-4 py-2 rk-floor-edit-banner flex items-center justify-between gap-3 flex-wrap">
+          <span className="text-xs leading-relaxed">
+            编辑模式：拖动机柜或机排标签按整格吸附 · 虚线框添加机柜 · × 删除 · 修改需点击「保存修改」生效
+          </span>
+          {(canEditTopology ?? userRole === 'admin') && (
+            <Button
+              size="sm"
+              color="primary"
+              variant="flat"
+              data-tour="edit-add-row"
+              startContent={<Plus className="w-4 h-4" />}
+              onPress={onAddRow}
+              className="text-xs h-7 shrink-0"
+            >
+              新增机排
+            </Button>
+          )}
+        </div>
+      )}
+
+      <div
+        ref={containerRef}
+        data-floor-container="1"
+        className="relative flex-1 min-h-0 w-full overflow-hidden"
+        style={{ ...gridStyle, cursor: dragging ? 'grabbing' : editMode ? 'default' : 'grab' }}
+        onPointerDown={startPan}
+      >
       {/* 机柜/机排层 */}
       <div
         className="absolute top-0 left-0"
@@ -816,31 +847,6 @@ export function FloorPlan2D({
         )}
       </div>
 
-      {/* 左上角状态 */}
-      <div className="absolute top-3 left-4 flex flex-col gap-2 pointer-events-none">
-        {editMode && (
-          <div className="px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/40 text-[11px] text-amber-200 max-w-md">
-            编辑模式：拖动机柜/机排标签按整格吸附 · 虚线框添加机柜 · × 删除 · 修改需点击「保存修改」生效
-          </div>
-        )}
-      </div>
-
-      {editMode && (canEditTopology ?? userRole === 'admin') && (
-        <div className="absolute top-3 right-4">
-          <Button
-            size="sm"
-            color="primary"
-            variant="flat"
-            data-tour="edit-add-row"
-            startContent={<Plus className="w-4 h-4" />}
-            onPress={onAddRow}
-            className="text-xs"
-          >
-            新增机排
-          </Button>
-        </div>
-      )}
-
       <div className="absolute bottom-3 left-4 flex items-center gap-3 px-3 py-1.5 rounded-lg bg-slate-900/85 border border-slate-800 text-[10px] text-slate-400 pointer-events-none">
         <span className="flex items-center gap-1"><Server className="w-3 h-3 text-sky-400" />服务器</span>
         <span className="flex items-center gap-1"><EthernetPort className="w-3 h-3 text-emerald-400" />交换机</span>
@@ -919,6 +925,7 @@ export function FloorPlan2D({
           onClose={() => setConfirm(null)}
         />
       )}
+      </div>
     </div>
   );
 }

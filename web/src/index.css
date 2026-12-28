@@ -494,3 +494,15 @@ html[data-theme='light'] .rk-guide-icon-btn:hover {
 .rk-tour-ring {
   animation: rk-tour-ring-pulse 1.8s ease-in-out infinite;
 }
+
+/* ---- 2D 布局编辑模式顶部提示条（独立流式栏，深浅主题对比度清晰） ---- */
+.rk-floor-edit-banner {
+  background-color: rgba(245, 158, 11, 0.1);
+  border-bottom: 1px solid rgba(245, 158, 11, 0.3);
+  color: #fde68a;
+}
+html[data-theme='light'] .rk-floor-edit-banner {
+  background-color: #fffbeb;
+  border-bottom-color: #fcd34d;
+  color: #92400e;
+}
