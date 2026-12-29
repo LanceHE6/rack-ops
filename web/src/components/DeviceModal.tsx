@@ -55,6 +55,7 @@ function inferSubBrand(vendor: string, model: string, type: DeviceType): string 
   if (v.includes('可控') || v.includes('海光') || v.includes('hygon')) return 'hygon';
   if (v.includes('宏杉') || v.includes('macrosan')) return 'san';
   if (v.includes('华三') || v.includes('h3c')) return 'h3c';
+  if (v.includes('迪普') || v.includes('dptech') || m.includes('lsw')) return 'dptech';
   if (v.includes('盛科') || v.includes('centec')) return 'centec';
   if (v.includes('博科') || v.includes('brodade') || v.includes('brocade')) return 'brocade';
   if (type === 'storage') return 'san';

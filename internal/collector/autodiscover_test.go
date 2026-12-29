@@ -242,3 +242,31 @@ func TestMatchDiscoveredLinksBMCPortAndUnmatchedStats(t *testing.T) {
 		t.Fatalf("expected UnmatchedSwitchPorts=1 UnmatchedMACs=1, got %+v", resp.Stats)
 	}
 }
+
+func TestMatchDiscoveredLinksSwitchMGMTPort(t *testing.T) {
+	mgmtSw := &model.Device{ID: 1, Name: "盛科SW 172.20.1.3", Type: model.DeviceTypeSwitch, MgmtIP: "172.20.1.3", SubBrand: "centec"}
+	dptechSw := &model.Device{ID: 2, Name: "迪普交换机1", Type: model.DeviceTypeSwitch, MgmtIP: "172.20.1.41", SubBrand: "dptech"}
+
+	ports := []repository.PortGeomRow{
+		{ID: 10, DeviceID: 1, DeviceName: "盛科SW 172.20.1.3", DeviceType: "switch", Name: "eth-0-16", Kind: "rj45"},
+		{ID: 20, DeviceID: 2, DeviceName: "迪普交换机1", DeviceType: "switch", Name: "MGMT", Slot: "MGMT", Kind: "rj45", Mac: "00:24:ac:f0:9e:07"},
+	}
+
+	raw := map[int64]SwitchRawTelemetry{
+		1: {
+			DeviceID: 1,
+			MacEntries: []MacTableEntry{
+				{Mac: "00:24:ac:f0:9e:07", Port: "eth-0-16"},
+			},
+		},
+	}
+
+	resp := MatchDiscoveredLinks([]*model.Device{mgmtSw, dptechSw}, ports, nil, []*model.Device{mgmtSw}, raw)
+	if len(resp.Candidates) != 1 {
+		t.Fatalf("expected 1 candidate (1.3 eth-0-16 <-> 迪普交换机1 MGMT), got %d: %+v", len(resp.Candidates), resp.Candidates)
+	}
+	c := resp.Candidates[0]
+	if c.APortID != 10 || c.BPortID != 20 || c.BPortName != "MGMT" {
+		t.Fatalf("unexpected candidate endpoints: %+v", c)
+	}
+}

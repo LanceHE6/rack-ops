@@ -3,6 +3,7 @@ package collector
 import (
 	"fmt"
 	"log"
+	"os"
 	"regexp"
 	"sort"
 	"strconv"
@@ -14,23 +15,62 @@ import (
 var (
 	centecPortNameRe = regexp.MustCompile(`(?i)^eth-(\d+)-(\d+)(?:/(\d+))?$`)
 	// 华三物理业务口（刻意排除 MGE / M-GE 带外管理口、Vlan、BAGG、LoopBack 等）
-	h3cPhysPortRe  = regexp.MustCompile(`(?i)^(HGE|FGE|WGE|25GE|XGE|GE|HundredGigE|FortyGigE|Twenty-FiveGigE|Ten-GigabitEthernet|GigabitEthernet)(\d+(?:/\d+)+)$`)
-	portSuffixNums = regexp.MustCompile(`(\d+(?:[/\-]\d+)*)$`)
+	h3cPhysPortRe = regexp.MustCompile(`(?i)^(HGE|FGE|WGE|25GE|XGE|GE|HundredGigE|FortyGigE|Twenty-FiveGigE|Ten-GigabitEthernet|GigabitEthernet)(\d+(?:/\d+)+)$`)
+	// 迪普（DPtech ConPlat）物理业务口（如 twenty-fivegige0_0、hundredgige0_32、tengige0_1、gige0_1；排除 bond/vlan/loopback/mgmt）
+	dptechPhysPortRe = regexp.MustCompile(`(?i)^(hundredgige|fortygige|twenty-fivegige|tengige|gige|eth|ethernet)(\d+(?:[/_]\d+)+)$`)
+	portSuffixNums   = regexp.MustCompile(`(\d+(?:[/\-_]\d+)*)$`)
 	// 博科 switchshow 行格式：Index [Slot] Port Address [Media] Speed State Proto
 	// 兼容 Media 为空（未插模块时为空白或 --）以及多种 Speed（N16 / 16G / AN / 8G / N32）
 	brocadeRowRe = regexp.MustCompile(`^\s*(\d+)\s+(?:(\d+)\s+)?(\d+)\s+[0-9a-fA-F]{6}\s+(?:(id|cu|--)\s+)?((?:N|AN|\d+)[0-9A-Za-z]*)\s+(\S+)\s+FC\b`)
 	speedNumUnitRe = regexp.MustCompile(`(?i)(\d+)\s*(g|m)`)
+	switchMgmtMacRe = regexp.MustCompile(`(?i)(?:hardware\s+address(?:\s+is)?|address\s+is|hw\s*addr|hwaddr|mac(?:\s+address)?|ether)\s*[:=]?\s*([0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}|[0-9a-f]{4}[.-][0-9a-f]{4}[.-][0-9a-f]{4})`)
 )
+
+// parseSwitchMgmtMAC 从交换机带外管理口详情回显中提取并标准化 MAC 地址
+func parseSwitchMgmtMAC(out string) string {
+	clean := ansiCSIRegex.ReplaceAllString(out, "")
+	for _, line := range strings.Split(clean, "\n") {
+		if m := switchMgmtMacRe.FindStringSubmatch(line); len(m) == 2 {
+			if mac := NormalizeMAC(m[1]); mac != "" && mac != "00:00:00:00:00:00" {
+				return mac
+			}
+		}
+	}
+	return ""
+}
+
+// lookupLocalARPMAC 兜底从采集机本地 /proc/net/arp 缓存读取同网段交换机管理 IP 的 MAC 地址
+func lookupLocalARPMAC(ip string) string {
+	target := strings.TrimSpace(ip)
+	if target == "" {
+		return ""
+	}
+	raw, err := os.ReadFile("/proc/net/arp")
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 4 && fields[0] == target {
+			if mac := NormalizeMAC(fields[3]); mac != "" && mac != "00:00:00:00:00:00" {
+				return mac
+			}
+		}
+	}
+	return ""
+}
 
 func detectSwitchBrand(dev *model.Device) string {
 	brand := strings.ToLower(strings.TrimSpace(dev.SubBrand))
-	if brand != "" {
+	if brand != "" && brand != "other" {
 		return brand
 	}
 	v := strings.ToLower(dev.Vendor + " " + dev.Name + " " + dev.Model)
 	switch {
 	case strings.Contains(v, "h3c") || strings.Contains(v, "华三"):
 		return "h3c"
+	case strings.Contains(v, "dptech") || strings.Contains(v, "迪普") || strings.Contains(v, "lsw"):
+		return "dptech"
 	case strings.Contains(v, "brocade") || strings.Contains(v, "博科") || strings.Contains(v, "fc-sw"):
 		return "brocade"
 	default:
@@ -332,6 +372,100 @@ func parseH3CInterfaceBrief(out, source string) []model.DevicePort {
 	return ports
 }
 
+// parseDPtechInterfaceStatus 解析迪普交换机（ConPlat）`show interface status` 输出
+// 示例行：
+//   twenty-fivegige0_0       25000M        0%       0%   full     disable  up     1-4094   twenty-fivegige0_0
+//   hundredgige0_32          100000M       0%       0%   unknown  unknown  down   1        hundredgige0_32
+func parseDPtechInterfaceStatus(out, source string) []model.DevicePort {
+	seen := make(map[string]bool)
+	var ports []model.DevicePort
+	for _, rawLine := range strings.Split(out, "\n") {
+		line := strings.TrimSpace(ansiCSIRegex.ReplaceAllString(rawLine, ""))
+		if line == "" {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		m := dptechPhysPortRe.FindStringSubmatch(fields[0])
+		if len(m) != 3 {
+			continue
+		}
+		name := fields[0]
+		key := strings.ToLower(name)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+
+		prefix := strings.ToLower(m[1])
+		defaultSpeed := 1000
+		defaultHint := "copper"
+		switch prefix {
+		case "hundredgige":
+			defaultSpeed = 100000
+			defaultHint = "fiber"
+		case "fortygige":
+			defaultSpeed = 40000
+			defaultHint = "fiber"
+		case "twenty-fivegige":
+			defaultSpeed = 25000
+			defaultHint = "fiber"
+		case "tengige":
+			defaultSpeed = 10000
+			defaultHint = "fiber"
+		case "gige":
+			defaultSpeed = 1000
+			defaultHint = "copper"
+		}
+
+		speedMbps := parseSpeedTokenMbps(fields[1])
+		if speedMbps == 0 {
+			speedMbps = defaultSpeed
+		}
+
+		linkStatus := "unknown"
+		// 标准列：port-name speed inuti oututi duplex auto state VLAN description
+		if len(fields) >= 7 {
+			st := strings.ToLower(fields[6])
+			switch {
+			case st == "up":
+				linkStatus = "up"
+			case strings.Contains(st, "down"):
+				linkStatus = "down"
+			}
+		} else {
+			for _, tok := range fields[1:] {
+				st := strings.ToLower(tok)
+				if st == "up" {
+					linkStatus = "up"
+					break
+				}
+				if st == "down" || strings.Contains(st, "down") {
+					linkStatus = "down"
+					break
+				}
+			}
+		}
+
+		kind, media := inferSwitchPortKindMedia(speedMbps, defaultHint)
+		adapter := strings.TrimRight(name, "0123456789")
+
+		ports = append(ports, model.DevicePort{
+			Name:       name,
+			Kind:       kind,
+			SpeedMbps:  speedMbps,
+			Media:      media,
+			Source:     source,
+			Adapter:    adapter,
+			LinkStatus: linkStatus,
+		})
+	}
+	sortPortsByTrailingIndex(ports)
+	return ports
+}
+
 // parseBrocadeSwitchShow 解析博科 FC 交换机 `switchshow` 输出
 func parseBrocadeSwitchShow(out, source string) []model.DevicePort {
 	seen := make(map[string]bool)
@@ -430,20 +564,34 @@ func probeSwitchPorts(dev *model.Device, cred *model.DeviceCredential, secret st
 
 	brand := detectSwitchBrand(dev)
 	var cmds []string
+	var mgmtCmd string
 	switch brand {
 	case "h3c":
+		mgmtCmd = "display interface M-GigabitEthernet0/0/0"
 		cmds = []string{
 			"screen-length disable",
 			"display interface brief",
+			mgmtCmd,
+		}
+	case "dptech":
+		mgmtCmd = "show interface meth0_0"
+		cmds = []string{
+			"terminal line 0",
+			"show interface status",
+			mgmtCmd,
 		}
 	case "brocade":
+		mgmtCmd = "ifconfig eth0"
 		cmds = []string{
 			"switchshow",
+			mgmtCmd,
 		}
 	default:
+		mgmtCmd = "show interface mgmt-if"
 		cmds = []string{
 			"terminal length 0",
 			"show interface status",
+			mgmtCmd,
 		}
 	}
 
@@ -473,6 +621,8 @@ func probeSwitchPorts(dev *model.Device, cred *model.DeviceCredential, secret st
 	switch brand {
 	case "h3c":
 		ports = parseH3CInterfaceBrief(outputs["display interface brief"], source)
+	case "dptech":
+		ports = parseDPtechInterfaceStatus(outputs["show interface status"], source)
 	case "brocade":
 		ports = parseBrocadeSwitchShow(outputs["switchshow"], source)
 	default:
@@ -488,6 +638,24 @@ func probeSwitchPorts(dev *model.Device, cred *model.DeviceCredential, secret st
 			log.Printf("[SwitchPorts] %s (%s/%s) cmd=%q 未解析到端口，回显片段: %q", dev.Name, dev.MgmtIP, brand, k, snippet)
 		}
 		return nil, source, fmt.Errorf("已登录交换机（%s），但未解析到物理网口", brand)
+	}
+
+	// 采集交换机 MGMT 带外管理口 MAC（优先 CLI 管理口回显，兜底查本机 /proc/net/arp），回填已有 MGMT 端口
+	mgmtMAC := parseSwitchMgmtMAC(outputs[mgmtCmd])
+	if mgmtMAC == "" {
+		mgmtMAC = lookupLocalARPMAC(dev.MgmtIP)
+	}
+	if mgmtMAC != "" {
+		ports = append(ports, model.DevicePort{
+			Name:       "MGMT",
+			Kind:       model.PortKindRJ45,
+			SpeedMbps:  1000,
+			Media:      model.PortMediaCopper,
+			Source:     source,
+			Adapter:    "MGMT",
+			Mac:        mgmtMAC,
+			LinkStatus: "up",
+		})
 	}
 	return ports, source, nil
 }

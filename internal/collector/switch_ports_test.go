@@ -118,3 +118,75 @@ Index Port Address  Media Speed   State       Proto
 		t.Fatalf("unexpected port2: %+v", ports[2])
 	}
 }
+
+func TestParseDPtechInterfaceStatus(t *testing.T) {
+	dev := &model.Device{Name: "迪普交换机1", Vendor: "迪普", Model: "LSW6600", SubBrand: "other"}
+	if got := detectSwitchBrand(dev); got != "dptech" {
+		t.Fatalf("detectSwitchBrand = %q, want dptech", got)
+	}
+
+	sample := `
+The number of ports: 5
+port information:
+port-name                speed     inuti    oututi   duplex   auto     state  VLAN     description
+bond1                    50000M     0.01%    0.01%   full     disable  up     1-4094   bond1
+twenty-fivegige0_0       25000M        0%       0%   full     disable  up     1-4094   twenty-fivegige0_0
+twenty-fivegige0_1       25000M     0.01%    0.01%   full     disable  up     1-4094   twenty-fivegige0_1
+hundredgige0_32          100000M       0%       0%   unknown  unknown  down   1        hundredgige0_32
+twenty-fivegige0_40      25000M        0%       0%   unknown  unknown  down   1        twenty-fivegige0_40
+`
+	ports := parseDPtechInterfaceStatus(sample, "ssh")
+	if len(ports) != 4 {
+		t.Fatalf("expected 4 physical ports (bond1 excluded), got %d: %+v", len(ports), ports)
+	}
+	if ports[0].Name != "twenty-fivegige0_0" || ports[0].SpeedMbps != 25000 || ports[0].Kind != model.PortKindSFP28 || ports[0].LinkStatus != "up" {
+		t.Fatalf("unexpected port[0]: %+v", ports[0])
+	}
+	if ports[2].Name != "hundredgige0_32" || ports[2].SpeedMbps != 100000 || ports[2].Kind != model.PortKindQSFP28 || ports[2].LinkStatus != "down" {
+		t.Fatalf("unexpected port[2]: %+v", ports[2])
+	}
+	if ports[3].Name != "twenty-fivegige0_40" || ports[3].Seq != 4 {
+		t.Fatalf("unexpected port[3] ordering: %+v", ports[3])
+	}
+}
+
+func TestParseSwitchMgmtMAC(t *testing.T) {
+	cases := []struct {
+		name string
+		out  string
+		want string
+	}{
+		{
+			name: "dptech meth0_0",
+			out:  "Interface meth0_0\n    Hardware address is 00:24:ac:f0:9e:07\n    MTU: 1500",
+			want: "00:24:ac:f0:9e:07",
+		},
+		{
+			name: "h3c M-GigabitEthernet",
+			out:  "M-GigabitEthernet0/0/0\nIP sending frames' format is PKTFMT_ETHNT_2, hardware address is 3891-d5ab-12ef",
+			want: "38:91:d5:ab:12:ef",
+		},
+		{
+			name: "centec mgmt-if",
+			out:  "Interface mgmt-if\n  Hardware is Management, address is 001e.0822.9e3d",
+			want: "00:1e:08:22:9e:3d",
+		},
+		{
+			name: "brocade ifconfig",
+			out:  "eth0      Link encap:Ethernet  HWaddr 10:00:00:27:F8:AB",
+			want: "10:00:00:27:f8:ab",
+		},
+		{
+			name: "zero mac ignored",
+			out:  "Hardware address is 00:00:00:00:00:00",
+			want: "",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := parseSwitchMgmtMAC(tc.out); got != tc.want {
+				t.Fatalf("parseSwitchMgmtMAC = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

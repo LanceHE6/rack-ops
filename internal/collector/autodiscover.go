@@ -523,7 +523,16 @@ func runSSHSwitchCommands(ip string, port int, user, secret string, cmds []strin
 		}
 	}
 	if secret != "" {
-		authMethods = append(authMethods, ssh.Password(secret))
+		authMethods = append(authMethods,
+			ssh.Password(secret),
+			ssh.KeyboardInteractive(func(user, instruction string, questions []string, echos []bool) ([]string, error) {
+				ans := make([]string, len(questions))
+				for i := range questions {
+					ans[i] = secret
+				}
+				return ans, nil
+			}),
+		)
 	}
 	cfg := &ssh.ClientConfig{
 		User:            user,
@@ -981,9 +990,12 @@ func MatchDiscoveredLinks(
 		portsByDev[p.DeviceID] = append(portsByDev[p.DeviceID], p)
 		portByID[p.ID] = p
 		if norm := NormalizeMAC(p.Mac); norm != "" {
-			if p.DeviceType == string(model.DeviceTypeSwitch) {
+			isSwitchMgmt := p.DeviceType == string(model.DeviceTypeSwitch) &&
+				(strings.EqualFold(p.Slot, "MGMT") || strings.EqualFold(p.Name, "MGMT"))
+			if p.DeviceType == string(model.DeviceTypeSwitch) && !isSwitchMgmt {
 				switchPortByMAC[norm] = append(switchPortByMAC[norm], p)
 			} else {
+				// 交换机带外 MGMT 口在管理网接入形态上等同于终端主机/BMC，纳入 hostPortByMAC 以支持通过管理交换机 MAC 表自动发现接线
 				hostPortByMAC[norm] = append(hostPortByMAC[norm], p)
 			}
 		}
@@ -1231,6 +1243,9 @@ func MatchDiscoveredLinks(
 			matchedDevs := make(map[int64]bool)
 			for m := range macSet {
 				for _, hp := range hostPortByMAC[m] {
+					if hp.DeviceID == sw.ID {
+						continue
+					}
 					matchedPorts[hp.ID] = hp
 					matchedDevs[hp.DeviceID] = true
 				}
