@@ -20,6 +20,7 @@ import {
   buildExportFilename,
   buildTopologySvgString,
   escapeXml,
+  getTopologyThemeTokens,
 } from '../src/utils/networkTopoExport';
 
 function makeDeviceNode(
@@ -612,7 +613,8 @@ test('buildTopologySvgString: well-formed XML, XSS escaping, theme colors, and >
   });
   assertXmlWellFormed(emptySvgDark);
   assert.ok(emptySvgDark.includes('width="640" height="360"'));
-  assert.ok(emptySvgDark.includes('#060911'));
+  assert.ok(emptySvgDark.includes('#0B0E14'));
+  assert.ok(emptySvgDark.includes(getTopologyThemeTokens('dark').canvasBg));
   assert.ok(emptySvgDark.includes('暂无符合当前筛选条件的拓扑节点'));
 
   // 2. 特殊字符转义 + dark/light 主题 + 长多行标签导出
@@ -621,7 +623,7 @@ test('buildTopologySvgString: well-formed XML, XSS escaping, theme colors, and >
     name: evilName,
     device_type: 'switch',
     tier: 'core',
-    tags: [{ id: 1, name: 'A&B<Tag>', color: '#38bdf8' }],
+    tags: [{ id: 1, name: 'A&B<Tag>', color: '#3B82F6' }],
   });
   const n2 = makeExternalNode('Ext<Router>&"GW"');
   const link = makeLink(1, 'dev:1', 'ext:Ext<Router>&"GW"', {
@@ -637,7 +639,7 @@ test('buildTopologySvgString: well-formed XML, XSS escaping, theme colors, and >
     showLinkLabels: true,
   });
   assertXmlWellFormed(darkSvg);
-  assert.ok(darkSvg.includes('#060911'));
+  assert.ok(darkSvg.includes('#0B0E14'));
   assert.ok(darkSvg.includes(escapeXml(evilName)));
   assert.ok(!darkSvg.includes(evilName), 'Raw unescaped special characters must not appear in SVG');
   assert.ok(darkSvg.includes('id="topo-legend"'));
@@ -651,6 +653,7 @@ test('buildTopologySvgString: well-formed XML, XSS escaping, theme colors, and >
     showLinkLabels: true,
   });
   assertXmlWellFormed(lightSvg);
-  assert.ok(lightSvg.includes('#eef3fa'));
+  assert.ok(lightSvg.includes('#F1F5F9'));
+  assert.ok(lightSvg.includes(getTopologyThemeTokens('light').canvasBg));
   assert.equal(buildExportFilename('png', 'rackops-network-topology', '2026-12-07'), 'rackops-network-topology-2026-12-07.png');
 });

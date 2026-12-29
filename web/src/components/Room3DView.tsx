@@ -22,6 +22,7 @@ import {
   PORT_VISIBLE_DEPTH,
 } from '../three/ports';
 import { typeColor, statusLedColor, statusKindColor, hexColor } from '../three/colors';
+import { getPaletteTokens, hexToNumber } from '../styles/tokens';
 import { ServerRearLayout, assignServerPortsToSlots, findRearSlot, resolveServerRearLayout } from '../three/serverLayouts';
 import { layoutSwitchPorts } from '../three/switchLayout';
 
@@ -98,17 +99,17 @@ function makeLabelTexture(code: string, name: string): THREE.CanvasTexture {
   c.width = 256;
   c.height = 100;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = 'rgba(7, 12, 24, 0.88)';
+  ctx.fillStyle = 'rgba(18, 22, 31, 0.92)';
   ctx.beginPath();
   ctx.roundRect(4, 4, 248, 92, 14);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+  ctx.strokeStyle = 'rgba(59, 130, 246, 0.55)';
   ctx.lineWidth = 2;
   ctx.stroke();
-  ctx.fillStyle = '#7dd3fc';
+  ctx.fillStyle = '#E6EDF3';
   ctx.font = 'bold 38px Menlo, monospace';
   ctx.fillText(code, 18, 46);
-  ctx.fillStyle = '#cbd5e1';
+  ctx.fillStyle = '#8B949E';
   ctx.font = '20px sans-serif';
   const short = name.length > 12 ? name.slice(0, 12) + '…' : name;
   ctx.fillText(short, 18, 78);
@@ -379,8 +380,11 @@ export function Room3DView({
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
+    const palette = getPaletteTokens(light ? 'light' : 'dark');
+    const hlHex = hexToNumber(palette.three.highlight);
+    const hlHoverHex = hexToNumber(palette.three.highlightHover);
     const scene = new THREE.Scene();
-    const bgColor = light ? 0xeef3fa : 0x070b16;
+    const bgColor = hexToNumber(palette.three.sceneBg);
     scene.background = new THREE.Color(bgColor);
     scene.fog = new THREE.Fog(bgColor, light ? 60 : 40, light ? 150 : 110);
 
@@ -407,7 +411,7 @@ export function Room3DView({
     const key = new THREE.DirectionalLight(0xfff0d6, 1.45);
     key.position.set(10, 18, 12);
     scene.add(key);
-    const rim = new THREE.DirectionalLight(0x38bdf8, 0.95);
+    const rim = new THREE.DirectionalLight(hexToNumber(palette.three.rimLight), 0.85);
     rim.position.set(-12, 8, -10);
     scene.add(rim);
     const fill = new THREE.DirectionalLight(0x8899ff, 0.4);
@@ -482,8 +486,8 @@ export function Room3DView({
     const grid = new THREE.GridHelper(
       floorSize,
       Math.round(floorSize * 2),   // 0.5m 一格
-      light ? 0x94a9c4 : 0x1d4ed8,
-      light ? 0xc3d0e2 : 0x17233c
+      hexToNumber(palette.three.rackGridMajor),
+      hexToNumber(palette.three.rackGridMinor)
     );
     (grid.material as THREE.Material).transparent = true;
     (grid.material as THREE.Material).opacity = light ? 0.6 : 0.45;
@@ -634,7 +638,7 @@ export function Room3DView({
     applyFocus(focusRef.current);
 
     const ringGeo = new THREE.RingGeometry(0.42, 0.5, 48);
-    const ringMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.6, side: THREE.DoubleSide });
+    const ringMat = new THREE.MeshBasicMaterial({ color: hlHex, transparent: true, opacity: 0.6, side: THREE.DoubleSide });
     const ring = new THREE.Mesh(ringGeo, ringMat);
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.01;
@@ -997,8 +1001,8 @@ export function Room3DView({
         const tx = clampVal(b.cx, 4, w - 4);
         const ty = clampVal(b.cy, 4, h - 4);
         leaderParts.push(
-          `<line x1="${ax.toFixed(1)}" y1="${ay.toFixed(1)}" x2="${tx.toFixed(1)}" y2="${ty.toFixed(1)}" stroke="rgba(56,189,248,0.72)" stroke-width="1.5" stroke-dasharray="4 3" />` +
-          `<circle cx="${tx.toFixed(1)}" cy="${ty.toFixed(1)}" r="3.5" fill="#38bdf8" stroke="#0f172a" stroke-width="1.5" />`
+          `<line x1="${ax.toFixed(1)}" y1="${ay.toFixed(1)}" x2="${tx.toFixed(1)}" y2="${ty.toFixed(1)}" stroke="${palette.primary}" stroke-opacity="0.72" stroke-width="1.5" stroke-dasharray="4 3" />` +
+          `<circle cx="${tx.toFixed(1)}" cy="${ty.toFixed(1)}" r="3.5" fill="${palette.primary}" stroke="${palette.surface}" stroke-width="1.5" />`
         );
       }
       if (svgEl) svgEl.innerHTML = leaderParts.join('');
@@ -1010,8 +1014,8 @@ export function Room3DView({
     const portHoverGroup = new THREE.Group();
     const portHoverBoxGeo = new THREE.BoxGeometry(1, 1, 1);
     const portHoverEdgesGeo = new THREE.EdgesGeometry(portHoverBoxGeo);
-    const portHoverFillMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.22, depthWrite: false });
-    const portHoverLineMat = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.98 });
+    const portHoverFillMat = new THREE.MeshBasicMaterial({ color: hlHex, transparent: true, opacity: 0.22, depthWrite: false });
+    const portHoverLineMat = new THREE.LineBasicMaterial({ color: hlHex, transparent: true, opacity: 0.98 });
     const portHoverFill = new THREE.Mesh(portHoverBoxGeo, portHoverFillMat);
     portHoverFill.renderOrder = 7;
     const portHoverLine = new THREE.LineSegments(portHoverEdgesGeo, portHoverLineMat);
@@ -1032,7 +1036,7 @@ export function Room3DView({
       cv.height = 84;
       const ctx = cv.getContext('2d');
       if (!ctx) return null;
-      ctx.fillStyle = 'rgba(10, 15, 28, 0.92)';
+      ctx.fillStyle = 'rgba(18, 22, 31, 0.92)';
       ctx.beginPath();
       ctx.roundRect(4, 4, cv.width - 8, cv.height - 8, 18);
       ctx.fill();
@@ -1100,8 +1104,8 @@ export function Room3DView({
       );
       return { grp, boxGrp, boxMesh, ringMesh, sprite, spriteMat, hexCss, roleLabel };
     };
-    const epARig = createEndpointRig(0x38bdf8, '#38bdf8', '本端');
-    const epBRig = createEndpointRig(0x34d399, '#34d399', '对端');
+    const epARig = createEndpointRig(hlHex, palette.primary, '本端');
+    const epBRig = createEndpointRig(hexToNumber(palette.statusColors.ok), palette.statusColors.ok, '对端');
     const cableGroup = new THREE.Group();
     cableGroup.name = 'cables';
     scene.add(cableGroup);
@@ -1198,7 +1202,7 @@ export function Room3DView({
     disposables.push(portPinMat);
     const ledOnMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
     const ledAmberMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
-    const ledOffMat = new THREE.MeshBasicMaterial({ color: light ? 0x8a97a6 : 0x1e293b });
+    const ledOffMat = new THREE.MeshBasicMaterial({ color: hexToNumber(palette.three.ledOff) });
     disposables.push(ledOnMat, ledAmberMat, ledOffMat);
     disposables.push(portCageMat, portPlasticMat, portCavityMat, ...cardPlateMats);
     // 端口/跳线拾取网格共用的透明材质
@@ -1606,13 +1610,13 @@ export function Room3DView({
       }
     };
 
-    // 颜色口径与图例保持一致：RJ45 网线=灰，光纤（含 MPO）=浅绿，DAC=琥珀
+    // 颜色口径与图例及 Industrial Steel 令牌保持一致：网线=翠绿，光纤/MPO=蓝青，DAC=紫灰，预留=琥珀，故障=砖红
     const CABLE_COLOR = {
-      copper: 0x9ca3af,
-      fiber: 0x86efac,
-      dac: 0xfbbf24,
-      reserved: 0xf59e0b,
-      fault: 0xef4444,
+      copper: hexToNumber(palette.linkColors.copper),
+      fiber: hexToNumber(palette.linkColors.fiber),
+      dac: hexToNumber(palette.linkColors.dac),
+      reserved: hexToNumber(palette.linkColors.reserved),
+      fault: hexToNumber(palette.linkColors.fault),
     };
     const cableColor = (kind: string, status: string) => {
       if (status === 'fault') return CABLE_COLOR.fault;
@@ -2086,8 +2090,8 @@ export function Room3DView({
       cv.height = 64;
       const ctx = cv.getContext('2d');
       if (!ctx) return null;
-      const stroke = key === 'fault' ? '#ef4444' : key === 'reserved' ? '#f59e0b' : '#38bdf8';
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+      const stroke = key === 'fault' ? palette.linkColors.fault : key === 'reserved' ? palette.linkColors.reserved : palette.primary;
+      ctx.fillStyle = 'rgba(18, 22, 31, 0.92)';
       ctx.beginPath();
       ctx.arc(32, 32, 26, 0, Math.PI * 2);
       ctx.fill();
@@ -2123,12 +2127,12 @@ export function Room3DView({
       cv.height = 80;
       const ctx = cv.getContext('2d');
       if (!ctx) return null;
-      ctx.fillStyle = light ? 'rgba(255,255,255,0.92)' : 'rgba(12,18,28,0.82)';
+      ctx.fillStyle = light ? 'rgba(255,255,255,0.94)' : 'rgba(22,27,38,0.88)';
       ctx.fillRect(0, 0, cv.width, cv.height);
-      ctx.strokeStyle = light ? 'rgba(70,90,110,0.7)' : 'rgba(160,190,220,0.55)';
+      ctx.strokeStyle = light ? 'rgba(71,85,105,0.65)' : 'rgba(139,148,158,0.5)';
       ctx.lineWidth = 3;
       ctx.strokeRect(2, 2, cv.width - 4, cv.height - 4);
-      ctx.fillStyle = light ? '#334155' : '#dbeafe';
+      ctx.fillStyle = palette.textPrimary;
       ctx.font = 'bold 40px ui-sans-serif, system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -2415,18 +2419,18 @@ export function Room3DView({
       const hlDev = highlightDevRef.current;
       for (const en of entries) {
         if (en.rack.id === hl) {
-          en.mat.emissive.setHex(0x0284c7);
-          en.mat.emissiveIntensity = 0.4 + 0.25 * Math.sin(t * 4);
+          en.mat.emissive.setHex(hlHex);
+          en.mat.emissiveIntensity = 0.36 + 0.2 * Math.sin(t * 4);
           ring.visible = true;
           ring.position.x = en.group.position.x;
           ring.position.z = en.group.position.z;
           ringMat.opacity = 0.4 + 0.3 * Math.sin(t * 4);
         } else if (en === hovered) {
-          en.mat.emissive.setHex(0x0ea5e9);
-          en.mat.emissiveIntensity = 0.22;
+          en.mat.emissive.setHex(hlHoverHex);
+          en.mat.emissiveIntensity = 0.2;
         } else {
-          en.mat.emissive.setHex(light ? 0x8fa4c2 : 0x1a2740);
-          en.mat.emissiveIntensity = light ? 0.05 : 0.14;
+          en.mat.emissive.setHex(light ? 0x94a3b8 : 0x1d2432);
+          en.mat.emissiveIntensity = light ? 0.04 : 0.1;
         }
       }
       const ep = selectedEndpointRef.current;
@@ -2443,18 +2447,18 @@ export function Room3DView({
         // 机箱保持中性色，高亮只作用于选中/悬停
         if (isHl) {
           if (ep != null && d.device.id === ep[0]) {
-            d.mat.emissive.setHex(light ? 0x0284c7 : 0x38bdf8);
+            d.mat.emissive.setHex(hlHex);
             d.mat.emissiveIntensity = 0.34 + 0.16 * Math.sin(t * 4.5);
           } else if (ep != null && d.device.id === ep[1]) {
-            d.mat.emissive.setHex(light ? 0x059669 : 0x34d399);
+            d.mat.emissive.setHex(hexToNumber(palette.statusColors.ok));
             d.mat.emissiveIntensity = 0.34 + 0.16 * Math.sin(t * 4.5);
           } else {
-            d.mat.emissive.setHex(light ? 0x0891b2 : 0x7ef9ff);
-            d.mat.emissiveIntensity = 0.75 + 0.65 * Math.sin(t * 6);
+            d.mat.emissive.setHex(hlHoverHex);
+            d.mat.emissiveIntensity = 0.6 + 0.4 * Math.sin(t * 6);
           }
         } else if (isHover) {
-          d.mat.emissive.setHex(light ? 0x38bdf8 : 0x7dd3fc);
-          d.mat.emissiveIntensity = 0.45;
+          d.mat.emissive.setHex(hlHoverHex);
+          d.mat.emissiveIntensity = 0.36;
         } else {
           d.mat.emissive.setHex(0x000000);
           d.mat.emissiveIntensity = 0;
@@ -2624,18 +2628,23 @@ export function Room3DView({
         </div>
         <div className="flex items-center gap-2.5">
           <span className="text-slate-400">跳线</span>
-          {([
-            ['网线', '#9ca3af'],
-            ['光纤/MPO', '#86efac'],
-            ['DAC', '#fbbf24'],
-            ['预留', '#f59e0b'],
-            ['故障', '#ef4444'],
-          ] as const).map(([label, c]) => (
-            <span key={label} className="flex items-center gap-1">
-              <span className="w-3 h-[2px] rounded" style={{ background: c }} />
-              {label}
-            </span>
-          ))}
+          {(() => {
+            const lc = getPaletteTokens(light ? 'light' : 'dark').linkColors;
+            return (
+              [
+                ['网线', lc.copper],
+                ['光纤/MPO', lc.fiber],
+                ['DAC', lc.dac],
+                ['预留', lc.reserved],
+                ['故障', lc.fault],
+              ] as const
+            ).map(([label, c]) => (
+              <span key={label} className="flex items-center gap-1">
+                <span className="w-3 h-[2px] rounded" style={{ background: c }} />
+                {label}
+              </span>
+            ));
+          })()}
         </div>
       </div>
 
@@ -2720,10 +2729,10 @@ export function Room3DView({
               style={{
                 background:
                   pd.device.telemetry?.online_status === 'online'
-                    ? '#34d399'
+                    ? 'var(--rk-ok)'
                     : pd.device.telemetry?.online_status === 'offline'
-                    ? '#f87171'
-                    : '#64748b',
+                    ? 'var(--rk-offline)'
+                    : 'var(--rk-unknown)',
               }}
             />
           </div>

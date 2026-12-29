@@ -2,7 +2,7 @@
 export const PAGE_SHELL_CLASS = 'h-[calc(100vh-65px)] flex flex-col';
 
 export const PAGE_TOOLBAR_CLASS =
-  'flex flex-wrap items-center gap-2 px-5 py-2.5 border-b border-slate-800/60 bg-slate-950/60 shrink-0';
+  'rk-toolbar flex flex-wrap items-center gap-2 px-5 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] shrink-0';
 
 export const PAGE_CONTENT_CLASS = 'flex-1 min-h-0 p-4 flex flex-col overflow-hidden';
 
@@ -23,7 +23,7 @@ export const TOOLBAR_ACTION_BTN_CLASS = 'h-8 text-[13px]';
 export const MANAGEMENT_TABLE_CLASSNAMES = {
   base: 'flex-1 min-h-0 flex flex-col',
   wrapper:
-    'flex-1 min-h-0 bg-slate-900/70 border border-slate-800/80 shadow-sm rounded-2xl p-0 overflow-auto',
+    'rk-table-wrapper flex-1 min-h-0 bg-slate-900/70 border border-slate-800/80 shadow-sm rounded-2xl p-0 overflow-auto',
   table: 'min-w-[720px] w-full text-[13.5px]',
   th: 'bg-slate-800 text-slate-300 text-[13px] font-semibold h-11 px-3.5 whitespace-nowrap text-left first:rounded-none last:rounded-none',
   td: 'text-[13.5px] py-2.5 px-3.5 align-middle text-left text-slate-200',

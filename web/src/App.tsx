@@ -615,7 +615,7 @@ export default function App() {
 
   if (initializing) {
     return (
-      <div className="flex items-center justify-center gap-2 min-h-screen bg-[#070a13] text-slate-400 text-sm">
+      <div className="flex items-center justify-center gap-2 min-h-screen bg-[var(--rk-bg)] text-slate-400 text-sm">
         <Spinner size="sm" color="primary" />
         <span>正在加载...</span>
       </div>
@@ -627,15 +627,15 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#070a13] text-slate-100 flex flex-col font-sans">
+    <div className="min-h-screen bg-[var(--rk-bg)] text-slate-100 flex flex-col font-sans">
       {/* 顶部主导航 */}
       <Navbar
         isBordered
-        className="bg-slate-900/80 border-b border-slate-800 backdrop-blur max-w-full"
+        className="rk-navbar max-w-full"
         classNames={{ wrapper: 'max-w-full px-4 lg:px-6' }}
       >
         <NavbarBrand className="gap-3 shrink-0">
-          <div className="w-8 h-8 rounded-lg bg-sky-600 flex items-center justify-center">
+          <div className="w-8 h-8 rounded-lg bg-[var(--rk-primary-solid)] flex items-center justify-center">
             <Server className="w-4 h-4 text-white" />
           </div>
           <div className="flex items-center gap-2">
@@ -776,7 +776,7 @@ export default function App() {
           >
             <span className="hidden md:inline">操作向导</span>
             {remainingChecklistCount > 0 && (
-              <span className="inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-sky-500 text-[10px] font-semibold leading-none text-white">
+              <span className="inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-[var(--rk-primary-solid)] text-[10px] font-semibold leading-none text-white">
                 {remainingChecklistCount}
               </span>
             )}

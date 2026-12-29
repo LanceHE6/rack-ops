@@ -16,6 +16,7 @@ import {
   PORT_VISIBLE_DEPTH,
 } from '../three/ports';
 import { statusLedColor, typeColor } from '../three/colors';
+import { getPaletteTokens, hexToNumber } from '../styles/tokens';
 import {
   assignServerPortsToSlots,
   findRearSlot,
@@ -98,8 +99,9 @@ export function ServerRear3DPreview({
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
+    const palette = getPaletteTokens(light ? 'light' : 'dark');
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(light ? 0xeef3fa : 0x090f1d);
+    scene.background = new THREE.Color(light ? hexToNumber(palette.three.sceneBg) : hexToNumber(palette.surfaceSunken));
 
     const pmrem = new THREE.PMREMGenerator(renderer);
     const roomEnv = new RoomEnvironment();
@@ -141,7 +143,7 @@ export function ServerRear3DPreview({
     const rearKey = new THREE.DirectionalLight(0xfff5e6, 1.35);
     rearKey.position.set(0.35, 0.6, -1.5);
     scene.add(rearKey);
-    const rearFill = new THREE.DirectionalLight(0x7dd3fc, 0.75);
+    const rearFill = new THREE.DirectionalLight(hexToNumber(palette.three.rimLight), 0.72);
     rearFill.position.set(-0.5, -0.3, -1.2);
     scene.add(rearFill);
 
@@ -205,7 +207,7 @@ export function ServerRear3DPreview({
     });
     const ledOnMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
     const ledAmberMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
-    const ledOffMat = new THREE.MeshBasicMaterial({ color: light ? 0x8a97a6 : 0x1e293b });
+    const ledOffMat = new THREE.MeshBasicMaterial({ color: hexToNumber(palette.three.ledOff) });
     const pickMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
     disposables.push(
       portCageMat,
@@ -254,17 +256,19 @@ export function ServerRear3DPreview({
       { cx: number; cy: number; w: number; h: number; d: number; rotZ: number }
     >();
 
+    const hlHex = hexToNumber(palette.three.highlight);
+    const hlHoverHex = hexToNumber(palette.three.highlightHover);
     const hoverBoxGeo = new THREE.BoxGeometry(1, 1, 1);
     const hoverEdgesGeo = new THREE.EdgesGeometry(hoverBoxGeo);
-    const hoverFillMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.25, depthWrite: false });
-    const hoverLineMat = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.98 });
+    const hoverFillMat = new THREE.MeshBasicMaterial({ color: hlHex, transparent: true, opacity: 0.25, depthWrite: false });
+    const hoverLineMat = new THREE.LineBasicMaterial({ color: hlHex, transparent: true, opacity: 0.98 });
     const hoverGroup = new THREE.Group();
     hoverGroup.add(new THREE.Mesh(hoverBoxGeo, hoverFillMat), new THREE.LineSegments(hoverEdgesGeo, hoverLineMat));
     hoverGroup.visible = false;
     scene.add(hoverGroup);
 
-    const cardFillMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.2, depthWrite: false });
-    const cardLineMat = new THREE.LineBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.98 });
+    const cardFillMat = new THREE.MeshBasicMaterial({ color: hlHex, transparent: true, opacity: 0.2, depthWrite: false });
+    const cardLineMat = new THREE.LineBasicMaterial({ color: hlHoverHex, transparent: true, opacity: 0.98 });
     const cardHighlightRoot = new THREE.Group();
     scene.add(cardHighlightRoot);
     disposables.push(hoverBoxGeo, hoverEdgesGeo, hoverFillMat, hoverLineMat, cardFillMat, cardLineMat);

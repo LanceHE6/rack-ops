@@ -541,8 +541,8 @@ export function RackDetailDrawer({
               <div className="flex items-center gap-1.5">
                 {dev.type === 'server' && <Server className="w-4 h-4 text-sky-400" />}
                 {dev.type === 'switch' && <EthernetPort className="w-4 h-4 text-emerald-400" />}
-                {dev.type === 'storage' && <Database className="w-4 h-4 text-amber-400" />}
-                {dev.type === 'other' && <Cpu className="w-4 h-4 text-purple-400" />}
+                {dev.type === 'storage' && <Database className="w-4 h-4" style={{ color: 'var(--rk-storage)' }} />}
+                {dev.type === 'other' && <Cpu className="w-4 h-4" style={{ color: 'var(--rk-other)' }} />}
                 <div className="flex flex-col">
                   <span className="text-xs font-semibold text-slate-100 flex items-center gap-1.5">
                     {dev.name}
@@ -728,12 +728,12 @@ export function RackDetailDrawer({
         rows.push(
           <div
             key={`empty-${slotU}`}
-            className="flex items-center justify-between px-3 py-1 my-0.5 rounded border border-dashed border-slate-800/80 bg-slate-900/40 hover:bg-slate-850 group transition-colors"
+            className="rk-rack-slot-bg flex items-center justify-between px-3 py-1 my-0.5 rounded border border-dashed border-[var(--border-subtle)] bg-[var(--bg-slot)] hover:bg-slate-850 group transition-colors"
           >
-            <span className="font-mono text-xs text-slate-600 w-12 text-center">
+            <span className="font-mono text-xs text-[var(--text-muted)] w-12 text-center">
               U{slotU}
             </span>
-            <span className="text-xs text-slate-600 italic">空闲槽位</span>
+            <span className="text-xs text-[var(--text-muted)] italic">空闲槽位</span>
             {canDeviceWrite ? (
               <Button
                 size="sm"
@@ -890,10 +890,12 @@ export function RackDetailDrawer({
                     size="sm"
                     selectedKey={rackView}
                     onSelectionChange={(k) => setRackView(k as '2d' | '3d')}
+                    color="primary"
                     variant="solid"
                     classNames={{
                       tabList: 'bg-slate-800 border border-slate-700',
                       cursor: 'bg-sky-600',
+                      tabContent: 'group-data-[selected=true]:text-white',
                     }}
                   >
                     <Tab
@@ -1519,9 +1521,9 @@ const TEMP_GROUPS: { key: string; label: string }[] = [
 ];
 
 function tempColor(v: number): string {
-  if (v >= 75) return '#f87171';
-  if (v >= 60) return '#fbbf24';
-  return '#34d399';
+  if (v >= 75) return 'var(--rk-critical)';
+  if (v >= 60) return 'var(--rk-warning)';
+  return 'var(--rk-ok)';
 }
 
 function shortTempName(name: string): string {
@@ -1654,7 +1656,7 @@ function DiskPanel({ telemetry }: { telemetry?: DeviceTelemetry }) {
         </details>
       )}
       {disks.length === 0 && (
-        <span className="text-[10px] text-slate-600 block">暂无逐块明细</span>
+        <span className="text-[10px] text-slate-500 block">暂无逐块明细</span>
       )}
     </div>
   );

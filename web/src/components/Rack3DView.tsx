@@ -7,6 +7,7 @@ import { Chip } from '@heroui/react';
 import { buildRackShell, buildDeviceModel, buildDeviceRails } from '../three/hardware';
 import { resolveServerRearLayout } from '../three/serverLayouts';
 import { typeColor, statusLedColor, hexColor } from '../three/colors';
+import { getPaletteTokens, hexToNumber } from '../styles/tokens';
 
 interface Props {
   rack: Rack;
@@ -21,14 +22,15 @@ const TYPE_LABEL: Record<string, string> = {
   other: '设备',
 };
 
-function makeURulerTexture(totalU: number): THREE.CanvasTexture {
+function makeURulerTexture(totalU: number, light: boolean): THREE.CanvasTexture {
+  const palette = getPaletteTokens(light ? 'light' : 'dark');
   const c = document.createElement('canvas');
   c.width = 64;
   c.height = totalU * 12;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#111a2e';
+  ctx.fillStyle = palette.three.rulerBg;
   ctx.fillRect(0, 0, c.width, c.height);
-  ctx.fillStyle = '#a8b8cc';
+  ctx.fillStyle = palette.three.rulerText;
   ctx.font = '11px monospace';
   ctx.textAlign = 'center';
   for (let u = 1; u <= totalU; u++) {
@@ -73,8 +75,9 @@ export function Rack3DView({ rack, selectedDeviceId, onSelectDevice }: Props) {
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
+    const palette = getPaletteTokens(light ? 'light' : 'dark');
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(light ? 0xeef3fa : 0x080d1a);
+    scene.background = new THREE.Color(hexToNumber(palette.three.sceneBg));
 
     const totalU = rack.total_u || 42;
     // 真实尺寸（1 单位 = 1 米）：标准 19 英寸 42U 机柜 600 × 2000 × 1200
@@ -112,7 +115,7 @@ export function Rack3DView({ rack, selectedDeviceId, onSelectDevice }: Props) {
     const key = new THREE.DirectionalLight(0xfff2e0, 1.4);
     key.position.set(4, 7, 6);
     scene.add(key);
-    const rim = new THREE.DirectionalLight(0x38bdf8, 0.85);
+    const rim = new THREE.DirectionalLight(hexToNumber(palette.three.rimLight), 0.78);
     rim.position.set(-5, 4, -4);
     scene.add(rim);
     const frontPoint = new THREE.PointLight(0x99ccff, 0.7, 9);
@@ -129,7 +132,7 @@ export function Rack3DView({ rack, selectedDeviceId, onSelectDevice }: Props) {
     const halfW = rackW / 2, halfD = rackD / 2;
 
     // 左侧 U 标尺
-    const rulerTex = makeURulerTexture(totalU);
+    const rulerTex = makeURulerTexture(totalU, light);
     const rulerMat = new THREE.MeshBasicMaterial({ map: rulerTex });
     const rulerGeo = new THREE.PlaneGeometry(0.1, rackH - 0.1);
     const ruler = new THREE.Mesh(rulerGeo, rulerMat);
@@ -137,7 +140,12 @@ export function Rack3DView({ rack, selectedDeviceId, onSelectDevice }: Props) {
     scene.add(ruler);
     disposables.push(rulerTex, rulerMat, rulerGeo);
 
-    const grid = new THREE.GridHelper(6, 12, light ? 0x94a9c4 : 0x1d4ed8, light ? 0xd6e0ec : 0x1a2740);
+    const grid = new THREE.GridHelper(
+      6,
+      12,
+      hexToNumber(palette.three.rackGridMajor),
+      hexToNumber(palette.three.rackGridMinor)
+    );
     (grid.material as THREE.Material).transparent = true;
     (grid.material as THREE.Material).opacity = 0.5;
     grid.position.y = -0.05;
@@ -244,11 +252,11 @@ export function Rack3DView({ rack, selectedDeviceId, onSelectDevice }: Props) {
         const isSelected = en.device.id === selectedRef.current;
         const isHover = en === hovered;
         if (isSelected) {
-          en.mat.emissive.setHex(light ? 0x0891b2 : 0x38bdf8);
-          en.mat.emissiveIntensity = 0.3 + 0.18 * Math.sin(t * 4);
+          en.mat.emissive.setHex(hexToNumber(palette.three.highlight));
+          en.mat.emissiveIntensity = 0.28 + 0.14 * Math.sin(t * 4);
         } else if (isHover) {
-          en.mat.emissive.setHex(light ? 0x38bdf8 : 0x7dd3fc);
-          en.mat.emissiveIntensity = 0.18;
+          en.mat.emissive.setHex(hexToNumber(palette.three.highlightHover));
+          en.mat.emissiveIntensity = 0.16;
         } else {
           en.mat.emissive.setHex(0x000000);
           en.mat.emissiveIntensity = 0;

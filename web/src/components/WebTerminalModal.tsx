@@ -4,6 +4,7 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { getToken } from '../api/client';
+import { GRAPHITE_NOC_DARK } from '../styles/tokens';
 
 interface Props {
   isOpen: boolean;
@@ -29,10 +30,10 @@ export function WebTerminalModal({ isOpen, onClose, deviceId, deviceName, ip, pr
       fontFamily: 'Menlo, Monaco, "Courier New", monospace',
       fontSize: 13,
       theme: {
-        background: '#090d16',
-        foreground: '#e2e8f0',
-        cursor: '#38bdf8',
-        selectionBackground: 'rgba(56, 189, 248, 0.3)',
+        background: GRAPHITE_NOC_DARK.bgSlot,
+        foreground: GRAPHITE_NOC_DARK.textPrimary,
+        cursor: GRAPHITE_NOC_DARK.accentPrimary,
+        selectionBackground: 'rgba(59, 130, 246, 0.28)',
       },
       convertEol: true,
     });
@@ -121,7 +122,11 @@ export function WebTerminalModal({ isOpen, onClose, deviceId, deviceName, ip, pr
           </span>
         </ModalHeader>
         <ModalBody className="p-3">
-          <div ref={terminalRef} className="w-full h-[520px] rounded bg-[#090d16] p-1 overflow-hidden" />
+          <div
+            ref={terminalRef}
+            className="w-full h-[520px] rounded p-1 overflow-hidden"
+            style={{ backgroundColor: GRAPHITE_NOC_DARK.bgSlot }}
+          />
         </ModalBody>
       </ModalContent>
     </Modal>

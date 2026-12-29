@@ -300,6 +300,7 @@ export function OnboardingGuideDrawer({
             classNames={{
               tabList: 'bg-slate-800 border border-slate-700 p-1',
               cursor: 'bg-sky-600',
+              tabContent: 'group-data-[selected=true]:text-white',
             }}
           >
             <Tab

@@ -117,23 +117,18 @@ function computeRackBounds(rows: RoomRow[]): Bounds {
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const snapGrid = (v: number) => Math.round(v);
 
-function healthColor(state?: string) {
+function healthColor(state: string | undefined, light: boolean) {
+  const s = getPaletteTokens(light ? 'light' : 'dark').statusColors;
   switch (state) {
-    case 'critical': return '#f87171';
-    case 'warning': return '#fbbf24';
-    case 'ok': return '#34d399';
-    default: return '#64748b';
+    case 'critical': return s.critical;
+    case 'warning': return s.warning;
+    case 'ok': return s.ok;
+    default: return s.unknown;
   }
 }
 
-const TYPE_DOT: Record<string, string> = {
-  server: '#38bdf8',
-  switch: '#34d399',
-  storage: '#fbbf24',
-  other: '#c084fc',
-};
-
 import { useTheme } from '../useTheme';
+import { getPaletteTokens } from '../styles/tokens';
 
 export function FloorPlan2D({
   rows,
@@ -491,29 +486,16 @@ export function FloorPlan2D({
 
   const theme = useTheme();
   const light = theme === 'light';
+  const palette = getPaletteTokens(theme);
 
   const px = (x: number) => (x - bounds.minX) * UNIT;
   const py = (y: number) => (y - bounds.minY) * UNIT;
 
-  // 全屏网格：随画布平移缩放，铺满整个视口；偏移与机柜坐标原点对齐，确保吸附整格与可见网格完全重合
+  // 全屏纯点阵背景（无实线方格）
   const gridStyle: React.CSSProperties = {
-    backgroundColor: light ? '#eef3fa' : '#060911',
-    backgroundImage: `
-      linear-gradient(rgba(56, 189, 248, ${light ? 0.28 : 0.09}) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(56, 189, 248, ${light ? 0.28 : 0.09}) 1px, transparent 1px),
-      linear-gradient(rgba(56, 189, 248, ${light ? 0.12 : 0.04}) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(56, 189, 248, ${light ? 0.12 : 0.04}) 1px, transparent 1px)`,
-    backgroundSize: `
-      ${UNIT * scale}px ${UNIT * scale}px,
-      ${UNIT * scale}px ${UNIT * scale}px,
-      ${(UNIT * scale) / 2}px ${(UNIT * scale) / 2}px,
-      ${(UNIT * scale) / 2}px ${(UNIT * scale) / 2}px`,
-    backgroundPosition: [
-      `${offset.x - bounds.minX * UNIT * scale}px ${offset.y - bounds.minY * UNIT * scale}px`,
-      `${offset.x - bounds.minX * UNIT * scale}px ${offset.y - bounds.minY * UNIT * scale}px`,
-      `${offset.x - bounds.minX * UNIT * scale}px ${offset.y - bounds.minY * UNIT * scale}px`,
-      `${offset.x - bounds.minX * UNIT * scale}px ${offset.y - bounds.minY * UNIT * scale}px`,
-    ].join(', '),
+    backgroundColor: 'var(--bg-canvas)',
+    backgroundImage: 'radial-gradient(var(--grid-line) 1px, transparent 1px)',
+    backgroundSize: '24px 24px',
   };
 
   return (
@@ -543,8 +525,8 @@ export function FloorPlan2D({
       <div
         ref={containerRef}
         data-floor-container="1"
-        className="relative flex-1 min-h-0 w-full overflow-hidden"
-        style={{ ...gridStyle, cursor: dragging ? 'grabbing' : editMode ? 'default' : 'grab' }}
+        className="floor-surface relative flex-1 min-h-0 w-full overflow-hidden border-0"
+        style={{ ...gridStyle, border: 'none', cursor: dragging ? 'grabbing' : editMode ? 'default' : 'grab' }}
         onPointerDown={startPan}
       >
       {/* 机柜/机排层 */}
@@ -587,10 +569,22 @@ export function FloorPlan2D({
                 data-tour={editMode && isAnchorRow ? 'edit-row-label' : undefined}
                 className={`absolute z-10 flex items-center gap-1.5 pl-2 pr-1.5 py-1 rounded-lg border text-xs font-semibold select-none ${
                   editMode
-                    ? 'bg-amber-500/15 border-amber-400/50 text-amber-200 cursor-grab'
-                    : 'bg-slate-900/95 border-sky-500/40 text-sky-300 cursor-pointer rk-sel-hover'
+                    ? 'border-[var(--accent-primary)] cursor-grab'
+                    : 'bg-[var(--bg-card)] border-[var(--border-default)] text-[var(--text-primary)] cursor-pointer rk-sel-hover'
                 }`}
-                style={{ left: zx + 8, top: zy - 14, pointerEvents: 'auto' }}
+                style={{
+                  left: zx + 8,
+                  top: zy - 14,
+                  pointerEvents: 'auto',
+                  boxShadow: 'var(--card-shadow)',
+                  ...(editMode
+                    ? {
+                        backgroundColor: 'var(--bg-card)',
+                        backgroundImage: 'linear-gradient(var(--accent-soft), var(--accent-soft))',
+                        color: light ? '#1D4ED8' : '#93C5FD',
+                      }
+                    : {}),
+                }}
                 onPointerDown={
                   editMode
                     ? (e) => beginDrag(e, { kind: 'row', id: row.id, origX: row.pos_x, origY: row.pos_y, row })
@@ -693,71 +687,65 @@ export function FloorPlan2D({
                     }
                     onClick={!editMode ? () => onOpenRack(rack) : undefined}
                   >
-                    {/* 卡片在格内留出空隙，相邻机柜之间可见网格线，不再紧贴 */}
+                    {/* 卡片使用纯净平底 bg-card + default 1px 边 + card-shadow */}
                     <div
-                      className={`absolute rounded-lg border overflow-hidden transition-shadow ${
+                      className={`rk-rack-card absolute rounded-lg border overflow-hidden ${
                         isHighlight
-                          ? 'rack-highlight border-sky-400'
-                          : alarmClass || (light ? 'border-slate-300' : 'border-slate-600/70')
+                          ? 'rack-highlight border-[var(--accent-primary)]'
+                          : alarmClass || 'border-[var(--border-default)]'
                       } ${
-                        !alarmClass && (editMode ? 'hover:border-amber-400/70' : 'hover:border-sky-400/80')
-                      } ${rack.id < 0 ? 'ring-1 ring-amber-400/40' : ''}`}
+                        !alarmClass && (editMode ? 'hover:border-[var(--accent-primary)]' : 'hover:border-[var(--accent-primary)]')
+                      } ${rack.id < 0 ? 'ring-1 ring-[var(--accent-primary)]' : ''}`}
                       style={{
                         position: 'absolute',
                         inset: RACK_INSET,
-                        background: light
-                          ? 'linear-gradient(160deg, #ffffff 0%, #f5f8fd 60%, #e9eff8 100%)'
-                          : 'linear-gradient(160deg, #1a2537 0%, #101827 60%, #0c1322 100%)',
-                        boxShadow:
-                          isHighlight || alarmClass
-                            ? undefined
-                            : light
-                            ? '0 6px 18px rgba(15,23,42,0.12)'
-                            : '0 6px 18px rgba(0,0,0,0.45)',
+                        background: 'var(--bg-card)',
+                        boxShadow: isHighlight || alarmClass ? undefined : 'var(--card-shadow)',
                       }}
                     >
                       {(isCritical || isWarning) && (
                         <div
-                          className={`absolute inset-x-2 top-1.5 h-1 rounded-full ${
-                            isCritical ? 'bg-red-500/90' : 'bg-amber-400/90'
-                          }`}
+                          className="absolute inset-x-0 top-0 h-[2px]"
+                          style={{
+                            backgroundColor: isCritical ? 'var(--status-danger)' : 'var(--status-warn)',
+                          }}
                         />
                       )}
                       <div className="relative h-full flex flex-col justify-between p-2 pr-4 pt-3">
                         <div className="flex items-start justify-between gap-1">
-                          <span className="font-mono text-sm font-bold text-sky-300">{rack.code}</span>
+                          <span className="font-mono text-sm font-bold text-[var(--text-primary)]">{rack.code}</span>
                           <span
                             title={healthTitle}
                             className={`w-2 h-2 rounded-full mt-1 shrink-0 ${rack.health_state === 'critical' ? 'led-critical' : ''}`}
-                            style={{ background: healthColor(rack.health_state) }}
+                            style={{ background: healthColor(rack.health_state, light) }}
                           />
                         </div>
-                        <div className="text-[10px] text-slate-400 truncate">{rack.name}</div>
+                        <div className="text-[10px] text-[var(--text-secondary)] truncate">{rack.name}</div>
                         <div className="space-y-1">
                           {rack.max_temp != null && (
                             <div
-                              className="flex items-center gap-1 text-[10px] font-mono text-amber-300"
+                              className="flex items-center gap-1 text-[10px] font-mono text-[var(--text-secondary)]"
                               title={`设备最高传感器温度 ${Math.round(rack.max_temp)}°C（取柜内所有温度传感器读数的最大值，非环境温度）`}
                             >
-                              <Thermometer className="w-2.5 h-2.5" />
-                              <span className="text-[9px] text-slate-500">最高</span>
+                              <Thermometer className="w-2.5 h-2.5" style={{ color: 'var(--status-warn)' }} />
+                              <span className="text-[9px] text-[var(--text-muted)]">最高</span>
                               {Math.round(rack.max_temp)}°C
                             </div>
                           )}
                           {inletTemp > 0 && (
                             <div
-                              className="flex items-center gap-1 text-[9px] font-mono text-slate-400"
+                              className="flex items-center gap-1 text-[9px] font-mono text-[var(--text-secondary)]"
                               title="进风口温度（设备进风传感器读数，取柜内最高一处）"
                             >
-                              <Wind className="w-2.5 h-2.5" />
+                              <Wind className="w-2.5 h-2.5 text-[var(--text-muted)]" />
                               进风 {Math.round(inletTemp)}°C
                             </div>
                           )}
                           <div
                             className={`flex items-center gap-1 text-[10px] font-mono min-w-0 ${
                               rack.power_device_count && rack.power_device_count > 0
-                                ? 'text-sky-300'
-                                : 'text-slate-500'
+                                ? 'text-[var(--text-secondary)]'
+                                : 'text-[var(--text-muted)]'
                             }`}
                             title={
                               rack.power_device_count && rack.power_device_count > 0
@@ -765,17 +753,23 @@ export function FloorPlan2D({
                                 : '暂无功耗数据'
                             }
                           >
-                            <Zap className="w-2.5 h-2.5 shrink-0" />
+                            <Zap
+                              className="w-2.5 h-2.5 shrink-0"
+                              style={{ color: rack.power_device_count && rack.power_device_count > 0 ? 'var(--accent-primary)' : undefined }}
+                            />
                             <span className="truncate">{formatPowerWatts(rack.total_power_watts)}</span>
                           </div>
-                          <div className="flex justify-between text-[9px] font-mono text-slate-500">
+                          <div className="flex justify-between text-[9px] font-mono text-[var(--text-secondary)]">
                             <span>{used}/{total}U</span>
                             <span>{devs.length > 0 ? `${devs.length} 台` : ''}</span>
                           </div>
-                          <div className="h-1 rounded-full bg-slate-900 overflow-hidden">
+                          <div className="h-1 rounded-full bg-[var(--bg-slot)] overflow-hidden">
                             <div
                               className="h-full rounded-full"
-                              style={{ width: `${pct}%`, background: pct > 80 ? '#f59e0b' : pct > 50 ? '#38bdf8' : '#475569' }}
+                              style={{
+                                width: `${pct}%`,
+                                background: pct > 80 ? 'var(--status-warn)' : pct > 50 ? 'var(--accent-primary)' : 'var(--status-idle)',
+                              }}
                             />
                           </div>
                         </div>
@@ -783,7 +777,7 @@ export function FloorPlan2D({
 
                       {/* 竖向设备示意（机柜视图缩小版）：按真实 U 位自下而上排布，悬停显示概略信息 */}
                       <div
-                        className="absolute right-1.5 w-3 rounded-sm bg-slate-950/85 border border-slate-700/70 overflow-hidden"
+                        className="rk-rack-slot-bg absolute right-1.5 w-3 rounded-sm bg-[var(--bg-slot)] border border-[var(--border-subtle)] overflow-hidden"
                         style={{ top: '22%', bottom: '28%', pointerEvents: 'auto' }}
                         onMouseLeave={() => setHoverInfo(null)}
                       >
@@ -795,7 +789,7 @@ export function FloorPlan2D({
                               bottom: `${(((d.start_u - 1) / total) * 100).toFixed(2)}%`,
                               height: `${Math.max((d.u_height / total) * 100, 3).toFixed(2)}%`,
                               minHeight: 4,
-                              background: TYPE_DOT[d.type] || '#94a3b8',
+                              background: palette.typeAccents[d.type as keyof typeof palette.typeAccents] || palette.typeAccents.other,
                               opacity: d.telemetry?.online_status === 'offline' ? 0.45 : 0.95,
                             }}
                             onMouseEnter={(e) => {
@@ -811,7 +805,7 @@ export function FloorPlan2D({
                           />
                         ))}
                         {devs.length === 0 && (
-                          <span className="absolute inset-x-0 top-1/2 -translate-y-1/2 text-center text-[7px] text-slate-600">
+                          <span className="absolute inset-x-0 top-1/2 -translate-y-1/2 text-center text-[7px] text-[var(--text-muted)]">
                             空
                           </span>
                         )}
@@ -820,7 +814,7 @@ export function FloorPlan2D({
                     {editMode && (
                       <button
                         data-tour={isAnchorRack ? 'edit-delete-rack' : undefined}
-                        className="absolute top-1 right-1 p-0.5 rounded bg-red-500/20 border border-red-500/40 text-red-300 hover:bg-red-500/50"
+                        className="absolute top-1 right-1 p-0.5 rounded bg-red-500/20 border border-red-500/40 text-red-300 hover:bg-red-500/25"
                         onPointerDown={(e) => e.stopPropagation()}
                         onClick={(e) => {
                           e.stopPropagation();
@@ -866,35 +860,41 @@ export function FloorPlan2D({
         )}
       </div>
 
-      <div className="absolute bottom-3 left-4 flex items-center gap-3 px-3 py-1.5 rounded-lg bg-slate-900/85 border border-slate-800 text-[10px] text-slate-400 pointer-events-none">
-        <span className="flex items-center gap-1"><Server className="w-3 h-3 text-sky-400" />服务器</span>
-        <span className="flex items-center gap-1"><EthernetPort className="w-3 h-3 text-emerald-400" />交换机</span>
-        <span className="flex items-center gap-1"><Database className="w-3 h-3 text-amber-400" />存储</span>
-        <span className="flex items-center gap-1"><Cpu className="w-3 h-3 text-purple-400" />其他</span>
-        <span className="w-px h-3 bg-slate-700" />
-        <span className="flex items-center gap-1" title="机柜右上角指示灯：柜内设备健康状态聚合"><span className="w-2 h-2 rounded-full bg-emerald-400" />正常</span>
-        <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-400" />告警</span>
-        <span className="flex items-center gap-1" title="红色闪烁表示柜内存在严重告警设备"><span className="w-2 h-2 rounded-full bg-red-400 led-critical" />严重</span>
-        <span className="flex items-center gap-1" title="灰色表示设备尚未采集到遥测数据"><span className="w-2 h-2 rounded-full bg-slate-500" />无数据</span>
-        <span className="w-px h-3 bg-slate-700" />
+      <div
+        className="rk-toolbar absolute bottom-3 left-4 flex items-center gap-3 px-3 py-1.5 rounded-lg bg-[var(--bg-panel)] border border-[var(--border-subtle)] text-[10px] text-[var(--text-secondary)] pointer-events-none"
+        style={{ boxShadow: 'var(--card-shadow)' }}
+      >
+        <span className="flex items-center gap-1"><Server className="w-3 h-3" style={{ color: palette.typeAccents.server }} />服务器</span>
+        <span className="flex items-center gap-1"><EthernetPort className="w-3 h-3" style={{ color: palette.typeAccents.switch }} />交换机</span>
+        <span className="flex items-center gap-1"><Database className="w-3 h-3" style={{ color: palette.typeAccents.storage }} />存储</span>
+        <span className="flex items-center gap-1"><Cpu className="w-3 h-3" style={{ color: palette.typeAccents.other }} />其他</span>
+        <span className="w-px h-3 bg-[var(--border-subtle)]" />
+        <span className="flex items-center gap-1" title="机柜右上角指示灯：柜内设备健康状态聚合"><span className="w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--status-ok)' }} />正常</span>
+        <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--status-warn)' }} />告警</span>
+        <span className="flex items-center gap-1" title="红色闪烁表示柜内存在严重告警设备"><span className="w-2 h-2 rounded-full led-critical" style={{ backgroundColor: 'var(--status-danger)' }} />严重</span>
+        <span className="flex items-center gap-1" title="灰色表示设备尚未采集到遥测数据"><span className="w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--rk-unknown)' }} />无数据</span>
+        <span className="w-px h-3 bg-[var(--border-subtle)]" />
         <span className="flex items-center gap-1" title="卡片内温度为设备传感器读数，非机房环境温度">
-          <Thermometer className="w-3 h-3 text-amber-300" />最高温
-          <Wind className="w-3 h-3 text-slate-400" />进风温
+          <Thermometer className="w-3 h-3" style={{ color: 'var(--status-warn)' }} />最高温
+          <Wind className="w-3 h-3 text-[var(--text-secondary)]" />进风温
         </span>
         <span className="flex items-center gap-1" title="机柜内已统计在架设备的聚合功耗">
-          <Zap className="w-3 h-3 text-sky-300" />功耗
+          <Zap className="w-3 h-3" style={{ color: 'var(--accent-primary)' }} />功耗
         </span>
       </div>
 
-      <div className="absolute bottom-3 right-4 flex items-center gap-1 px-2 py-1.5 rounded-lg bg-slate-900/90 border border-slate-700">
-        <Button size="sm" isIconOnly variant="light" className="text-slate-300 min-w-7 w-7 h-7" onPress={() => applyZoom(0.89)}>
+      <div
+        className="rk-toolbar absolute bottom-3 right-4 flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[var(--bg-panel)] border border-[var(--border-default)]"
+        style={{ boxShadow: 'var(--card-shadow)' }}
+      >
+        <Button size="sm" isIconOnly variant="light" className="text-[var(--text-secondary)] min-w-7 w-7 h-7" onPress={() => applyZoom(0.89)}>
           <ZoomOut className="w-3.5 h-3.5" />
         </Button>
-        <span className="text-[11px] font-mono text-slate-400 w-10 text-center">{Math.round(scale * 100)}%</span>
-        <Button size="sm" isIconOnly variant="light" className="text-slate-300 min-w-7 w-7 h-7" onPress={() => applyZoom(1.12)}>
+        <span className="text-[11px] font-mono text-[var(--text-secondary)] w-10 text-center">{Math.round(scale * 100)}%</span>
+        <Button size="sm" isIconOnly variant="light" className="text-[var(--text-secondary)] min-w-7 w-7 h-7" onPress={() => applyZoom(1.12)}>
           <ZoomIn className="w-3.5 h-3.5" />
         </Button>
-        <Button size="sm" isIconOnly variant="light" className="text-sky-300 min-w-7 w-7 h-7" onPress={() => fitView()}>
+        <Button size="sm" isIconOnly variant="light" className="text-[var(--accent-primary)] min-w-7 w-7 h-7" onPress={() => fitView()}>
           <Maximize2 className="w-3.5 h-3.5" />
         </Button>
       </div>
@@ -902,8 +902,8 @@ export function FloorPlan2D({
       {/* 设备概略信息悬浮卡 */}
       {hoverInfo && (
         <div
-          className="absolute z-40 pointer-events-none w-56 p-2.5 rounded-lg bg-slate-900/95 border border-sky-500/40 shadow-2xl"
-          style={{ left: hoverInfo.x, top: hoverInfo.y }}
+          className="rk-rack-card absolute z-40 pointer-events-none w-56 p-2.5 rounded-lg bg-[var(--bg-card)] border border-[var(--border-default)]"
+          style={{ left: hoverInfo.x, top: hoverInfo.y, boxShadow: 'var(--card-shadow)' }}
         >
           <div className="flex items-center justify-between gap-2">
             <span className="text-[12px] font-bold text-slate-100 truncate">{hoverInfo.device.name}</span>
@@ -912,10 +912,10 @@ export function FloorPlan2D({
               style={{
                 background:
                   hoverInfo.device.telemetry?.online_status === 'online'
-                    ? '#34d399'
+                    ? palette.statusColors.online
                     : hoverInfo.device.telemetry?.online_status === 'offline'
-                    ? '#f87171'
-                    : '#64748b',
+                    ? palette.statusColors.offline
+                    : palette.statusColors.unknown,
               }}
             />
           </div>

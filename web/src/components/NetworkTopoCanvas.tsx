@@ -29,6 +29,7 @@ import type {
   TopologyThemeTokens,
 } from '../types/networkTopology';
 import { getLinkColor, getTopologyThemeTokens } from '../utils/networkTopoExport';
+import { getPaletteTokens } from '../styles/tokens';
 import {
   buildCanvasLinkBondIndex,
   formatCanvasEdgeLabel,
@@ -116,7 +117,8 @@ const DeviceTopoNode = memo(function DeviceTopoNode({ data }: NodeProps<Node<Dev
         : tokens.cardBorder;
 
   const isLight = theme === 'light';
-  const tileBg = isLight ? '#ffffff' : 'rgba(15,23,42,0.96)';
+  const palette = getPaletteTokens(theme);
+  const tileBg = palette.topology.tileBg;
 
   const glowShadow = isSelected
     ? `0 0 0 2px ${tokens.selectionHighlight}`
@@ -125,8 +127,8 @@ const DeviceTopoNode = memo(function DeviceTopoNode({ data }: NodeProps<Node<Dev
       : isHovered
         ? `0 0 0 1px ${accent}`
         : isLight
-          ? '0 1px 3px rgba(15,23,42,0.08)'
-          : '0 2px 6px rgba(0,0,0,0.35)';
+          ? '0 1px 3px rgba(24,27,32,0.08)'
+          : '0 2px 6px rgba(0,0,0,0.38)';
 
   return (
     <div
@@ -349,6 +351,7 @@ function NetworkTopoCanvasInner({
   onSelectLink,
 }: Props) {
   const theme = useTheme();
+  const palette = useMemo(() => getPaletteTokens(theme), [theme]);
   const tokens = useMemo(() => getTopologyThemeTokens(theme), [theme]);
   const { fitView, zoomIn, zoomOut, setCenter, getZoom } = useReactFlow();
 
@@ -648,9 +651,9 @@ function NetworkTopoCanvasInner({
       >
         <Background
           variant={BackgroundVariant.Dots}
-          gap={22}
+          gap={24}
           size={1.2}
-          color={theme === 'light' ? 'rgba(2,132,199,0.22)' : 'rgba(56,189,248,0.16)'}
+          color={palette.topology.dotGrid}
         />
 
         {layout.nodes.length > 0 && (
@@ -667,7 +670,7 @@ function NetworkTopoCanvasInner({
               width: 170,
               height: 108,
             }}
-            maskColor={theme === 'light' ? 'rgba(241,245,249,0.65)' : 'rgba(6,9,17,0.72)'}
+            maskColor={palette.topology.minimapMask}
             nodeColor={(node) => {
               if (node.type !== 'device') return 'transparent';
               const d = node.data as DeviceNodeData | undefined;

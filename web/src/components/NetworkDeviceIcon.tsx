@@ -1,5 +1,6 @@
 import React from 'react';
 import type { Theme } from '../theme';
+import { getPaletteTokens } from '../styles/tokens';
 import type { NetworkNodeDeviceType } from '../types/networkTopology';
 
 interface IconPalette {
@@ -13,25 +14,15 @@ interface IconPalette {
 }
 
 function getIconPalette(accent: string, theme: Theme): IconPalette {
-  if (theme === 'light') {
-    return {
-      bodyTop: '#ffffff',
-      bodyFront: '#f1f5f9',
-      bodySide: '#e2e8f0',
-      stroke: accent,
-      detail: '#475569',
-      accent,
-      accentSoft: `${accent}22`,
-    };
-  }
+  const p = getPaletteTokens(theme);
   return {
-    bodyTop: '#1e293b',
-    bodyFront: '#0f172a',
-    bodySide: '#0b1220',
+    bodyTop: theme === 'light' ? p.bgCard : p.surfaceRaised,
+    bodyFront: theme === 'light' ? p.bgSlot : p.bgCard,
+    bodySide: theme === 'light' ? p.borderSubtle : p.bgSlot,
     stroke: accent,
-    detail: '#94a3b8',
+    detail: theme === 'light' ? p.textSecondary : p.textSecondary,
     accent,
-    accentSoft: `${accent}26`,
+    accentSoft: theme === 'light' ? `${accent}1A` : `${accent}24`,
   };
 }
 

@@ -576,7 +576,9 @@ export function DeviceModal({
             variant="underlined"
             classNames={{
               tabList: 'border-b border-slate-800 pb-0 gap-6',
-              tab: 'text-sm data-[selected=true]:text-sky-400',
+              tab: 'text-sm data-[selected=true]:text-[var(--rk-primary)]',
+              tabContent: 'group-data-[selected=true]:text-[var(--rk-primary)]',
+              cursor: 'bg-[var(--rk-primary)]',
             }}
           >
             <Tab key="basic" title="基础与空间信息">
@@ -864,7 +866,7 @@ export function DeviceModal({
                           style={
                             active
                               ? { background: `${t.color}26`, color: t.color, border: `1px solid ${t.color}` }
-                              : { background: 'transparent', color: '#94a3b8', border: '1px solid #334155' }
+                              : { background: 'transparent', color: 'var(--rk-text-muted)', border: '1px solid var(--rk-border-strong)' }
                           }
                         >
                           {t.name}

@@ -280,10 +280,12 @@ export function NetworkTopoLinkCreateModal({
                 size="sm"
                 selectedKey={targetMode}
                 onSelectionChange={(k) => setTargetMode(k as 'internal' | 'external')}
+                color="primary"
                 classNames={{
                   tabList: 'bg-slate-800 border border-slate-700 h-7 p-0.5',
                   tab: 'h-6 text-[11px] px-2.5',
                   cursor: 'bg-sky-600',
+                  tabContent: 'group-data-[selected=true]:text-white',
                 }}
               >
                 <Tab key="internal" title="库内设备端口" />

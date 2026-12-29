@@ -1,4 +1,5 @@
 import type { Theme } from '../theme';
+import { getPaletteTokens } from '../styles/tokens';
 import type {
   BuildTopologySvgOptions,
   ComputedLinkGeometry,
@@ -19,112 +20,37 @@ const MONO_FONT_STACK =
   'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
 
 export function getTopologyThemeTokens(theme: Theme): TopologyThemeTokens {
-  if (theme === 'light') {
-    return {
-      theme: 'light',
-      canvasBg: '#eef3fa',
-      gridLine: 'rgba(2,132,199,0.12)',
-      zoneBg: 'rgba(255,255,255,0.78)',
-      zoneBorder: 'rgba(2,132,199,0.28)',
-      zoneHeaderBg: 'rgba(241,245,249,0.92)',
-      zoneTitle: '#0f172a',
-      zoneSubtitle: '#475569',
-      cardFill: '#ffffff',
-      cardGradTop: '#ffffff',
-      cardGradBottom: '#f4f7fb',
-      cardBorder: '#cbd5e1',
-      cardBorderHover: '#0284c7',
-      textPrimary: '#0f172a',
-      textSecondary: '#475569',
-      textMuted: '#64748b',
-      badgeBg: '#f1f5f9',
-      badgeBorder: '#cbd5e1',
-      labelBg: '#ffffff',
-      labelBorder: '#cbd5e1',
-      labelText: '#0f172a',
-      legendBg: 'rgba(255,255,255,0.94)',
-      legendBorder: 'rgba(2,132,199,0.28)',
-      pathHighlight: '#0284c7',
-      searchHighlight: '#d97706',
-      selectionHighlight: '#0369a1',
-      typeAccents: {
-        switch: '#047857',
-        server: '#0369a1',
-        storage: '#b45309',
-        other: '#6d28d9',
-        external: '#475569',
-      },
-      statusColors: {
-        online: '#16a34a',
-        offline: '#dc2626',
-        unknown: '#64748b',
-        ok: '#16a34a',
-        warning: '#d97706',
-        critical: '#dc2626',
-      },
-      linkColors: {
-        fault: '#dc2626',
-        reserved: '#d97706',
-        fiber: '#0891b2',
-        dac: '#7c3aed',
-        copper: '#059669',
-        uplink: '#0284c7',
-        default: '#2563eb',
-      },
-    };
-  }
-
+  const p = getPaletteTokens(theme);
   return {
-    theme: 'dark',
-    canvasBg: '#060911',
-    gridLine: 'rgba(56,189,248,0.08)',
-    zoneBg: 'rgba(15,23,42,0.55)',
-    zoneBorder: 'rgba(56,189,248,0.28)',
-    zoneHeaderBg: 'rgba(30,41,59,0.72)',
-    zoneTitle: '#e2e8f0',
-    zoneSubtitle: '#94a3b8',
-    cardFill: '#0f172a',
-    cardGradTop: '#162033',
-    cardGradBottom: '#0d1424',
-    cardBorder: '#334155',
-    cardBorderHover: '#38bdf8',
-    textPrimary: '#f1f5f9',
-    textSecondary: '#94a3b8',
-    textMuted: '#64748b',
-    badgeBg: '#1e293b',
-    badgeBorder: '#334155',
-    labelBg: '#0f172a',
-    labelBorder: '#334155',
-    labelText: '#e2e8f0',
-    legendBg: 'rgba(15,23,42,0.92)',
-    legendBorder: 'rgba(56,189,248,0.28)',
-    pathHighlight: '#38bdf8',
-    searchHighlight: '#fbbf24',
-    selectionHighlight: '#38bdf8',
-    typeAccents: {
-      switch: '#34d399',
-      server: '#38bdf8',
-      storage: '#fbbf24',
-      other: '#c084fc',
-      external: '#94a3b8',
-    },
-    statusColors: {
-      online: '#22c55e',
-      offline: '#ef4444',
-      unknown: '#64748b',
-      ok: '#22c55e',
-      warning: '#f59e0b',
-      critical: '#ef4444',
-    },
-    linkColors: {
-      fault: '#f87171',
-      reserved: '#fbbf24',
-      fiber: '#22d3ee',
-      dac: '#c084fc',
-      copper: '#34d399',
-      uplink: '#38bdf8',
-      default: '#60a5fa',
-    },
+    theme: p.theme,
+    canvasBg: p.bg,
+    gridLine: p.topology.gridLine,
+    zoneBg: p.topology.zoneBg,
+    zoneBorder: p.topology.zoneBorder,
+    zoneHeaderBg: p.topology.zoneHeaderBg,
+    zoneTitle: p.textPrimary,
+    zoneSubtitle: p.textSecondary,
+    cardFill: p.surface,
+    cardGradTop: p.topology.cardGradTop,
+    cardGradBottom: p.topology.cardGradBottom,
+    cardBorder: p.borderStrong,
+    cardBorderHover: p.topology.cardBorderHover,
+    textPrimary: p.textPrimary,
+    textSecondary: p.textSecondary,
+    textMuted: p.textMuted,
+    badgeBg: p.surfaceRaised,
+    badgeBorder: p.borderStrong,
+    labelBg: p.surface,
+    labelBorder: p.borderStrong,
+    labelText: p.textPrimary,
+    legendBg: p.topology.legendBg,
+    legendBorder: p.topology.legendBorder,
+    pathHighlight: p.topology.pathHighlight,
+    searchHighlight: p.topology.searchHighlight,
+    selectionHighlight: p.topology.selectionHighlight,
+    typeAccents: { ...p.typeAccents },
+    statusColors: { ...p.statusColors },
+    linkColors: { ...p.linkColors },
   };
 }
 
@@ -303,8 +229,8 @@ export function buildTopologySvgString(options: BuildTopologySvgOptions): string
       `<stop offset="0%" stop-color="${tokens.cardGradTop}" />` +
       `<stop offset="100%" stop-color="${tokens.cardGradBottom}" />` +
       `</linearGradient>` +
-      `<pattern id="topo-grid" width="32" height="32" patternUnits="userSpaceOnUse">` +
-      `<path d="M 32 0 L 0 0 0 32" fill="none" stroke="${tokens.gridLine}" stroke-width="1" />` +
+      `<pattern id="topo-grid" width="24" height="24" patternUnits="userSpaceOnUse">` +
+      `<circle cx="1" cy="1" r="1" fill="${tokens.gridLine}" />` +
       `</pattern>` +
       `</defs>`,
   );

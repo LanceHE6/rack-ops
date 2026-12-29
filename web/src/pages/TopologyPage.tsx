@@ -739,7 +739,7 @@ export function TopologyPage({
   return (
     <div className="flex flex-col h-[calc(100vh-64px)] overflow-hidden">
       {/* 工具栏 */}
-      <div className="flex items-center justify-between px-5 py-2.5 border-b border-slate-800 bg-slate-900/50 gap-3 flex-wrap">
+      <div className="rk-toolbar flex items-center justify-between px-5 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] gap-3 flex-wrap">
         <div className="flex items-center gap-2.5 flex-wrap">
           {returnLabel && onReturnBack && (
             <Button
@@ -765,7 +765,11 @@ export function TopologyPage({
               color="primary"
               size="sm"
               variant="solid"
-              classNames={{ tabList: 'bg-slate-800 border border-slate-700', cursor: 'bg-sky-600' }}
+              classNames={{
+                tabList: 'bg-[var(--bg-slot)] border border-[var(--border-subtle)]',
+                cursor: 'bg-[var(--rk-primary-solid)]',
+                tabContent: 'group-data-[selected=true]:text-white',
+              }}
             >
               <Tab
                 key="2d"
@@ -807,7 +811,7 @@ export function TopologyPage({
                 size="sm"
                 variant="bordered"
                 data-tour="layout-enter-edit"
-                className="text-xs border-amber-500/50 text-amber-300"
+                className="text-xs bg-[var(--bg-card)] border-[var(--border-default)] text-[var(--text-primary)]"
                 startContent={<Pencil className="w-3.5 h-3.5" />}
                 onPress={enterEdit}
               >
@@ -815,10 +819,9 @@ export function TopologyPage({
               </Button>
               <Button
                 size="sm"
-                color="primary"
-                variant="flat"
+                variant="bordered"
                 data-tour="layout-new-row"
-                className="text-xs"
+                className="text-xs bg-[var(--bg-card)] border-[var(--border-default)] text-[var(--text-primary)]"
                 startContent={<Plus className="w-3.5 h-3.5" />}
                 onPress={() => setRowModalOpen(true)}
               >
@@ -877,8 +880,12 @@ export function TopologyPage({
                   放弃修改
                 </Button>
               </div>
-              <Chip size="sm" variant="flat" color="warning" className="text-[11px]">
-                未保存
+              <Chip
+                size="sm"
+                variant="bordered"
+                className="text-[11px] bg-[var(--accent-soft)] border-[var(--accent-primary)] text-[var(--rk-edit-banner-text)]"
+              >
+                编辑中 · 未保存
               </Chip>
             </>
           )}
@@ -900,7 +907,7 @@ export function TopologyPage({
               size="sm"
               variant="bordered"
               data-tour="global-collect"
-              className="text-xs border-slate-700 text-sky-400"
+              className="text-xs bg-[var(--bg-card)] border-[var(--border-default)] text-[var(--text-secondary)]"
               startContent={<Activity className="w-3.5 h-3.5" />}
               onPress={handleGlobalCollect}
             >

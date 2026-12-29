@@ -451,7 +451,7 @@ export function DeviceMountModal({
                       u >= targetStartU && u <= targetStartU + safeUHeight - 1;
 
                     let rowStyle =
-                      'border-slate-800/70 bg-slate-900/40 text-slate-500 hover:border-sky-500/50 hover:bg-sky-500/10 cursor-pointer';
+                      'border-[var(--border-subtle)] bg-[var(--bg-slot)] text-[var(--text-muted)] hover:border-[var(--accent-primary)] hover:bg-[var(--accent-soft)] cursor-pointer';
                     if (inSelectedRange && placementCheck.valid) {
                       rowStyle =
                         'border-emerald-400 bg-emerald-500/20 text-emerald-300 font-semibold cursor-pointer';
@@ -487,7 +487,7 @@ export function DeviceMountModal({
                             {placementCheck.valid ? `← 放入 ${device.name}` : '← 冲突'}
                           </span>
                         ) : (
-                          <span className="text-[10px] text-slate-600">空闲</span>
+                          <span className="text-[10px] text-[var(--text-muted)]">空闲</span>
                         )}
                       </div>
                     );

@@ -35,10 +35,10 @@ export function LoginPage({ onLoginSuccess }: Props) {
   };
 
   return (
-    <div className="flex items-center justify-center min-h-screen bg-[#070a13] px-4">
+    <div className="flex items-center justify-center min-h-screen bg-[var(--rk-bg)] px-4">
       <div className="w-full max-w-md">
         <div className="flex flex-col items-center mb-6">
-          <div className="w-12 h-12 rounded-2xl bg-sky-600 flex items-center justify-center mb-3">
+          <div className="w-12 h-12 rounded-2xl bg-[var(--rk-primary-solid)] flex items-center justify-center mb-3">
             <Server className="w-6 h-6 text-white" />
           </div>
           <h1 className="text-2xl font-bold text-slate-100 tracking-tight">RackOps 机房管理平台</h1>

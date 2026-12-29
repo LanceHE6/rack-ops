@@ -1,22 +1,30 @@
+import {
+  INDUSTRIAL_STEEL_DARK,
+  INDUSTRIAL_STEEL_LIGHT,
+  getPaletteTokens,
+  hexToNumber,
+} from '../styles/tokens';
+
 /**
- * 3D 配色：类型色与状态灯色。
+ * 3D 配色：类型色与状态灯色（统一派生自 Industrial Steel 令牌）。
  *
  * 约定：
  * - 类型色只用于设备底部的类型条与图例，不整块着色；
- * - 状态灯的四种颜色表示健康状态（严重/告警/离线/正常）。
+ * - storage（紫灰）与 warning（琥珀黄）彻底拆分；
+ * - 状态灯颜色表示健康状态（严重/告警/离线/正常/未知）。
  */
 export const TYPE_COLOR: Record<string, number> = {
-  server: 0x38bdf8,
-  switch: 0x34d399,
-  storage: 0xfbbf24,
-  other: 0xc084fc,
+  server: hexToNumber(INDUSTRIAL_STEEL_DARK.typeAccents.server),
+  switch: hexToNumber(INDUSTRIAL_STEEL_DARK.typeAccents.switch),
+  storage: hexToNumber(INDUSTRIAL_STEEL_DARK.typeAccents.storage),
+  other: hexToNumber(INDUSTRIAL_STEEL_DARK.typeAccents.other),
 };
 
 export const TYPE_COLOR_LIGHT: Record<string, number> = {
-  server: 0x0284c7,
-  switch: 0x059669,
-  storage: 0xd97706,
-  other: 0x7c3aed,
+  server: hexToNumber(INDUSTRIAL_STEEL_LIGHT.typeAccents.server),
+  switch: hexToNumber(INDUSTRIAL_STEEL_LIGHT.typeAccents.switch),
+  storage: hexToNumber(INDUSTRIAL_STEEL_LIGHT.typeAccents.storage),
+  other: hexToNumber(INDUSTRIAL_STEEL_LIGHT.typeAccents.other),
 };
 
 export type StatusKind = 'critical' | 'warning' | 'offline' | 'unknown' | 'ok';
@@ -27,19 +35,20 @@ export function typeColor(type: string, light: boolean): number {
   return pal[type] ?? pal.server;
 }
 
-/** 状态灯配色：红=严重告警 黄=告警 灰=离线 绿=正常 */
+/** 状态灯配色：红=严重告警/离线 黄=告警 灰=未知 绿=正常 */
 export function statusKindColor(kind: StatusKind, light: boolean): number {
+  const s = getPaletteTokens(light ? 'light' : 'dark').statusColors;
   switch (kind) {
     case 'critical':
-      return light ? 0xdc2626 : 0xef4444;
+      return hexToNumber(s.critical);
     case 'warning':
-      return light ? 0xd97706 : 0xfbbf24;
+      return hexToNumber(s.warning);
     case 'offline':
-      return light ? 0x94a3b8 : 0x5a6779;
+      return hexToNumber(s.offline);
     case 'unknown':
-      return light ? 0x94a3b8 : 0x64748b;
+      return hexToNumber(s.unknown);
     default:
-      return light ? 0x16a34a : 0x22c55e;
+      return hexToNumber(s.ok);
   }
 }
 

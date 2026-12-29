@@ -12,6 +12,7 @@ import {
 import { ArrowDown, ArrowUp, Cpu, Database, EthernetPort, Grid2x2, Server, ShieldAlert } from 'lucide-react';
 import { Rack, Device } from '../types';
 import { useTheme } from '../useTheme';
+import { INDUSTRIAL_STEEL_DARK, getPaletteTokens } from '../styles/tokens';
 
 const CELL = 12;
 const RAIL_W = 28;
@@ -26,10 +27,10 @@ interface Props {
 }
 
 const TYPE_STYLE: Record<string, { bg: string; border: string; icon: typeof Server }> = {
-  server: { bg: '#0369a1', border: 'rgba(125, 211, 252, 0.45)', icon: Server },
-  switch: { bg: '#047857', border: 'rgba(110, 231, 183, 0.45)', icon: EthernetPort },
-  storage: { bg: '#b45309', border: 'rgba(252, 211, 77, 0.45)', icon: Database },
-  other: { bg: '#6d28d9', border: 'rgba(196, 181, 253, 0.45)', icon: Cpu },
+  server: { ...INDUSTRIAL_STEEL_DARK.deviceBar.server, icon: Server },
+  switch: { ...INDUSTRIAL_STEEL_DARK.deviceBar.switch, icon: EthernetPort },
+  storage: { ...INDUSTRIAL_STEEL_DARK.deviceBar.storage, icon: Database },
+  other: { ...INDUSTRIAL_STEEL_DARK.deviceBar.other, icon: Cpu },
 };
 
 function findOverlap(devices: Device[], start: number, height: number): Device | null {
@@ -45,7 +46,9 @@ function findOverlap(devices: Device[], start: number, height: number): Device |
 export function PlacementModal({ isOpen, onClose, rack, initialStartU, onConfirm, tourActive = false }: Props) {
   const totalU = rack?.total_u || 42;
   const devices = rack?.devices || [];
-  const light = useTheme() === 'light';
+  const theme = useTheme();
+  const light = theme === 'light';
+  const palette = getPaletteTokens(theme);
   const [uHeight, setUHeight] = useState(1);
   const [startU, setStartU] = useState(1);
 
@@ -141,21 +144,20 @@ export function PlacementModal({ isOpen, onClose, rack, initialStartU, onConfirm
                   setStartU(clampStart(clickedU, uHeight));
                 }}
               >
-                {/* 背景网格（每 U 一格，与 2D 机排视图一致） */}
+                {/* 背景网格（每 U 一格，使用 var(--bg-slot)） */}
                 <div
-                  className="absolute inset-0 rounded border border-slate-700/60"
+                  className="rk-rack-slot-bg absolute inset-0 rounded border border-[var(--border-subtle)]"
                   style={{
-                    background: light ? '#eef3fa' : '#0a0f1c',
-                    backgroundImage: light
-                      ? `repeating-linear-gradient(0deg, transparent 0 ${CELL - 1}px, rgba(148, 163, 184, 0.5) ${CELL - 1}px ${CELL}px)`
-                      : `repeating-linear-gradient(0deg, transparent 0 ${CELL - 1}px, rgba(71, 85, 105, 0.35) ${CELL - 1}px ${CELL}px)`,
+                    background: 'var(--bg-slot)',
+                    backgroundImage:
+                      `repeating-linear-gradient(0deg, transparent 0 ${CELL - 1}px, var(--border-subtle) ${CELL - 1}px ${CELL}px)`,
                   }}
                 />
                 {uLabels}
 
                 {devices.length === 0 && (
                   <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                    <span className="text-[10px] text-slate-600">空机柜，点击任意 U 位放置</span>
+                    <span className="text-[10px] text-[var(--text-muted)]">空机柜，点击任意 U 位放置</span>
                   </div>
                 )}
 
@@ -166,7 +168,7 @@ export function PlacementModal({ isOpen, onClose, rack, initialStartU, onConfirm
                   const offline = dev.telemetry?.online_status === 'offline';
                   const critical = dev.telemetry?.health_status === 'critical';
                   const warning = dev.telemetry?.health_status === 'warning';
-                  const ledColor = offline || critical ? '#f87171' : warning ? '#fbbf24' : '#4ade80';
+                  const ledColor = offline || critical ? '#f08a86' : warning ? '#e5b34f' : '#65c48c';
                   const h = dev.u_height * CELL - 2;
                   return (
                     <div
@@ -187,11 +189,11 @@ export function PlacementModal({ isOpen, onClose, rack, initialStartU, onConfirm
                           className="w-1.5 h-1.5 rounded-full shrink-0"
                           style={{ background: ledColor }}
                         />
-                        {h >= 20 && <Icon className="w-3 h-3 text-white/80 shrink-0" />}
+                        {h >= 20 && <Icon className="w-3 h-3 text-white/95 shrink-0" />}
                         <span className="text-[9px] font-semibold text-white truncate leading-none">
                           {dev.name}
                         </span>
-                        <span className="ml-auto text-[8px] font-mono text-white/75 shrink-0">
+                        <span className="ml-auto text-[8px] font-mono text-white/95 shrink-0">
                           U{dev.start_u}{dev.u_height > 1 ? `~${dev.start_u + dev.u_height - 1}` : ''}
                         </span>
                       </div>

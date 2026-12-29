@@ -232,7 +232,7 @@ export function NetworkTopologyPage({
     for (const n of allNodes) {
       for (const t of n.tags || []) {
         if (!t.name) continue;
-        const entry = tagMap.get(t.name) || { name: t.name, color: t.color || '#38bdf8', nodeKeys: [] };
+        const entry = tagMap.get(t.name) || { name: t.name, color: t.color || '#3B82F6', nodeKeys: [] };
         entry.nodeKeys.push(n.key);
         tagMap.set(t.name, entry);
       }
@@ -1189,7 +1189,7 @@ export function NetworkTopologyPage({
                   <span
                     className={`w-3.5 h-3.5 rounded flex items-center justify-center shrink-0 border ${
                       checked
-                        ? 'bg-sky-500 border-sky-400 text-white'
+                        ? 'bg-[var(--rk-primary-solid)] border-[var(--rk-primary-solid)] text-white'
                         : 'border-slate-600 bg-slate-900'
                     }`}
                   >

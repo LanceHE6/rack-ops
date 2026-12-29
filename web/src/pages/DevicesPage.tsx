@@ -875,7 +875,7 @@ export function DevicesPage({
                           {d.mgmt_ip || '—'}
                         </div>
                         {d.sp_b_ip && (
-                          <div className="text-[11px] text-amber-300/80">SP-2 {d.sp_b_ip}</div>
+                          <div className="text-[11px] text-slate-400">SP-2 {d.sp_b_ip}</div>
                         )}
                       </>
                     ) : (
@@ -1084,7 +1084,7 @@ export function DevicesPage({
                           {d.mgmt_ip || '—'}
                         </div>
                         {d.sp_b_ip && (
-                          <div className="text-[11px] text-amber-300/80">SP-2 {d.sp_b_ip}</div>
+                          <div className="text-[11px] text-slate-400">SP-2 {d.sp_b_ip}</div>
                         )}
                       </>
                     ) : (

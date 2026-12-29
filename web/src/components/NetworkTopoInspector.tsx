@@ -605,7 +605,7 @@ export function NetworkTopoInspector({
                           size="sm"
                           variant="bordered"
                           className="h-5 text-[10px] bg-slate-800/80 text-slate-200"
-                          style={{ borderColor: tag.color || '#38bdf8' }}
+                          style={{ borderColor: tag.color || '#3B82F6' }}
                         >
                           {tag.name}
                         </Chip>

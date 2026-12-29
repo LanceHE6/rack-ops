@@ -19,8 +19,8 @@ import { hasPermission } from '../utils/permissions';
 import type { TourCommand } from '../components/onboarding/guideConfig';
 
 const PRESET_COLORS = [
-  '#38bdf8', '#34d399', '#fbbf24', '#f87171', '#a78bfa',
-  '#f472b6', '#22d3ee', '#94a3b8', '#fb923c', '#4ade80',
+  '#3B82F6', '#10B981', '#F59E0B', '#EF4444', '#9A8FD1',
+  '#F472B6', '#38BDF8', '#64748B', '#FB923C', '#059669',
 ];
 
 interface Props {

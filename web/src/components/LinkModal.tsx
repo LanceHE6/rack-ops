@@ -141,7 +141,12 @@ export function LinkModal({ isOpen, port, deviceName, onClose, onSaved }: Props)
             size="sm"
             selectedKey={mode}
             onSelectionChange={(k) => setMode(k as 'internal' | 'external')}
-            classNames={{ tabList: 'bg-slate-800 border border-slate-700', cursor: 'bg-sky-600' }}
+            color="primary"
+            classNames={{
+              tabList: 'bg-slate-800 border border-slate-700',
+              cursor: 'bg-sky-600',
+              tabContent: 'group-data-[selected=true]:text-white',
+            }}
           >
             <Tab key="internal" title="库内设备端口" />
             <Tab key="external" title="外部端点" />
@@ -195,7 +200,7 @@ export function LinkModal({ isOpen, port, deviceName, onClose, onSaved }: Props)
                           onClick={() => !occupied && setPeerPortId(p.id)}
                           className={`px-2 py-1 rounded border text-[11px] font-mono transition ${
                             occupied
-                              ? 'border-slate-800 bg-slate-900/50 text-slate-600 opacity-50 cursor-not-allowed'
+                              ? 'border-slate-800 bg-slate-900/50 text-slate-500 opacity-50 cursor-not-allowed'
                               : peerPortId === p.id
                               ? 'border-sky-400 bg-sky-600/20 text-sky-200'
                               : 'border-slate-700 bg-slate-800/70 text-slate-300 hover:bg-slate-700'
