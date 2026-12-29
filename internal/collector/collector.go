@@ -106,6 +106,10 @@ func (e *Engine) CollectDevice(deviceID int64) error {
 	if err != nil {
 		return err
 	}
+	// 已下架设备跳过采集
+	if dev.MountStatus == model.MountStatusUnmounted {
+		return nil
+	}
 	// 演示设备不参与真实采集，避免覆盖演示遥测数据
 	if strings.Contains(dev.Notes, "[demo]") {
 		return nil
@@ -128,7 +132,7 @@ func (e *Engine) CollectDevice(deviceID int64) error {
 		if cred.BmcProtocol == "redfish" || cred.BmcProtocol == "" {
 			var probe bmcPortInfo
 			err = collectRedfish(dev, cred, bmcPass, telemetry, &probe)
-			if probe.Mac != "" {
+			if probe.Mac != "" || len(probe.IPAddresses) > 0 {
 				bmcPort = &probe
 			}
 		} else {
@@ -194,9 +198,9 @@ func (e *Engine) CollectDevice(deviceID int64) error {
 		}
 	}
 
-	// 采集仅更新 device_telemetry，不覆盖业务网口与 3D 槽位；仅静默回填服务器带外 BMC 口 MAC
+	// 采集仅更新 device_telemetry，不覆盖业务网口与 3D 槽位；仅静默回填服务器带外 BMC 口 MAC/IP
 	if bmcPort != nil && dev.Type == model.DeviceTypeServer {
-		_, _ = e.repo.BackfillDeviceBMCMAC(dev.ID, bmcPort.Mac, bmcPort.SpeedMbps, bmcPort.LinkStatus)
+		_, _ = e.repo.BackfillDeviceBMCPort(dev.ID, bmcPort.Mac, bmcPort.SpeedMbps, bmcPort.LinkStatus, bmcPort.IPAddresses)
 	}
 
 	return e.repo.UpdateTelemetry(telemetry)
@@ -270,12 +274,17 @@ func collectRedfish(dev *model.Device, cred *model.DeviceCredential, password st
 	}
 
 	// 探测温度：优先 Chassis/1，失败则从 Chassis 集合取第一个机箱
-	thermalURL := fmt.Sprintf("https://%s:%d/redfish/v1/Chassis/1/Thermal", dev.BmcIP, port)
+	chassisURL := fmt.Sprintf("https://%s:%d/redfish/v1/Chassis/1", dev.BmcIP, port)
+	thermalURL := chassisURL + "/Thermal"
 	if !parseRedfishThermal(client, thermalURL, cred.BmcUser, password, t) {
-		if chassisURL := firstChassisURL(client, dev.BmcIP, port, cred.BmcUser, password); chassisURL != "" {
+		if altChassis := firstChassisURL(client, dev.BmcIP, port, cred.BmcUser, password); altChassis != "" {
+			chassisURL = altChassis
 			parseRedfishThermal(client, chassisURL+"/Thermal", cred.BmcUser, password, t)
 		}
 	}
+
+	// 探测功耗与电源模块（兼容标准 /Power 与现代 /PowerSubsystem）
+	collectRedfishPower(client, baseURL, chassisURL, cred.BmcUser, password, t)
 
 	if bmcOut != nil && dev.Type == model.DeviceTypeServer {
 		*bmcOut = readRedfishBMCMAC(client, baseURL, dev.BmcIP, cred.BmcUser, password)

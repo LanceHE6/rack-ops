@@ -16,7 +16,7 @@ import {
   AutocompleteItem,
   Switch,
 } from '@heroui/react';
-import { Device, DeviceType, Rack, RoomRow, Tag, VerifyConnectionResult } from '../types';
+import { Device, DeviceType, PowerDisplayMode, Rack, RoomRow, Tag, VerifyConnectionResult } from '../types';
 import {
   SERVER_REAR_LAYOUT_OPTIONS,
   STORAGE_REAR_LAYOUT_OPTIONS,
@@ -117,8 +117,11 @@ export function DeviceModal({
   const [bmcIP, setBmcIP] = useState('');
   const [notes, setNotes] = useState('');
   const [owner, setOwner] = useState('');
+  const [estimatedPowerWattsStr, setEstimatedPowerWattsStr] = useState('');
+  const [powerDisplayMode, setPowerDisplayMode] = useState<PowerDisplayMode>('auto');
   const [tagIDs, setTagIDs] = useState<number[]>([]);
   const [availableTags, setAvailableTags] = useState<Tag[]>([]);
+  const isUnmounted = editingDevice?.mount_status === 'unmounted';
 
   // 凭据字段
   const [bmcProtocol, setBmcProtocol] = useState('redfish');
@@ -164,6 +167,8 @@ export function DeviceModal({
         bmcIP.trim() ||
         owner.trim() ||
         notes.trim() ||
+        estimatedPowerWattsStr.trim() ||
+        powerDisplayMode !== 'auto' ||
         tagIDs.length > 0 ||
         sshUser.trim() ||
         sshSecret ||
@@ -186,9 +191,10 @@ export function DeviceModal({
     setVerifyingTarget(null);
     setVerifyResults({});
     if (editingDevice) {
-      setSelectedRackId(editingDevice.rack_id || rackId);
-      setStartU(editingDevice.start_u);
-      setUHeight(editingDevice.u_height);
+      const unmounted = editingDevice.mount_status === 'unmounted';
+      setSelectedRackId(unmounted ? 0 : editingDevice.rack_id || rackId);
+      setStartU(unmounted ? 0 : editingDevice.start_u);
+      setUHeight(editingDevice.u_height || 1);
       setType(editingDevice.type);
       setRearLayout(editingDevice.rear_layout || '');
       setName(editingDevice.name);
@@ -202,6 +208,12 @@ export function DeviceModal({
       setBmcIP(editingDevice.bmc_ip || '');
       setNotes(editingDevice.notes || '');
       setOwner(editingDevice.owner || '');
+      setEstimatedPowerWattsStr(
+        editingDevice.estimated_power_watts != null
+          ? String(editingDevice.estimated_power_watts)
+          : ''
+      );
+      setPowerDisplayMode(editingDevice.power_display_mode || 'auto');
       setTagIDs((editingDevice.tags || []).map((t) => t.id));
 
       if (editingDevice.credential) {
@@ -265,6 +277,8 @@ export function DeviceModal({
       setRearLayout('');
       setNotes('');
       setOwner('');
+      setEstimatedPowerWattsStr('');
+      setPowerDisplayMode('auto');
       setTagIDs([]);
       setBmcProtocol('redfish');
       setBmcPort(443);
@@ -310,10 +324,14 @@ export function DeviceModal({
       .then((list) => setAvailableTags(list))
       .catch(() => setAvailableTags([]));
     if (editingDevice) {
-      api
-        .getRows()
-        .then((list) => setRoomRows(list || []))
-        .catch(() => setRoomRows([]));
+      if (editingDevice.mount_status !== 'unmounted') {
+        api
+          .getRows()
+          .then((list) => setRoomRows(list || []))
+          .catch(() => setRoomRows([]));
+      } else {
+        setRoomRows([]);
+      }
       let cancelled = false;
       api
         .getDeviceCredential(editingDevice.id)
@@ -337,7 +355,7 @@ export function DeviceModal({
   }, [isOpen, editingDevice]);
 
   useEffect(() => {
-    if (!isOpen || !editingDevice || !selectedRackId) {
+    if (!isOpen || !editingDevice || isUnmounted || !selectedRackId) {
       setTargetRackDetail(null);
       return;
     }
@@ -353,7 +371,7 @@ export function DeviceModal({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, editingDevice, selectedRackId]);
+  }, [isOpen, editingDevice, isUnmounted, selectedRackId]);
 
   const toggleTag = (id: number) => {
     setTagIDs((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -418,15 +436,30 @@ export function DeviceModal({
     return null;
   };
 
+  const parseEstimatedPowerWatts = (): { valid: boolean; value: number | null } => {
+    const trimmed = estimatedPowerWattsStr.trim();
+    if (!trimmed) return { valid: true, value: null };
+    const num = Number(trimmed);
+    if (!Number.isFinite(num) || num < 0) {
+      return { valid: false, value: null };
+    }
+    return { valid: true, value: num };
+  };
+
   const performSave = async () => {
     if (!type) return;
+    const powerParsed = parseEstimatedPowerWatts();
+    if (!powerParsed.valid) {
+      setError('估算 / 额定功耗必须为非负数字');
+      return;
+    }
     setLoading(true);
     setError('');
     try {
       await onSave({
-        rack_id: editingDevice ? selectedRackId : rackId,
-        start_u: startU,
-        u_height: uHeight,
+        rack_id: isUnmounted ? 0 : editingDevice ? selectedRackId : rackId,
+        start_u: isUnmounted ? 0 : startU,
+        u_height: Math.max(1, uHeight || 1),
         type,
         sub_brand: inferSubBrand(vendor.trim(), model.trim(), type),
         rear_layout: type === 'server' || type === 'storage' ? rearLayout : '',
@@ -441,6 +474,8 @@ export function DeviceModal({
         bmc_ip: bmcIP.trim(),
         notes: notes.trim(),
         owner: owner.trim(),
+        estimated_power_watts: powerParsed.value,
+        power_display_mode: powerDisplayMode,
         tag_ids: tagIDs,
         credential: {
           bmc_protocol: bmcProtocol,
@@ -482,16 +517,25 @@ export function DeviceModal({
       setError('请输入设备名称');
       return;
     }
-    if (startU < 1 || startU + uHeight - 1 > effectiveTotalU) {
-      setError(`起始 U 位 + 高度超出机柜有效范围 (1 ~ ${effectiveTotalU}U)`);
+    if (!parseEstimatedPowerWatts().valid) {
+      setError('估算 / 额定功耗必须为非负数字');
       return;
     }
-    if (selectedRackConflict) {
-      setError(selectedRackConflict);
-      return;
-    }
-    if (editingDevice && selectedRackId !== editingDevice.rack_id) {
-      setCrossRackConfirmOpen(true);
+    if (!isUnmounted) {
+      if (startU < 1 || startU + uHeight - 1 > effectiveTotalU) {
+        setError(`起始 U 位 + 高度超出机柜有效范围 (1 ~ ${effectiveTotalU}U)`);
+        return;
+      }
+      if (selectedRackConflict) {
+        setError(selectedRackConflict);
+        return;
+      }
+      if (editingDevice && selectedRackId !== editingDevice.rack_id) {
+        setCrossRackConfirmOpen(true);
+        return;
+      }
+    } else if (uHeight < 1) {
+      setError('占用 U 高度至少为 1');
       return;
     }
     await performSave();
@@ -503,6 +547,7 @@ export function DeviceModal({
       isOpen={isOpen}
       onClose={onClose}
       size="2xl"
+      scrollBehavior="inside"
       isDismissable={!tourActive}
       isKeyboardDismissDisabled={tourActive}
       classNames={{
@@ -625,80 +670,97 @@ export function DeviceModal({
                 })()}
 
                 {editingDevice ? (
-                  <>
-                    <div className="col-span-2 space-y-1.5">
-                      <div className="flex items-end gap-2">
-                        <Select
-                          disableAnimation
-                          label="所属机柜"
-                          size="sm"
-                          selectedKeys={selectedRackId ? [String(selectedRackId)] : []}
-                          onChange={(e) => {
-                            const id = Number(e.target.value);
-                            if (id) setSelectedRackId(id);
-                          }}
-                          classNames={{ trigger: 'bg-slate-800 border-slate-700' }}
-                        >
-                          {targetRackOptions.length > 0 ? (
-                            targetRackOptions.map((opt) => (
-                              <SelectItem key={String(opt.id)} textValue={opt.label}>
-                                {opt.label}
-                              </SelectItem>
-                            ))
-                          ) : (
-                            <SelectItem key={String(selectedRackId)} textValue={rackCode}>
-                              {rackCode}
-                            </SelectItem>
-                          )}
-                        </Select>
-                        {selectedRackId !== editingDevice.rack_id && (
-                          <Button
-                            size="sm"
-                            variant="flat"
-                            color="primary"
-                            className="h-10 shrink-0 text-xs"
-                            onPress={() => {
-                              const first = findFreeStartInTarget();
-                              if (first !== null) {
-                                setStartU(first);
-                                setError('');
-                              } else {
-                                setError(`目标机柜无连续 ${uHeight}U 空闲空间`);
-                              }
-                            }}
-                          >
-                            自动找空位
-                          </Button>
-                        )}
+                  isUnmounted ? (
+                    <>
+                      <div className="col-span-2 px-3 py-2 rounded-lg border border-slate-700 bg-slate-800/60 text-xs text-slate-300">
+                        已下架设备仅修改台账与配置，重新入柜请使用「重新上架」
                       </div>
-                      {selectedRackId !== editingDevice.rack_id && (
-                        <div className="text-[11px] text-amber-300/90 px-1">
-                          跨机柜变更将保留现有连线；如需可视化选槽或断开旧连线，请使用「迁移机柜」。
-                          {selectedRackConflict && (
-                            <span className="text-rose-400 ml-1">（{selectedRackConflict}）</span>
+                      <Input
+                        label="占用 U 高度"
+                        type="number"
+                        size="sm"
+                        min={1}
+                        value={uHeight.toString()}
+                        onChange={(e) => setUHeight(parseInt(e.target.value) || 1)}
+                        classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
+                      />
+                    </>
+                  ) : (
+                    <>
+                      <div className="col-span-2 space-y-1.5">
+                        <div className="flex items-end gap-2">
+                          <Select
+                            disableAnimation
+                            label="所属机柜"
+                            size="sm"
+                            selectedKeys={selectedRackId ? [String(selectedRackId)] : []}
+                            onChange={(e) => {
+                              const id = Number(e.target.value);
+                              if (id) setSelectedRackId(id);
+                            }}
+                            classNames={{ trigger: 'bg-slate-800 border-slate-700' }}
+                          >
+                            {targetRackOptions.length > 0 ? (
+                              targetRackOptions.map((opt) => (
+                                <SelectItem key={String(opt.id)} textValue={opt.label}>
+                                  {opt.label}
+                                </SelectItem>
+                              ))
+                            ) : (
+                              <SelectItem key={String(selectedRackId)} textValue={rackCode}>
+                                {rackCode}
+                              </SelectItem>
+                            )}
+                          </Select>
+                          {selectedRackId !== editingDevice.rack_id && (
+                            <Button
+                              size="sm"
+                              variant="flat"
+                              color="primary"
+                              className="h-10 shrink-0 text-xs"
+                              onPress={() => {
+                                const first = findFreeStartInTarget();
+                                if (first !== null) {
+                                  setStartU(first);
+                                  setError('');
+                                } else {
+                                  setError(`目标机柜无连续 ${uHeight}U 空闲空间`);
+                                }
+                              }}
+                            >
+                              自动找空位
+                            </Button>
                           )}
                         </div>
-                      )}
-                    </div>
+                        {selectedRackId !== editingDevice.rack_id && (
+                          <div className="text-[11px] text-amber-300/90 px-1">
+                            跨机柜变更将保留现有连线；如需可视化选槽或断开旧连线，请使用「迁移机柜」。
+                            {selectedRackConflict && (
+                              <span className="text-red-400 ml-1">（{selectedRackConflict}）</span>
+                            )}
+                          </div>
+                        )}
+                      </div>
 
-                    <Input
-                      label={`起始 U 位 (1 ~ ${effectiveTotalU})`}
-                      type="number"
-                      size="sm"
-                      value={startU.toString()}
-                      onChange={(e) => setStartU(parseInt(e.target.value) || 1)}
-                      classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
-                    />
+                      <Input
+                        label={`起始 U 位 (1 ~ ${effectiveTotalU})`}
+                        type="number"
+                        size="sm"
+                        value={startU.toString()}
+                        onChange={(e) => setStartU(parseInt(e.target.value) || 1)}
+                        classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
+                      />
 
-                    <Input
-                      label="占用 U 高度"
-                      type="number"
-                      size="sm"
-                      value={uHeight.toString()}
-                      onChange={(e) => setUHeight(parseInt(e.target.value) || 1)}
-                      classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
-                    />
-                  </>
+                      <Input
+                        label="占用 U 高度"
+                        type="number"
+                        size="sm"
+                        value={uHeight.toString()}
+                        onChange={(e) => setUHeight(parseInt(e.target.value) || 1)}
+                        classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
+                      />
+                    </>
+                  )
                 ) : (
                   <div className="col-span-2 flex items-center gap-2 px-3 py-2 rounded-lg border border-sky-500/30 bg-sky-500/5 text-xs">
                     <Grid2x2 className="w-4 h-4 text-sky-400" />
@@ -749,6 +811,35 @@ export function DeviceModal({
                   onChange={(e) => setOwner(e.target.value)}
                   classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
                 />
+
+                <Input
+                  label="估算 / 额定功耗 (W)"
+                  type="number"
+                  size="sm"
+                  min={0}
+                  step="any"
+                  placeholder="留空表示未设置"
+                  value={estimatedPowerWattsStr}
+                  onChange={(e) => setEstimatedPowerWattsStr(e.target.value)}
+                  classNames={{ inputWrapper: 'bg-slate-800 border-slate-700' }}
+                />
+
+                <Select
+                  disableAnimation
+                  label="功耗展示模式"
+                  size="sm"
+                  selectedKeys={[powerDisplayMode]}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === 'auto' || val === 'manual') {
+                      setPowerDisplayMode(val);
+                    }
+                  }}
+                  classNames={{ trigger: 'bg-slate-800 border-slate-700' }}
+                >
+                  <SelectItem key="auto">自动（优先 Redfish）</SelectItem>
+                  <SelectItem key="manual">手动覆盖</SelectItem>
+                </Select>
               </div>
 
               <div className="mt-3">

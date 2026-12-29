@@ -2,7 +2,8 @@ import { User, RBACMeta, Permission, Role, RoomRow, Rack, Device, DeviceEnvironm
   DiscoverLinksResponse,
   ApplyDiscoveredResult,
   IgnoredAlert,
-  ResolvedAlert, PortSummaryEntry, PortGeom, DeviceLinkAction, MoveDeviceResult, PortReadinessSummary, SyncDevicePortsResult } from '../types';
+  ResolvedAlert, PortSummaryEntry, PortGeom, DeviceLinkAction, MoveDeviceResult, PortReadinessSummary, SyncDevicePortsResult,
+  DeviceBondGroup, UnmountDeviceResult, MountDeviceResult } from '../types';
 import type {
   LayoutMode,
   NetworkTopologyQueryParams,
@@ -130,6 +131,7 @@ export const api = {
   // Devices
   // 网口与接线
   listPorts: (deviceId: number) => request<DevicePort[]>(`/api/v1/devices/${deviceId}/ports`),
+  listDeviceBonds: (deviceId: number) => request<DeviceBondGroup[]>(`/api/v1/devices/${deviceId}/bonds`),
   addCard: (deviceId: number, body: {
     name: string; kind: string; speed_mbps: number; media: string;
     count: number; seq_start: number; naming: string; slot?: string; note: string;
@@ -261,7 +263,10 @@ export const api = {
   unresolveAlert: (alertKey: string) =>
     request<{ message: string }>(`/api/v1/alerts/resolve/${encodeURIComponent(alertKey)}`, { method: 'DELETE' }),
 
-  getAllDevices: () => request<Device[]>('/api/v1/devices'),
+  getAllDevices: (mountStatus?: 'mounted' | 'unmounted' | 'all') =>
+    request<Device[]>(
+      `/api/v1/devices${mountStatus ? `?mount_status=${encodeURIComponent(mountStatus)}` : ''}`
+    ),
   getDevice: (id: number) => request<Device>(`/api/v1/devices/${id}`),
   getDeviceEnvironment: (id: number, signal?: AbortSignal) =>
     request<DeviceEnvironment>(`/api/v1/devices/${id}/environment`, { signal }),
@@ -303,12 +308,32 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  unmountDevice: (
+    id: number,
+    body: { note?: string; unlink_all?: boolean } = {}
+  ) =>
+    request<{ message: string; result: UnmountDeviceResult }>(`/api/v1/devices/${id}/unmount`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  mountDevice: (
+    id: number,
+    body: { target_rack_id: number; target_start_u: number; u_height?: number }
+  ) =>
+    request<{ message: string; result: MountDeviceResult }>(`/api/v1/devices/${id}/mount`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   deleteDevice: (id: number) =>
     request<{ message: string }>(`/api/v1/devices/${id}`, {
       method: 'DELETE',
     }),
-  searchDevices: (q: string) =>
-    request<Device[]>(`/api/v1/devices/search?q=${encodeURIComponent(q)}`),
+  searchDevices: (q: string, mountStatus?: 'mounted' | 'unmounted' | 'all') =>
+    request<Device[]>(
+      `/api/v1/devices/search?q=${encodeURIComponent(q)}${
+        mountStatus ? `&mount_status=${encodeURIComponent(mountStatus)}` : ''
+      }`
+    ),
   triggerCollect: (deviceId?: number) =>
     request<{ message: string }>(`/api/v1/devices/collect${deviceId ? `?device_id=${deviceId}` : ''}`, {
       method: 'POST',

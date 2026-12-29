@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -386,7 +387,7 @@ func (r *Repository) ListRacksByRowID(rowID int64) ([]*model.Rack, error) {
 		         ELSE 'unknown'
 		       END as health_state
 		FROM racks r
-		LEFT JOIN devices d ON d.rack_id = r.id
+		LEFT JOIN devices d ON d.rack_id = r.id AND COALESCE(NULLIF(d.mount_status, ''), 'mounted') = 'mounted'
 		LEFT JOIN device_telemetry t ON t.device_id = d.id
 		WHERE r.row_id = ?
 		GROUP BY r.id
@@ -410,18 +411,95 @@ func (r *Repository) ListRacksByRowID(rowID int64) ([]*model.Rack, error) {
 		}
 		racks = append(racks, rk)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	r.attachRackPowerStats(racks)
 	return racks, nil
+}
+
+func (r *Repository) attachRackPowerStats(racks []*model.Rack) {
+	if len(racks) == 0 {
+		return
+	}
+	placeholders := make([]string, 0, len(racks))
+	args := make([]any, 0, len(racks))
+	for _, rk := range racks {
+		if rk == nil {
+			continue
+		}
+		placeholders = append(placeholders, "?")
+		args = append(args, rk.ID)
+	}
+	if len(placeholders) == 0 {
+		return
+	}
+
+	rows, err := r.db.Query(`
+		SELECT d.rack_id, d.estimated_power_watts, COALESCE(NULLIF(d.power_display_mode, ''), 'auto'),
+		       COALESCE(NULLIF(d.mount_status, ''), 'mounted'),
+		       COALESCE(t.online_status, 'unknown'), COALESCE(t.power_state, 'unknown'), t.power_watts
+		FROM devices d
+		LEFT JOIN device_telemetry t ON t.device_id = d.id
+		WHERE d.rack_id IN (`+strings.Join(placeholders, ",")+`)
+		  AND COALESCE(NULLIF(d.mount_status, ''), 'mounted') = 'mounted'`, args...)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+
+	sums := make(map[int64]float64)
+	counts := make(map[int64]int)
+	for rows.Next() {
+		var rackID int64
+		var estPower, telPower sql.NullFloat64
+		var displayMode, mountStatus, onlineStatus, powerState string
+		if err := rows.Scan(&rackID, &estPower, &displayMode, &mountStatus, &onlineStatus, &powerState, &telPower); err != nil {
+			continue
+		}
+		dev := &model.Device{
+			MountStatus:      mountStatus,
+			PowerDisplayMode: displayMode,
+			Telemetry: &model.DeviceTelemetry{
+				OnlineStatus: onlineStatus,
+				PowerState:   powerState,
+			},
+		}
+		if estPower.Valid {
+			v := estPower.Float64
+			dev.EstimatedPowerWatts = &v
+		}
+		if telPower.Valid {
+			v := telPower.Float64
+			dev.Telemetry.PowerWatts = &v
+		}
+		if eff, _ := model.ComputeEffectivePower(dev); eff != nil {
+			sums[rackID] += *eff
+			counts[rackID]++
+		}
+	}
+
+	for _, rk := range racks {
+		if rk == nil {
+			continue
+		}
+		if cnt := counts[rk.ID]; cnt > 0 {
+			total := sums[rk.ID]
+			rk.TotalPowerWatts = &total
+			rk.PowerDeviceCount = cnt
+		}
+	}
 }
 
 func (r *Repository) GetRackByID(rackID int64) (*model.Rack, error) {
 	row := r.db.QueryRow(`
 		SELECT r.id, r.row_id, r.col_index, r.code, r.name, r.total_u, r.description, r.rel_x, r.rel_y, r.created_at, r.updated_at,
 		       COALESCE(SUM(d.u_height), 0) as used_u
-	FROM racks r
-	LEFT JOIN devices d ON d.rack_id = r.id
-	WHERE r.id = ?
-	GROUP BY r.id
-`, rackID)
+		FROM racks r
+		LEFT JOIN devices d ON d.rack_id = r.id AND COALESCE(NULLIF(d.mount_status, ''), 'mounted') = 'mounted'
+		WHERE r.id = ?
+		GROUP BY r.id
+	`, rackID)
 	rk := &model.Rack{}
 	err := row.Scan(&rk.ID, &rk.RowID, &rk.ColIndex, &rk.Code, &rk.Name, &rk.TotalU, &rk.Description, &rk.RelX, &rk.RelY, &rk.CreatedAt, &rk.UpdatedAt, &rk.UsedU)
 	if err != nil {
@@ -431,6 +509,7 @@ func (r *Repository) GetRackByID(rackID int64) (*model.Rack, error) {
 	if err == nil {
 		rk.Devices = devices
 	}
+	r.attachRackPowerStats([]*model.Rack{rk})
 	return rk, nil
 }
 
@@ -508,9 +587,9 @@ func (r *Repository) UpdateRoomRow(id int64, name string, sortOrder int, aisle, 
 
 func (r *Repository) UpdateRack(id int64, name string, totalU int, description string) error {
 	now := time.Now()
-	// 校验当前机柜内最大设备 U 位是否超出新的 totalU
+	// 校验当前机柜内在架设备最大 U 位是否超出新的 totalU
 	var maxU int
-	_ = r.db.QueryRow("SELECT COALESCE(MAX(start_u + u_height - 1), 0) FROM devices WHERE rack_id = ?", id).Scan(&maxU)
+	_ = r.db.QueryRow("SELECT COALESCE(MAX(start_u + u_height - 1), 0) FROM devices WHERE rack_id = ? AND COALESCE(NULLIF(mount_status, ''), 'mounted') = 'mounted'", id).Scan(&maxU)
 	if totalU < maxU {
 		return fmt.Errorf("cannot reduce total_u to %d: device occupying up to %dU exists", totalU, maxU)
 	}
@@ -519,20 +598,59 @@ func (r *Repository) UpdateRack(id int64, name string, totalU int, description s
 	return err
 }
 
+const deviceSelectCols = `
+	d.id, COALESCE(d.rack_id, 0), d.start_u, d.u_height, d.type, d.sub_brand, COALESCE(d.rear_layout, ''),
+	d.name, d.hostname, d.asset_tag, d.vendor, d.model, d.serial_number,
+	d.mgmt_ip, COALESCE(d.sp_b_ip, ''), d.bmc_ip, d.notes, d.owner, d.created_at, d.updated_at,
+	COALESCE(NULLIF(d.mount_status, ''), 'mounted'), d.unmounted_at, COALESCE(d.unmount_note, ''),
+	d.origin_rack_id, COALESCE(d.origin_rack_code, ''), COALESCE(d.origin_row_name, ''), COALESCE(d.origin_start_u, 0),
+	d.estimated_power_watts, COALESCE(NULLIF(d.power_display_mode, ''), 'auto'),
+	COALESCE(r.code, ''), COALESCE(rr.name, ''),
+	t.online_status, t.power_state, t.health_status, t.max_temp_c, t.inlet_temp_c,
+	t.cpu_model, t.cpu_count, t.memory_gb, t.disk_count, t.disk_health_summary,
+	t.firmware_version, t.os_info, t.last_collected_at, t.last_error`
+
+func normalizeMountStatusFilter(mountStatus ...string) (string, error) {
+	if len(mountStatus) == 0 {
+		return model.MountStatusMounted, nil
+	}
+	ms := strings.TrimSpace(mountStatus[0])
+	if ms == "" {
+		return model.MountStatusMounted, nil
+	}
+	switch ms {
+	case model.MountStatusMounted, model.MountStatusUnmounted, "all":
+		return ms, nil
+	default:
+		return "", fmt.Errorf("无效的上下架状态筛选: %s", ms)
+	}
+}
+
+func validateDevicePower(estimated *float64, mode string) (string, error) {
+	cleanMode := strings.TrimSpace(mode)
+	if cleanMode == "" {
+		cleanMode = model.PowerDisplayAuto
+	}
+	if !model.IsValidPowerDisplayMode(cleanMode) {
+		return "", fmt.Errorf("无效的功耗展示模式: %s", mode)
+	}
+	if estimated != nil {
+		if math.IsNaN(*estimated) || math.IsInf(*estimated, 0) || *estimated < 0 {
+			return "", fmt.Errorf("预估功耗不能小于 0")
+		}
+	}
+	return cleanMode, nil
+}
+
 // Device methods
 func (r *Repository) ListDevicesByRackID(rackID int64) ([]*model.Device, error) {
 	query := `
-		SELECT d.id, d.rack_id, d.start_u, d.u_height, d.type, d.sub_brand, COALESCE(d.rear_layout, ''), d.name, d.hostname, d.asset_tag,
-		       d.vendor, d.model, d.serial_number, d.mgmt_ip, COALESCE(d.sp_b_ip, ''), d.bmc_ip, d.notes, d.owner, d.created_at, d.updated_at,
-		       r.code, rr.name,
-		       t.online_status, t.power_state, t.health_status, t.max_temp_c, t.inlet_temp_c,
-		       t.cpu_model, t.cpu_count, t.memory_gb, t.disk_count, t.disk_health_summary,
-		       t.firmware_version, t.os_info, t.last_collected_at, t.last_error
+		SELECT ` + deviceSelectCols + `
 		FROM devices d
-		JOIN racks r ON r.id = d.rack_id
-		JOIN room_rows rr ON rr.id = r.row_id
+		LEFT JOIN racks r ON r.id = d.rack_id
+		LEFT JOIN room_rows rr ON rr.id = r.row_id
 		LEFT JOIN device_telemetry t ON t.device_id = d.id
-		WHERE d.rack_id = ?
+		WHERE d.rack_id = ? AND COALESCE(NULLIF(d.mount_status, ''), 'mounted') = 'mounted'
 		ORDER BY d.start_u DESC
 	`
 	rows, err := r.db.Query(query, rackID)
@@ -557,15 +675,10 @@ func (r *Repository) ListDevicesByRackID(rackID int64) ([]*model.Device, error) 
 
 func (r *Repository) GetDeviceByID(id int64) (*model.Device, error) {
 	query := `
-		SELECT d.id, d.rack_id, d.start_u, d.u_height, d.type, d.sub_brand, COALESCE(d.rear_layout, ''), d.name, d.hostname, d.asset_tag,
-		       d.vendor, d.model, d.serial_number, d.mgmt_ip, COALESCE(d.sp_b_ip, ''), d.bmc_ip, d.notes, d.owner, d.created_at, d.updated_at,
-		       r.code, rr.name,
-		       t.online_status, t.power_state, t.health_status, t.max_temp_c, t.inlet_temp_c,
-		       t.cpu_model, t.cpu_count, t.memory_gb, t.disk_count, t.disk_health_summary,
-		       t.firmware_version, t.os_info, t.last_collected_at, t.last_error
+		SELECT ` + deviceSelectCols + `
 		FROM devices d
-		JOIN racks r ON r.id = d.rack_id
-		JOIN room_rows rr ON rr.id = r.row_id
+		LEFT JOIN racks r ON r.id = d.rack_id
+		LEFT JOIN room_rows rr ON rr.id = r.row_id
 		LEFT JOIN device_telemetry t ON t.device_id = d.id
 		WHERE d.id = ?
 	`
@@ -592,6 +705,9 @@ func scanDeviceRow(s scannable) (*model.Device, error) {
 	dev := &model.Device{}
 	tel := &model.DeviceTelemetry{}
 	var (
+		unmountedAt                                 sql.NullTime
+		originRackID                                sql.NullInt64
+		estimatedPower                              sql.NullFloat64
 		onlineStatus, powerState, healthStatus      sql.NullString
 		maxTemp, inletTemp                          sql.NullFloat64
 		cpuModel, diskHealth, fw, osInfo, lastError sql.NullString
@@ -600,8 +716,12 @@ func scanDeviceRow(s scannable) (*model.Device, error) {
 	)
 
 	err := s.Scan(
-		&dev.ID, &dev.RackID, &dev.StartU, &dev.UHeight, &dev.Type, &dev.SubBrand, &dev.RearLayout, &dev.Name, &dev.Hostname, &dev.AssetTag,
-		&dev.Vendor, &dev.Model, &dev.SerialNumber, &dev.MgmtIP, &dev.SpBIP, &dev.BmcIP, &dev.Notes, &dev.Owner, &dev.CreatedAt, &dev.UpdatedAt,
+		&dev.ID, &dev.RackID, &dev.StartU, &dev.UHeight, &dev.Type, &dev.SubBrand, &dev.RearLayout,
+		&dev.Name, &dev.Hostname, &dev.AssetTag, &dev.Vendor, &dev.Model, &dev.SerialNumber,
+		&dev.MgmtIP, &dev.SpBIP, &dev.BmcIP, &dev.Notes, &dev.Owner, &dev.CreatedAt, &dev.UpdatedAt,
+		&dev.MountStatus, &unmountedAt, &dev.UnmountNote,
+		&originRackID, &dev.OriginRackCode, &dev.OriginRowName, &dev.OriginStartU,
+		&estimatedPower, &dev.PowerDisplayMode,
 		&dev.RackCode, &dev.RowName,
 		&onlineStatus, &powerState, &healthStatus, &maxTemp, &inletTemp,
 		&cpuModel, &cpuCount, &memGB, &diskCount, &diskHealth,
@@ -609,6 +729,19 @@ func scanDeviceRow(s scannable) (*model.Device, error) {
 	)
 	if err != nil {
 		return nil, err
+	}
+
+	if unmountedAt.Valid {
+		t := unmountedAt.Time
+		dev.UnmountedAt = &t
+	}
+	if originRackID.Valid {
+		id := originRackID.Int64
+		dev.OriginRackID = &id
+	}
+	if estimatedPower.Valid {
+		v := estimatedPower.Float64
+		dev.EstimatedPowerWatts = &v
 	}
 
 	tel.DeviceID = dev.ID
@@ -679,7 +812,7 @@ func (r *Repository) CheckUConflict(rackID int64, startU, uHeight int, excludeDe
 		return fmt.Errorf("device U range [%d, %d] exceeds rack total U (%d)", startU, endU, totalU)
 	}
 
-	query := "SELECT id, name, start_u, u_height FROM devices WHERE rack_id = ? AND NOT (start_u + u_height - 1 < ? OR start_u > ?)"
+	query := "SELECT id, name, start_u, u_height FROM devices WHERE rack_id = ? AND COALESCE(NULLIF(mount_status, ''), 'mounted') = 'mounted' AND NOT (start_u + u_height - 1 < ? OR start_u > ?)"
 	var rows *sql.Rows
 	if excludeDeviceID > 0 {
 		query += " AND id != ?"
@@ -703,6 +836,13 @@ func (r *Repository) CheckUConflict(rackID int64, startU, uHeight int, excludeDe
 }
 
 func (r *Repository) CreateDevice(dev *model.Device, cred *model.DeviceCredential) (*model.Device, error) {
+	powerMode, err := validateDevicePower(dev.EstimatedPowerWatts, dev.PowerDisplayMode)
+	if err != nil {
+		return nil, err
+	}
+	dev.PowerDisplayMode = powerMode
+	dev.MountStatus = model.MountStatusMounted
+
 	if err := r.CheckUConflict(dev.RackID, dev.StartU, dev.UHeight, 0); err != nil {
 		return nil, err
 	}
@@ -715,10 +855,14 @@ func (r *Repository) CreateDevice(dev *model.Device, cred *model.DeviceCredentia
 
 	now := time.Now()
 	res, err := tx.Exec(`
-		INSERT INTO devices (rack_id, start_u, u_height, type, sub_brand, rear_layout, name, hostname, asset_tag, vendor, model, serial_number, mgmt_ip, sp_b_ip, bmc_ip, notes, owner, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT INTO devices (
+			rack_id, start_u, u_height, type, sub_brand, rear_layout, name, hostname, asset_tag,
+			vendor, model, serial_number, mgmt_ip, sp_b_ip, bmc_ip, notes, owner,
+			mount_status, estimated_power_watts, power_display_mode, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		dev.RackID, dev.StartU, dev.UHeight, dev.Type, dev.SubBrand, dev.RearLayout, dev.Name, dev.Hostname, dev.AssetTag,
-		dev.Vendor, dev.Model, dev.SerialNumber, dev.MgmtIP, dev.SpBIP, dev.BmcIP, dev.Notes, dev.Owner, now, now)
+		dev.Vendor, dev.Model, dev.SerialNumber, dev.MgmtIP, dev.SpBIP, dev.BmcIP, dev.Notes, dev.Owner,
+		model.MountStatusMounted, dev.EstimatedPowerWatts, dev.PowerDisplayMode, now, now)
 	if err != nil {
 		return nil, err
 	}
@@ -780,12 +924,30 @@ func (r *Repository) CreateDevice(dev *model.Device, cred *model.DeviceCredentia
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	dev.HydratePower()
 	return dev, nil
 }
 
 func (r *Repository) UpdateDevice(dev *model.Device, cred *model.DeviceCredential) error {
-	if err := r.CheckUConflict(dev.RackID, dev.StartU, dev.UHeight, dev.ID); err != nil {
+	powerMode, err := validateDevicePower(dev.EstimatedPowerWatts, dev.PowerDisplayMode)
+	if err != nil {
 		return err
+	}
+	dev.PowerDisplayMode = powerMode
+
+	var existingMountStatus string
+	if err := r.db.QueryRow("SELECT COALESCE(NULLIF(mount_status, ''), 'mounted') FROM devices WHERE id = ?", dev.ID).Scan(&existingMountStatus); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("device not found")
+		}
+		return err
+	}
+	dev.MountStatus = existingMountStatus
+
+	if existingMountStatus != model.MountStatusUnmounted {
+		if err := r.CheckUConflict(dev.RackID, dev.StartU, dev.UHeight, dev.ID); err != nil {
+			return err
+		}
 	}
 
 	tx, err := r.db.Begin()
@@ -795,12 +957,32 @@ func (r *Repository) UpdateDevice(dev *model.Device, cred *model.DeviceCredentia
 	defer tx.Rollback()
 
 	now := time.Now()
-	_, err = tx.Exec(`
-		UPDATE devices SET rack_id = ?, start_u = ?, u_height = ?, type = ?, sub_brand = ?, rear_layout = ?, name = ?, hostname = ?,
-		                   asset_tag = ?, vendor = ?, model = ?, serial_number = ?, mgmt_ip = ?, sp_b_ip = ?, bmc_ip = ?, notes = ?, owner = ?, updated_at = ?
-		WHERE id = ?`,
-		dev.RackID, dev.StartU, dev.UHeight, dev.Type, dev.SubBrand, dev.RearLayout, dev.Name, dev.Hostname,
-		dev.AssetTag, dev.Vendor, dev.Model, dev.SerialNumber, dev.MgmtIP, dev.SpBIP, dev.BmcIP, dev.Notes, dev.Owner, now, dev.ID)
+	if existingMountStatus == model.MountStatusUnmounted {
+		uHeight := dev.UHeight
+		if uHeight <= 0 {
+			uHeight = 1
+		}
+		_, err = tx.Exec(`
+			UPDATE devices
+			SET rack_id = NULL, start_u = 0, mount_status = 'unmounted',
+			    u_height = ?, type = ?, sub_brand = ?, rear_layout = ?, name = ?, hostname = ?,
+			    asset_tag = ?, vendor = ?, model = ?, serial_number = ?, mgmt_ip = ?, sp_b_ip = ?, bmc_ip = ?,
+			    notes = ?, owner = ?, estimated_power_watts = ?, power_display_mode = ?, updated_at = ?
+			WHERE id = ?`,
+			uHeight, dev.Type, dev.SubBrand, dev.RearLayout, dev.Name, dev.Hostname,
+			dev.AssetTag, dev.Vendor, dev.Model, dev.SerialNumber, dev.MgmtIP, dev.SpBIP, dev.BmcIP,
+			dev.Notes, dev.Owner, dev.EstimatedPowerWatts, dev.PowerDisplayMode, now, dev.ID)
+	} else {
+		_, err = tx.Exec(`
+			UPDATE devices
+			SET rack_id = ?, start_u = ?, u_height = ?, type = ?, sub_brand = ?, rear_layout = ?, name = ?, hostname = ?,
+			    asset_tag = ?, vendor = ?, model = ?, serial_number = ?, mgmt_ip = ?, sp_b_ip = ?, bmc_ip = ?,
+			    notes = ?, owner = ?, estimated_power_watts = ?, power_display_mode = ?, updated_at = ?
+			WHERE id = ?`,
+			dev.RackID, dev.StartU, dev.UHeight, dev.Type, dev.SubBrand, dev.RearLayout, dev.Name, dev.Hostname,
+			dev.AssetTag, dev.Vendor, dev.Model, dev.SerialNumber, dev.MgmtIP, dev.SpBIP, dev.BmcIP,
+			dev.Notes, dev.Owner, dev.EstimatedPowerWatts, dev.PowerDisplayMode, now, dev.ID)
+	}
 	if err != nil {
 		return err
 	}
@@ -879,20 +1061,24 @@ func (r *Repository) MoveDevice(deviceID, targetRackID int64, targetStartU int, 
 		return nil, fmt.Errorf("invalid link_action %q", linkAction)
 	}
 
+	var mountStatus string
 	var fromRackID int64
 	var fromStartU, uHeight int
 	var devName, fromRackCode string
 	err := r.db.QueryRow(`
-		SELECT d.rack_id, d.start_u, d.u_height, d.name, COALESCE(r.code, '')
+		SELECT COALESCE(NULLIF(d.mount_status, ''), 'mounted'), COALESCE(d.rack_id, 0), d.start_u, d.u_height, d.name, COALESCE(r.code, '')
 		FROM devices d
 		LEFT JOIN racks r ON r.id = d.rack_id
 		WHERE d.id = ?
-	`, deviceID).Scan(&fromRackID, &fromStartU, &uHeight, &devName, &fromRackCode)
+	`, deviceID).Scan(&mountStatus, &fromRackID, &fromStartU, &uHeight, &devName, &fromRackCode)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, fmt.Errorf("device not found")
 		}
 		return nil, err
+	}
+	if mountStatus == model.MountStatusUnmounted {
+		return nil, fmt.Errorf("设备已下架，请先重新上架后再迁移")
 	}
 
 	var toRackCode string
@@ -968,6 +1154,164 @@ func (r *Repository) MoveDevice(deviceID, targetRackID int64, targetStartU int, 
 		UHeight:       uHeight,
 		LinkAction:    action,
 		UnlinkedCount: unlinkedCount,
+	}, nil
+}
+
+func (r *Repository) UnmountDevice(deviceID int64, note string, unlinkAll bool) (*model.UnmountDeviceResult, error) {
+	tx, err := r.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	var (
+		devName, mountStatus string
+		rackID               sql.NullInt64
+		startU               int
+		rackCode, rowName    string
+	)
+	err = tx.QueryRow(`
+		SELECT d.name, COALESCE(NULLIF(d.mount_status, ''), 'mounted'), d.rack_id, d.start_u,
+		       COALESCE(r.code, ''), COALESCE(rr.name, '')
+		FROM devices d
+		LEFT JOIN racks r ON r.id = d.rack_id
+		LEFT JOIN room_rows rr ON rr.id = r.row_id
+		WHERE d.id = ?
+	`, deviceID).Scan(&devName, &mountStatus, &rackID, &startU, &rackCode, &rowName)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("device not found")
+		}
+		return nil, err
+	}
+	if mountStatus == model.MountStatusUnmounted {
+		return nil, fmt.Errorf("设备已处于下架状态")
+	}
+
+	var unlinkedCount int64
+	if unlinkAll {
+		res, err := tx.Exec(`
+			DELETE FROM port_links
+			WHERE a_port_id IN (SELECT id FROM device_ports WHERE device_id = ?)
+			   OR b_port_id IN (SELECT id FROM device_ports WHERE device_id = ?)
+		`, deviceID, deviceID)
+		if err != nil {
+			return nil, err
+		}
+		unlinkedCount, _ = res.RowsAffected()
+	}
+
+	var originRackID *int64
+	var originRackArg any
+	if rackID.Valid && rackID.Int64 > 0 {
+		v := rackID.Int64
+		originRackID = &v
+		originRackArg = v
+	}
+
+	now := time.Now()
+	cleanNote := strings.TrimSpace(note)
+	if _, err := tx.Exec(`
+		UPDATE devices
+		SET rack_id = NULL, start_u = 0, mount_status = 'unmounted',
+		    unmounted_at = ?, unmount_note = ?,
+		    origin_rack_id = ?, origin_rack_code = ?, origin_row_name = ?, origin_start_u = ?,
+		    updated_at = ?
+		WHERE id = ?
+	`, now, cleanNote, originRackArg, rackCode, rowName, startU, now, deviceID); err != nil {
+		return nil, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+
+	return &model.UnmountDeviceResult{
+		DeviceID:       deviceID,
+		DeviceName:     devName,
+		MountStatus:    model.MountStatusUnmounted,
+		OriginRackID:   originRackID,
+		OriginRackCode: rackCode,
+		OriginRowName:  rowName,
+		OriginStartU:   startU,
+		UnmountedAt:    now,
+		UnmountNote:    cleanNote,
+		UnlinkedCount:  unlinkedCount,
+	}, nil
+}
+
+func (r *Repository) MountDevice(deviceID int64, targetRackID int64, targetStartU int, uHeight int) (*model.MountDeviceResult, error) {
+	if targetRackID <= 0 {
+		return nil, fmt.Errorf("target_rack_id required")
+	}
+	if targetStartU < 1 {
+		return nil, fmt.Errorf("target_start_u must be at least 1")
+	}
+
+	var devName, mountStatus string
+	var existingUHeight int
+	err := r.db.QueryRow(`
+		SELECT name, COALESCE(NULLIF(mount_status, ''), 'mounted'), u_height
+		FROM devices
+		WHERE id = ?
+	`, deviceID).Scan(&devName, &mountStatus, &existingUHeight)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("device not found")
+		}
+		return nil, err
+	}
+	if mountStatus == model.MountStatusMounted {
+		return nil, fmt.Errorf("设备已处于上架状态")
+	}
+
+	finalUHeight := uHeight
+	if finalUHeight <= 0 {
+		finalUHeight = existingUHeight
+	}
+	if finalUHeight <= 0 {
+		finalUHeight = 1
+	}
+
+	var rackCode, rowName string
+	err = r.db.QueryRow(`
+		SELECT COALESCE(r.code, ''), COALESCE(rr.name, '')
+		FROM racks r
+		LEFT JOIN room_rows rr ON rr.id = r.row_id
+		WHERE r.id = ?
+	`, targetRackID).Scan(&rackCode, &rowName)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("target rack not found")
+		}
+		return nil, err
+	}
+
+	if err := r.CheckUConflict(targetRackID, targetStartU, finalUHeight, deviceID); err != nil {
+		return nil, err
+	}
+
+	now := time.Now()
+	if _, err := r.db.Exec(`
+		UPDATE devices
+		SET rack_id = ?, start_u = ?, u_height = ?,
+		    mount_status = 'mounted', unmounted_at = NULL, unmount_note = '',
+		    origin_rack_id = NULL, origin_rack_code = '', origin_row_name = '', origin_start_u = 0,
+		    updated_at = ?
+		WHERE id = ?
+	`, targetRackID, targetStartU, finalUHeight, now, deviceID); err != nil {
+		return nil, err
+	}
+
+	return &model.MountDeviceResult{
+		DeviceID:    deviceID,
+		DeviceName:  devName,
+		MountStatus: model.MountStatusMounted,
+		RackID:      targetRackID,
+		RackCode:    rackCode,
+		RowName:     rowName,
+		StartU:      targetStartU,
+		UHeight:     finalUHeight,
 	}, nil
 }
 
@@ -1071,19 +1415,29 @@ func (r *Repository) GetDecryptedDeviceCredentialFull(deviceID int64) (*model.De
 func (r *Repository) UpdateTelemetry(t *model.DeviceTelemetry) error {
 	now := time.Now()
 	disksJSON, tempsJSON := marshalDetail(t)
+	powerSuppliesJSON := marshalPowerSupplies(t.PowerSupplies)
+	sviIPsJSON := marshalSVIIPs(t.SVIIPs)
 	_, err := r.db.Exec(`
 		INSERT INTO device_telemetry (
 			device_id, online_status, power_state, health_status, max_temp_c, inlet_temp_c,
+			power_watts, power_avg_watts, power_peak_watts, power_capacity_watts,
+			power_supplies_json, svi_ips_json,
 			cpu_model, cpu_count, memory_gb, disk_count, disk_health_summary,
 			firmware_version, os_info, raw_sensors_json, last_collected_at, last_error,
 			disk_details_json, temps_json, mcloud_version
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(device_id) DO UPDATE SET
 			online_status = excluded.online_status,
 			power_state = excluded.power_state,
 			health_status = excluded.health_status,
 			max_temp_c = excluded.max_temp_c,
 			inlet_temp_c = excluded.inlet_temp_c,
+			power_watts = excluded.power_watts,
+			power_avg_watts = excluded.power_avg_watts,
+			power_peak_watts = excluded.power_peak_watts,
+			power_capacity_watts = excluded.power_capacity_watts,
+			power_supplies_json = excluded.power_supplies_json,
+			svi_ips_json = CASE WHEN excluded.svi_ips_json <> '' THEN excluded.svi_ips_json ELSE device_telemetry.svi_ips_json END,
 			cpu_model = excluded.cpu_model,
 			cpu_count = excluded.cpu_count,
 			memory_gb = excluded.memory_gb,
@@ -1098,26 +1452,39 @@ func (r *Repository) UpdateTelemetry(t *model.DeviceTelemetry) error {
 			temps_json = excluded.temps_json,
 			mcloud_version = CASE WHEN excluded.mcloud_version <> '' THEN excluded.mcloud_version ELSE device_telemetry.mcloud_version END`,
 		t.DeviceID, t.OnlineStatus, t.PowerState, t.HealthStatus, t.MaxTempC, t.InletTempC,
+		t.PowerWatts, t.PowerAvgWatts, t.PowerPeakWatts, t.PowerCapacityWatts,
+		powerSuppliesJSON, sviIPsJSON,
 		t.CPUModel, t.CPUCount, t.MemoryGB, t.DiskCount, t.DiskHealthSummary,
 		t.FirmwareVersion, t.OSInfo, t.RawSensorsJSON, now, t.LastError,
 		disksJSON, tempsJSON, t.MCloudVersion)
 	return err
 }
 
-func (r *Repository) ListAllDevices() ([]*model.Device, error) {
+func (r *Repository) ListAllDevices(mountStatus ...string) ([]*model.Device, error) {
+	ms, err := normalizeMountStatusFilter(mountStatus...)
+	if err != nil {
+		return nil, err
+	}
 	query := `
-		SELECT d.id, d.rack_id, d.start_u, d.u_height, d.type, d.sub_brand, COALESCE(d.rear_layout, ''), d.name, d.hostname, d.asset_tag,
-		       d.vendor, d.model, d.serial_number, d.mgmt_ip, COALESCE(d.sp_b_ip, ''), d.bmc_ip, d.notes, d.owner, d.created_at, d.updated_at,
-		       r.code, rr.name,
-		       t.online_status, t.power_state, t.health_status, t.max_temp_c, t.inlet_temp_c,
-		       t.cpu_model, t.cpu_count, t.memory_gb, t.disk_count, t.disk_health_summary,
-		       t.firmware_version, t.os_info, t.last_collected_at, t.last_error
+		SELECT ` + deviceSelectCols + `
 		FROM devices d
-		JOIN racks r ON r.id = d.rack_id
-		JOIN room_rows rr ON rr.id = r.row_id
-		LEFT JOIN device_telemetry t ON t.device_id = d.id
-		ORDER BY rr.sort_order ASC, r.col_index ASC, d.start_u DESC
-	`
+		LEFT JOIN racks r ON r.id = d.rack_id
+		LEFT JOIN room_rows rr ON rr.id = r.row_id
+		LEFT JOIN device_telemetry t ON t.device_id = d.id`
+	switch ms {
+	case model.MountStatusMounted:
+		query += `
+		WHERE COALESCE(NULLIF(d.mount_status, ''), 'mounted') = 'mounted'
+		ORDER BY rr.sort_order ASC, r.col_index ASC, d.start_u DESC`
+	case model.MountStatusUnmounted:
+		query += `
+		WHERE COALESCE(NULLIF(d.mount_status, ''), 'mounted') = 'unmounted'
+		ORDER BY d.unmounted_at DESC, d.id DESC`
+	default:
+		query += `
+		ORDER BY CASE WHEN COALESCE(NULLIF(d.mount_status, ''), 'mounted') = 'mounted' THEN 0 ELSE 1 END,
+		         rr.sort_order ASC, r.col_index ASC, d.start_u DESC, d.unmounted_at DESC, d.id DESC`
+	}
 	rows, err := r.db.Query(query)
 	if err != nil {
 		return nil, err
@@ -1138,29 +1505,47 @@ func (r *Repository) ListAllDevices() ([]*model.Device, error) {
 	return devices, nil
 }
 
-func (r *Repository) SearchDevices(query string) ([]*model.Device, error) {
+func (r *Repository) SearchDevices(query string, mountStatus ...string) ([]*model.Device, error) {
+	ms, err := normalizeMountStatusFilter(mountStatus...)
+	if err != nil {
+		return nil, err
+	}
 	wildcard := "%" + query + "%"
+	whereMount := ""
+	switch ms {
+	case model.MountStatusMounted:
+		whereMount = `COALESCE(NULLIF(d.mount_status, ''), 'mounted') = 'mounted' AND `
+	case model.MountStatusUnmounted:
+		whereMount = `COALESCE(NULLIF(d.mount_status, ''), 'mounted') = 'unmounted' AND `
+	}
 	sqlText := `
-		SELECT d.id, d.rack_id, d.start_u, d.u_height, d.type, d.sub_brand, COALESCE(d.rear_layout, ''), d.name, d.hostname, d.asset_tag,
-		       d.vendor, d.model, d.serial_number, d.mgmt_ip, COALESCE(d.sp_b_ip, ''), d.bmc_ip, d.notes, d.owner, d.created_at, d.updated_at,
-		       r.code, rr.name,
-		       t.online_status, t.power_state, t.health_status, t.max_temp_c, t.inlet_temp_c,
-		       t.cpu_model, t.cpu_count, t.memory_gb, t.disk_count, t.disk_health_summary,
-		       t.firmware_version, t.os_info, t.last_collected_at, t.last_error
+		SELECT ` + deviceSelectCols + `
 		FROM devices d
-		JOIN racks r ON r.id = d.rack_id
-		JOIN room_rows rr ON rr.id = r.row_id
+		LEFT JOIN racks r ON r.id = d.rack_id
+		LEFT JOIN room_rows rr ON rr.id = r.row_id
 		LEFT JOIN device_telemetry t ON t.device_id = d.id
-		WHERE d.name LIKE ? OR d.hostname LIKE ? OR d.asset_tag LIKE ? OR d.mgmt_ip LIKE ?
+		WHERE ` + whereMount + `(
+		   d.name LIKE ? OR d.hostname LIKE ? OR d.asset_tag LIKE ? OR d.mgmt_ip LIKE ?
 		   OR COALESCE(d.sp_b_ip, '') LIKE ? OR d.bmc_ip LIKE ? OR d.vendor LIKE ? OR d.model LIKE ? OR d.serial_number LIKE ?
-		   OR r.code LIKE ? OR rr.name LIKE ? OR d.owner LIKE ?
+		   OR COALESCE(r.code, '') LIKE ? OR COALESCE(rr.name, '') LIKE ? OR d.owner LIKE ?
+		   OR (COALESCE(NULLIF(d.mount_status, ''), 'mounted') = 'unmounted' AND (
+		       COALESCE(d.origin_rack_code, '') LIKE ? OR COALESCE(d.origin_row_name, '') LIKE ? OR COALESCE(d.unmount_note, '') LIKE ?
+		   ))
 		   OR EXISTS (
 		     SELECT 1 FROM device_tags dt JOIN tags tg ON tg.id = dt.tag_id
 		     WHERE dt.device_id = d.id AND tg.name LIKE ?
 		   )
+		)
 		ORDER BY d.id DESC LIMIT 50
 	`
-	rows, err := r.db.Query(sqlText, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard, wildcard)
+	rows, err := r.db.Query(
+		sqlText,
+		wildcard, wildcard, wildcard, wildcard,
+		wildcard, wildcard, wildcard, wildcard, wildcard,
+		wildcard, wildcard, wildcard,
+		wildcard, wildcard, wildcard,
+		wildcard,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -1401,13 +1786,16 @@ func (r *Repository) CreateRack(rowID int64, totalU int) (*model.Rack, error) {
 }
 
 func (r *Repository) deleteRackCascade(ex execer, rackID int64) error {
-	if _, err := ex.Exec("DELETE FROM device_credentials WHERE device_id IN (SELECT id FROM devices WHERE rack_id = ?)", rackID); err != nil {
+	if _, err := ex.Exec("DELETE FROM device_credentials WHERE device_id IN (SELECT id FROM devices WHERE rack_id = ? AND COALESCE(NULLIF(mount_status, ''), 'mounted') = 'mounted')", rackID); err != nil {
 		return err
 	}
-	if _, err := ex.Exec("DELETE FROM device_telemetry WHERE device_id IN (SELECT id FROM devices WHERE rack_id = ?)", rackID); err != nil {
+	if _, err := ex.Exec("DELETE FROM device_telemetry WHERE device_id IN (SELECT id FROM devices WHERE rack_id = ? AND COALESCE(NULLIF(mount_status, ''), 'mounted') = 'mounted')", rackID); err != nil {
 		return err
 	}
-	if _, err := ex.Exec("DELETE FROM devices WHERE rack_id = ?", rackID); err != nil {
+	if _, err := ex.Exec("DELETE FROM devices WHERE rack_id = ? AND COALESCE(NULLIF(mount_status, ''), 'mounted') = 'mounted'", rackID); err != nil {
+		return err
+	}
+	if _, err := ex.Exec("UPDATE devices SET origin_rack_id = NULL WHERE origin_rack_id = ?", rackID); err != nil {
 		return err
 	}
 	_, err := ex.Exec("DELETE FROM racks WHERE id = ?", rackID)
@@ -1515,10 +1903,18 @@ func (r *Repository) restoreRackTx(tx *sql.Tx, snap *model.RackSnapshot, rowID i
 			continue
 		}
 		d := ds.Device
-		dres, err := tx.Exec(`INSERT INTO devices (rack_id, start_u, u_height, type, sub_brand, rear_layout, name, hostname, asset_tag, vendor, model, serial_number, mgmt_ip, sp_b_ip, bmc_ip, notes, owner, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		powerMode := strings.TrimSpace(d.PowerDisplayMode)
+		if !model.IsValidPowerDisplayMode(powerMode) {
+			powerMode = model.PowerDisplayAuto
+		}
+		dres, err := tx.Exec(`INSERT INTO devices (
+			rack_id, start_u, u_height, type, sub_brand, rear_layout, name, hostname, asset_tag,
+			vendor, model, serial_number, mgmt_ip, sp_b_ip, bmc_ip, notes, owner,
+			mount_status, estimated_power_watts, power_display_mode, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			newID, d.StartU, d.UHeight, d.Type, d.SubBrand, d.RearLayout, d.Name, d.Hostname, d.AssetTag,
-			d.Vendor, d.Model, d.SerialNumber, d.MgmtIP, d.SpBIP, d.BmcIP, d.Notes, d.Owner, now, now)
+			d.Vendor, d.Model, d.SerialNumber, d.MgmtIP, d.SpBIP, d.BmcIP, d.Notes, d.Owner,
+			model.MountStatusMounted, d.EstimatedPowerWatts, powerMode, now, now)
 		if err != nil {
 			return nil, err
 		}
@@ -1537,11 +1933,23 @@ func (r *Repository) restoreRackTx(tx *sql.Tx, snap *model.RackSnapshot, rowID i
 		}
 		if ds.Telemetry != nil {
 			t := ds.Telemetry
-			_, err = tx.Exec(`INSERT INTO device_telemetry (device_id, online_status, power_state, health_status, max_temp_c, inlet_temp_c, cpu_model, cpu_count, memory_gb, disk_count, disk_health_summary, firmware_version, os_info, raw_sensors_json, last_collected_at, last_error)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			disksJSON, tempsJSON := marshalDetail(t)
+			powerSuppliesJSON := marshalPowerSupplies(t.PowerSupplies)
+			sviIPsJSON := marshalSVIIPs(t.SVIIPs)
+			_, err = tx.Exec(`INSERT INTO device_telemetry (
+				device_id, online_status, power_state, health_status, max_temp_c, inlet_temp_c,
+				power_watts, power_avg_watts, power_peak_watts, power_capacity_watts,
+				power_supplies_json, svi_ips_json,
+				cpu_model, cpu_count, memory_gb, disk_count, disk_health_summary,
+				firmware_version, os_info, raw_sensors_json, last_collected_at, last_error,
+				disk_details_json, temps_json, mcloud_version
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				devID, t.OnlineStatus, t.PowerState, t.HealthStatus, t.MaxTempC, t.InletTempC,
+				t.PowerWatts, t.PowerAvgWatts, t.PowerPeakWatts, t.PowerCapacityWatts,
+				powerSuppliesJSON, sviIPsJSON,
 				t.CPUModel, t.CPUCount, t.MemoryGB, t.DiskCount, t.DiskHealthSummary,
-				t.FirmwareVersion, t.OSInfo, t.RawSensorsJSON, t.LastCollectedAt, t.LastError)
+				t.FirmwareVersion, t.OSInfo, t.RawSensorsJSON, t.LastCollectedAt, t.LastError,
+				disksJSON, tempsJSON, t.MCloudVersion)
 			if err != nil {
 				return nil, err
 			}

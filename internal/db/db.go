@@ -1,8 +1,10 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -87,11 +89,12 @@ func createTables(db *sql.DB) error {
 
 	CREATE TABLE IF NOT EXISTS devices (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
-		rack_id INTEGER NOT NULL REFERENCES racks(id) ON DELETE CASCADE,
-		start_u INTEGER NOT NULL,
+		rack_id INTEGER REFERENCES racks(id) ON DELETE SET NULL,
+		start_u INTEGER NOT NULL DEFAULT 0,
 		u_height INTEGER NOT NULL DEFAULT 1,
 		type TEXT NOT NULL DEFAULT 'server',
 		sub_brand TEXT NOT NULL DEFAULT 'other',
+		rear_layout TEXT NOT NULL DEFAULT '',
 		name TEXT NOT NULL,
 		hostname TEXT NOT NULL DEFAULT '',
 		asset_tag TEXT NOT NULL DEFAULT '',
@@ -103,6 +106,15 @@ func createTables(db *sql.DB) error {
 		bmc_ip TEXT NOT NULL DEFAULT '',
 		notes TEXT NOT NULL DEFAULT '',
 		owner TEXT NOT NULL DEFAULT '',
+		mount_status TEXT NOT NULL DEFAULT 'mounted',
+		unmounted_at DATETIME,
+		unmount_note TEXT NOT NULL DEFAULT '',
+		origin_rack_id INTEGER,
+		origin_rack_code TEXT NOT NULL DEFAULT '',
+		origin_row_name TEXT NOT NULL DEFAULT '',
+		origin_start_u INTEGER NOT NULL DEFAULT 0,
+		estimated_power_watts REAL,
+		power_display_mode TEXT NOT NULL DEFAULT 'auto',
 		created_at DATETIME NOT NULL,
 		updated_at DATETIME NOT NULL
 	);
@@ -131,6 +143,12 @@ func createTables(db *sql.DB) error {
 		health_status TEXT NOT NULL DEFAULT 'unknown',
 		max_temp_c REAL,
 		inlet_temp_c REAL,
+		power_watts REAL,
+		power_avg_watts REAL,
+		power_peak_watts REAL,
+		power_capacity_watts REAL,
+		power_supplies_json TEXT NOT NULL DEFAULT '',
+		svi_ips_json TEXT NOT NULL DEFAULT '',
 		cpu_model TEXT NOT NULL DEFAULT '',
 		cpu_count INTEGER NOT NULL DEFAULT 0,
 		memory_gb INTEGER NOT NULL DEFAULT 0,
@@ -177,6 +195,25 @@ func createTables(db *sql.DB) error {
 		value TEXT NOT NULL DEFAULT ''
 	);
 
+	CREATE TABLE IF NOT EXISTS device_bond_groups (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+		name TEXT NOT NULL,
+		kind TEXT NOT NULL DEFAULT 'bond',
+		mode TEXT NOT NULL DEFAULT '',
+		mlag_id TEXT NOT NULL DEFAULT '',
+		link_status TEXT NOT NULL DEFAULT 'unknown',
+		speed_mbps INTEGER NOT NULL DEFAULT 0,
+		ip_addrs_json TEXT NOT NULL DEFAULT '',
+		members_json TEXT NOT NULL DEFAULT '',
+		active_slave TEXT NOT NULL DEFAULT '',
+		source TEXT NOT NULL DEFAULT '',
+		note TEXT NOT NULL DEFAULT '',
+		created_at DATETIME NOT NULL,
+		updated_at DATETIME NOT NULL,
+		UNIQUE(device_id, name)
+	);
+
 	CREATE TABLE IF NOT EXISTS device_ports (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
@@ -188,8 +225,11 @@ func createTables(db *sql.DB) error {
 		source TEXT NOT NULL DEFAULT 'manual',
 		mac TEXT NOT NULL DEFAULT '',
 		adapter TEXT NOT NULL DEFAULT '',
+		slot TEXT NOT NULL DEFAULT '',
 		link_status TEXT NOT NULL DEFAULT 'unknown',
 		note TEXT NOT NULL DEFAULT '',
+		ip_addrs_json TEXT NOT NULL DEFAULT '',
+		bond_group_id INTEGER REFERENCES device_bond_groups(id) ON DELETE SET NULL,
 		created_at DATETIME NOT NULL,
 		updated_at DATETIME NOT NULL,
 		UNIQUE(device_id, name)
@@ -251,13 +291,14 @@ func createTables(db *sql.DB) error {
 		created_at DATETIME NOT NULL
 	);
 
-	-- 索引
+	-- 索引（新增列对应的索引在 migrateSchema 中补齐，避免旧库在 ALTER TABLE 前报错）
 	CREATE INDEX IF NOT EXISTS idx_racks_row_id ON racks(row_id);
 	CREATE INDEX IF NOT EXISTS idx_devices_rack_id ON devices(rack_id);
 	CREATE INDEX IF NOT EXISTS idx_devices_mgmt_ip ON devices(mgmt_ip);
 	CREATE INDEX IF NOT EXISTS idx_devices_bmc_ip ON devices(bmc_ip);
 	CREATE INDEX IF NOT EXISTS idx_devices_asset_tag ON devices(asset_tag);
 	CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at);
+	CREATE INDEX IF NOT EXISTS idx_device_bond_groups_device ON device_bond_groups(device_id);
 	CREATE INDEX IF NOT EXISTS idx_device_ports_device ON device_ports(device_id);
 	CREATE INDEX IF NOT EXISTS idx_port_links_a ON port_links(a_port_id);
 	CREATE INDEX IF NOT EXISTS idx_port_links_b ON port_links(b_port_id);
@@ -282,8 +323,9 @@ func metaSet(db *sql.DB, key, value string) {
 	_, _ = db.Exec("INSERT INTO app_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, value)
 }
 
-// migrateSchema 为旧版本数据库补齐布局坐标列，并一次性回填默认布局
+// migrateSchema 为旧版本数据库补齐结构与布局坐标列，并一次性回填默认布局
 func migrateSchema(db *sql.DB) error {
+	structuralChanged := false
 	addColumn := func(table, col, def string) error {
 		rows, err := db.Query(fmt.Sprintf("PRAGMA table_info(%s)", table))
 		if err != nil {
@@ -302,8 +344,70 @@ func migrateSchema(db *sql.DB) error {
 		}
 		rows.Close()
 		if !exists {
-			_, err = db.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, col, def))
+			if _, err = db.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, col, def)); err != nil {
+				return err
+			}
+			structuralChanged = true
 		}
+		return nil
+	}
+
+	// 1. 先补齐旧版 devices 表的历史可选列（重建前确保列齐备）
+	if err := addColumn("devices", "rear_layout", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := addColumn("devices", "sp_b_ip", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := addColumn("devices", "owner", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+
+	// 2. 重建 devices 表以支持 rack_id 可空、ON DELETE SET NULL、上下架状态及功耗字段
+	rebuiltDevices, err := migrateDevicesTableForMountAndPower(db)
+	if err != nil {
+		return err
+	}
+	if rebuiltDevices {
+		structuralChanged = true
+	}
+	deviceIndexes := []string{
+		"CREATE INDEX IF NOT EXISTS idx_devices_rack_id ON devices(rack_id)",
+		"CREATE INDEX IF NOT EXISTS idx_devices_mgmt_ip ON devices(mgmt_ip)",
+		"CREATE INDEX IF NOT EXISTS idx_devices_bmc_ip ON devices(bmc_ip)",
+		"CREATE INDEX IF NOT EXISTS idx_devices_asset_tag ON devices(asset_tag)",
+		"CREATE INDEX IF NOT EXISTS idx_devices_sp_b_ip ON devices(sp_b_ip)",
+		"CREATE INDEX IF NOT EXISTS idx_devices_mount_status ON devices(mount_status)",
+	}
+	for _, stmt := range deviceIndexes {
+		if _, err := db.Exec(stmt); err != nil {
+			return err
+		}
+	}
+
+	// 3. 确保 device_bond_groups 表与索引存在（先于 device_ports.bond_group_id 外键列）
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS device_bond_groups (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+			name TEXT NOT NULL,
+			kind TEXT NOT NULL DEFAULT 'bond',
+			mode TEXT NOT NULL DEFAULT '',
+			mlag_id TEXT NOT NULL DEFAULT '',
+			link_status TEXT NOT NULL DEFAULT 'unknown',
+			speed_mbps INTEGER NOT NULL DEFAULT 0,
+			ip_addrs_json TEXT NOT NULL DEFAULT '',
+			members_json TEXT NOT NULL DEFAULT '',
+			active_slave TEXT NOT NULL DEFAULT '',
+			source TEXT NOT NULL DEFAULT '',
+			note TEXT NOT NULL DEFAULT '',
+			created_at DATETIME NOT NULL,
+			updated_at DATETIME NOT NULL,
+			UNIQUE(device_id, name)
+		)`); err != nil {
+		return err
+	}
+	if _, err := db.Exec("CREATE INDEX IF NOT EXISTS idx_device_bond_groups_device ON device_bond_groups(device_id)"); err != nil {
 		return err
 	}
 
@@ -320,16 +424,16 @@ func migrateSchema(db *sql.DB) error {
 	if err := addColumn("room_rows", "front_dir", "TEXT NOT NULL DEFAULT 'up'"); err != nil {
 		return err
 	}
-	if err := addColumn("devices", "rear_layout", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		return err
-	}
 	if err := addColumn("device_ports", "slot", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
-	if err := addColumn("devices", "sp_b_ip", "TEXT NOT NULL DEFAULT ''"); err != nil {
+	if err := addColumn("device_ports", "ip_addrs_json", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
-	if _, err := db.Exec("CREATE INDEX IF NOT EXISTS idx_devices_sp_b_ip ON devices(sp_b_ip)"); err != nil {
+	if err := addColumn("device_ports", "bond_group_id", "INTEGER REFERENCES device_bond_groups(id) ON DELETE SET NULL"); err != nil {
+		return err
+	}
+	if _, err := db.Exec("CREATE INDEX IF NOT EXISTS idx_device_ports_bond_group ON device_ports(bond_group_id)"); err != nil {
 		return err
 	}
 	if err := addColumn("device_credentials", "sp_b_ssh_port", "INTEGER NOT NULL DEFAULT 0"); err != nil {
@@ -377,10 +481,7 @@ func migrateSchema(db *sql.DB) error {
 	if err := addColumn("racks", "rel_y", "REAL NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
-	if err := addColumn("devices", "owner", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		return err
-	}
-	// 明细遥测：物理磁盘清单与逐项温度传感器
+	// 明细遥测：物理磁盘清单、逐项温度传感器、功耗与 SVI IP
 	if err := addColumn("device_telemetry", "disk_details_json", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
@@ -388,6 +489,24 @@ func migrateSchema(db *sql.DB) error {
 		return err
 	}
 	if err := addColumn("device_telemetry", "mcloud_version", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := addColumn("device_telemetry", "power_watts", "REAL"); err != nil {
+		return err
+	}
+	if err := addColumn("device_telemetry", "power_avg_watts", "REAL"); err != nil {
+		return err
+	}
+	if err := addColumn("device_telemetry", "power_peak_watts", "REAL"); err != nil {
+		return err
+	}
+	if err := addColumn("device_telemetry", "power_capacity_watts", "REAL"); err != nil {
+		return err
+	}
+	if err := addColumn("device_telemetry", "power_supplies_json", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := addColumn("device_telemetry", "svi_ips_json", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
 	if err := addColumn("port_links", "network_plane", "TEXT NOT NULL DEFAULT ''"); err != nil {
@@ -522,6 +641,282 @@ func migrateSchema(db *sql.DB) error {
 			}
 		}
 		metaSet(db, "device_u_fix_v1", "1")
+	}
+
+	if structuralChanged {
+		if err := checkForeignKeysDB(db); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// migrateDevicesTableForMountAndPower 检测并在需要时安全重建 devices 表：
+// 使 rack_id 可空且 ON DELETE SET NULL，同时补齐上下架与功耗字段。
+func migrateDevicesTableForMountAndPower(db *sql.DB) (bool, error) {
+	rows, err := db.Query("PRAGMA table_info(devices)")
+	if err != nil {
+		return false, fmt.Errorf("inspect devices table_info: %w", err)
+	}
+	cols := make(map[string]bool)
+	rackIDNotNull := false
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull int
+		var dflt sql.NullString
+		var pk int
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			rows.Close()
+			return false, fmt.Errorf("scan devices table_info: %w", err)
+		}
+		cols[name] = true
+		if name == "rack_id" && notnull == 1 {
+			rackIDNotNull = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return false, err
+	}
+	rows.Close()
+
+	requiredCols := []string{
+		"rear_layout",
+		"sp_b_ip",
+		"owner",
+		"mount_status",
+		"unmounted_at",
+		"unmount_note",
+		"origin_rack_id",
+		"origin_rack_code",
+		"origin_row_name",
+		"origin_start_u",
+		"estimated_power_watts",
+		"power_display_mode",
+	}
+	missingCol := false
+	for _, c := range requiredCols {
+		if !cols[c] {
+			missingCol = true
+			break
+		}
+	}
+
+	var tableSQL string
+	if err := db.QueryRow("SELECT COALESCE(sql, '') FROM sqlite_master WHERE type = 'table' AND name = 'devices'").Scan(&tableSQL); err != nil {
+		return false, fmt.Errorf("inspect devices sqlite_master: %w", err)
+	}
+	hasCascade := strings.Contains(strings.ToUpper(tableSQL), "ON DELETE CASCADE")
+
+	if !rackIDNotNull && !missingCol && !hasCascade {
+		return false, nil
+	}
+
+	colExpr := func(col, fallback string) string {
+		if cols[col] {
+			return col
+		}
+		return fallback
+	}
+	coalesceTextExpr := func(col, def string) string {
+		if cols[col] {
+			return fmt.Sprintf("COALESCE(%s, '%s')", col, def)
+		}
+		return fmt.Sprintf("'%s'", def)
+	}
+	nonEmptyTextExpr := func(col, def string) string {
+		if cols[col] {
+			return fmt.Sprintf("COALESCE(NULLIF(%s, ''), '%s')", col, def)
+		}
+		return fmt.Sprintf("'%s'", def)
+	}
+	coalesceIntExpr := func(col string, def int) string {
+		if cols[col] {
+			return fmt.Sprintf("COALESCE(%s, %d)", col, def)
+		}
+		return fmt.Sprintf("%d", def)
+	}
+
+	copySQL := fmt.Sprintf(`
+		INSERT INTO devices_new (
+			id, rack_id, start_u, u_height, type, sub_brand, rear_layout,
+			name, hostname, asset_tag, vendor, model, serial_number,
+			mgmt_ip, sp_b_ip, bmc_ip, notes, owner,
+			mount_status, unmounted_at, unmount_note,
+			origin_rack_id, origin_rack_code, origin_row_name, origin_start_u,
+			estimated_power_watts, power_display_mode,
+			created_at, updated_at
+		)
+		SELECT
+			id, rack_id, %s, u_height, type, sub_brand, %s,
+			name, hostname, asset_tag, vendor, model, serial_number,
+			mgmt_ip, %s, bmc_ip, notes, %s,
+			%s, %s, %s,
+			%s, %s, %s, %s,
+			%s, %s,
+			created_at, updated_at
+		FROM devices`,
+		coalesceIntExpr("start_u", 0),
+		coalesceTextExpr("rear_layout", ""),
+		coalesceTextExpr("sp_b_ip", ""),
+		coalesceTextExpr("owner", ""),
+		nonEmptyTextExpr("mount_status", "mounted"),
+		colExpr("unmounted_at", "NULL"),
+		coalesceTextExpr("unmount_note", ""),
+		colExpr("origin_rack_id", "NULL"),
+		coalesceTextExpr("origin_rack_code", ""),
+		coalesceTextExpr("origin_row_name", ""),
+		coalesceIntExpr("origin_start_u", 0),
+		colExpr("estimated_power_watts", "NULL"),
+		nonEmptyTextExpr("power_display_mode", "auto"),
+	)
+
+	if err := rebuildDevicesTable(db, copySQL); err != nil {
+		return false, err
+	}
+
+	metaSet(db, "devices_mount_power_v1", "1")
+	return true, nil
+}
+
+func rebuildDevicesTable(db *sql.DB, copySQL string) error {
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire sqlite conn for devices rebuild: %w", err)
+	}
+	defer conn.Close()
+
+	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = OFF"); err != nil {
+		return fmt.Errorf("disable foreign_keys before devices rebuild: %w", err)
+	}
+	fkRestored := false
+	defer func() {
+		if !fkRestored {
+			_, _ = conn.ExecContext(ctx, "PRAGMA foreign_keys = ON")
+		}
+	}()
+
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin tx for devices rebuild: %w", err)
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, "DROP TABLE IF EXISTS devices_new"); err != nil {
+		return fmt.Errorf("drop stale devices_new: %w", err)
+	}
+
+	createNewSQL := `
+		CREATE TABLE devices_new (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			rack_id INTEGER REFERENCES racks(id) ON DELETE SET NULL,
+			start_u INTEGER NOT NULL DEFAULT 0,
+			u_height INTEGER NOT NULL DEFAULT 1,
+			type TEXT NOT NULL DEFAULT 'server',
+			sub_brand TEXT NOT NULL DEFAULT 'other',
+			rear_layout TEXT NOT NULL DEFAULT '',
+			name TEXT NOT NULL,
+			hostname TEXT NOT NULL DEFAULT '',
+			asset_tag TEXT NOT NULL DEFAULT '',
+			vendor TEXT NOT NULL DEFAULT '',
+			model TEXT NOT NULL DEFAULT '',
+			serial_number TEXT NOT NULL DEFAULT '',
+			mgmt_ip TEXT NOT NULL DEFAULT '',
+			sp_b_ip TEXT NOT NULL DEFAULT '',
+			bmc_ip TEXT NOT NULL DEFAULT '',
+			notes TEXT NOT NULL DEFAULT '',
+			owner TEXT NOT NULL DEFAULT '',
+			mount_status TEXT NOT NULL DEFAULT 'mounted',
+			unmounted_at DATETIME,
+			unmount_note TEXT NOT NULL DEFAULT '',
+			origin_rack_id INTEGER,
+			origin_rack_code TEXT NOT NULL DEFAULT '',
+			origin_row_name TEXT NOT NULL DEFAULT '',
+			origin_start_u INTEGER NOT NULL DEFAULT 0,
+			estimated_power_watts REAL,
+			power_display_mode TEXT NOT NULL DEFAULT 'auto',
+			created_at DATETIME NOT NULL,
+			updated_at DATETIME NOT NULL
+		)`
+	if _, err := tx.ExecContext(ctx, createNewSQL); err != nil {
+		return fmt.Errorf("create devices_new: %w", err)
+	}
+
+	if _, err := tx.ExecContext(ctx, copySQL); err != nil {
+		return fmt.Errorf("copy devices rows into devices_new: %w", err)
+	}
+
+	// CRITICAL: DROP TABLE devices BEFORE ALTER TABLE devices_new RENAME TO devices
+	// so SQLite does NOT rewrite child table FK definitions to a temporary table name.
+	if _, err := tx.ExecContext(ctx, "DROP TABLE devices"); err != nil {
+		return fmt.Errorf("drop old devices table: %w", err)
+	}
+
+	if _, err := tx.ExecContext(ctx, "ALTER TABLE devices_new RENAME TO devices"); err != nil {
+		return fmt.Errorf("rename devices_new to devices: %w", err)
+	}
+
+	indexStmts := []string{
+		"CREATE INDEX IF NOT EXISTS idx_devices_rack_id ON devices(rack_id)",
+		"CREATE INDEX IF NOT EXISTS idx_devices_mgmt_ip ON devices(mgmt_ip)",
+		"CREATE INDEX IF NOT EXISTS idx_devices_bmc_ip ON devices(bmc_ip)",
+		"CREATE INDEX IF NOT EXISTS idx_devices_asset_tag ON devices(asset_tag)",
+		"CREATE INDEX IF NOT EXISTS idx_devices_sp_b_ip ON devices(sp_b_ip)",
+		"CREATE INDEX IF NOT EXISTS idx_devices_mount_status ON devices(mount_status)",
+	}
+	for _, stmt := range indexStmts {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("recreate devices index: %w", err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit devices rebuild: %w", err)
+	}
+
+	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
+		return fmt.Errorf("re-enable foreign_keys after devices rebuild: %w", err)
+	}
+	fkRestored = true
+
+	if err := checkForeignKeysConn(ctx, conn); err != nil {
+		return err
+	}
+	return nil
+}
+
+type queryContexter interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+func checkForeignKeysDB(db *sql.DB) error {
+	return checkForeignKeysConn(context.Background(), db)
+}
+
+func checkForeignKeysConn(ctx context.Context, q queryContexter) error {
+	rows, err := q.QueryContext(ctx, "PRAGMA foreign_key_check")
+	if err != nil {
+		return fmt.Errorf("run PRAGMA foreign_key_check: %w", err)
+	}
+	defer rows.Close()
+
+	var violations []string
+	for rows.Next() {
+		var table, parent string
+		var rowid sql.NullInt64
+		var fkid int
+		if err := rows.Scan(&table, &rowid, &parent, &fkid); err != nil {
+			return fmt.Errorf("scan PRAGMA foreign_key_check: %w", err)
+		}
+		violations = append(violations, fmt.Sprintf("table=%s rowid=%v parent=%s fkid=%d", table, rowid.Int64, parent, fkid))
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate PRAGMA foreign_key_check: %w", err)
+	}
+	if len(violations) > 0 {
+		return fmt.Errorf("sqlite foreign_key_check failed (%d violations): %s", len(violations), strings.Join(violations, "; "))
 	}
 	return nil
 }

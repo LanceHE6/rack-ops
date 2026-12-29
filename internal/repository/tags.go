@@ -118,23 +118,45 @@ func (r *Repository) attachDeviceTags(devices []*model.Device) {
 	}
 }
 
-// attachDetailTelemetry 补充磁盘清单、逐项温度与 MCloud 版本
+// attachDetailTelemetry 补充磁盘清单、逐项温度、功耗明细、SVI IP 与 MCloud 版本，并计算有效功耗
 func (r *Repository) attachDetailTelemetry(devices []*model.Device) {
 	if len(devices) == 0 {
 		return
 	}
+	defer func() {
+		for _, dev := range devices {
+			dev.HydratePower()
+		}
+	}()
+
 	in := idList(devices)
-	rows, err := r.db.Query(`SELECT device_id, COALESCE(disk_details_json,''), COALESCE(temps_json,''), COALESCE(mcloud_version,'') FROM device_telemetry WHERE device_id IN (` + in + `)`)
+	rows, err := r.db.Query(`
+		SELECT device_id,
+		       COALESCE(disk_details_json,''), COALESCE(temps_json,''), COALESCE(mcloud_version,''),
+		       power_watts, power_avg_watts, power_peak_watts, power_capacity_watts,
+		       COALESCE(power_supplies_json,''), COALESCE(svi_ips_json,'')
+		FROM device_telemetry
+		WHERE device_id IN (` + in + `)`)
 	if err != nil {
 		return
 	}
 	defer rows.Close()
-	type detail struct{ disks, temps, mcloud string }
+
+	type detail struct {
+		disks, temps, mcloud               string
+		powerWatts, powerAvg, powerPeak    sql.NullFloat64
+		powerCapacity                      sql.NullFloat64
+		powerSuppliesJSON, sviIPsJSON      string
+	}
 	byDevice := map[int64]detail{}
 	for rows.Next() {
 		var devID int64
 		var d detail
-		if err := rows.Scan(&devID, &d.disks, &d.temps, &d.mcloud); err != nil {
+		if err := rows.Scan(
+			&devID, &d.disks, &d.temps, &d.mcloud,
+			&d.powerWatts, &d.powerAvg, &d.powerPeak, &d.powerCapacity,
+			&d.powerSuppliesJSON, &d.sviIPsJSON,
+		); err != nil {
 			continue
 		}
 		byDevice[devID] = d
@@ -162,6 +184,34 @@ func (r *Repository) attachDetailTelemetry(devices []*model.Device) {
 		if d.mcloud != "" {
 			dev.Telemetry.MCloudVersion = d.mcloud
 		}
+		if d.powerWatts.Valid {
+			v := d.powerWatts.Float64
+			dev.Telemetry.PowerWatts = &v
+		}
+		if d.powerAvg.Valid {
+			v := d.powerAvg.Float64
+			dev.Telemetry.PowerAvgWatts = &v
+		}
+		if d.powerPeak.Valid {
+			v := d.powerPeak.Float64
+			dev.Telemetry.PowerPeakWatts = &v
+		}
+		if d.powerCapacity.Valid {
+			v := d.powerCapacity.Float64
+			dev.Telemetry.PowerCapacityWatts = &v
+		}
+		if d.powerSuppliesJSON != "" {
+			var list []model.PowerSupplyDetail
+			if json.Unmarshal([]byte(d.powerSuppliesJSON), &list) == nil {
+				dev.Telemetry.PowerSupplies = list
+			}
+		}
+		if d.sviIPsJSON != "" {
+			var list []model.SVIIP
+			if json.Unmarshal([]byte(d.sviIPsJSON), &list) == nil {
+				dev.Telemetry.SVIIPs = list
+			}
+		}
 	}
 }
 
@@ -172,6 +222,17 @@ func (r *Repository) UpdateDeviceMCloudVersion(deviceID int64, mcloudVersion str
 		VALUES (?, 'unknown', 'unknown', 'unknown', ?)
 		ON CONFLICT(device_id) DO UPDATE SET mcloud_version = excluded.mcloud_version`,
 		deviceID, mcloudVersion)
+	return err
+}
+
+// UpdateDeviceSVIIPs 单独更新交换机等设备的三层 SVI / VLANIF IP 列表
+func (r *Repository) UpdateDeviceSVIIPs(deviceID int64, sviIPs []model.SVIIP) error {
+	sviJSON := marshalSVIIPs(sviIPs)
+	_, err := r.db.Exec(`
+		INSERT INTO device_telemetry (device_id, online_status, power_state, health_status, svi_ips_json)
+		VALUES (?, 'unknown', 'unknown', 'unknown', ?)
+		ON CONFLICT(device_id) DO UPDATE SET svi_ips_json = excluded.svi_ips_json`,
+		deviceID, sviJSON)
 	return err
 }
 
@@ -197,6 +258,28 @@ func marshalDetail(t *model.DeviceTelemetry) (string, string) {
 		}
 	}
 	return disks, temps
+}
+
+func marshalPowerSupplies(list []model.PowerSupplyDetail) string {
+	if len(list) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(list)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+func marshalSVIIPs(list []model.SVIIP) string {
+	if len(list) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(list)
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }
 
 // tagIDsForDevice 供详情接口返回标签 ID 列表

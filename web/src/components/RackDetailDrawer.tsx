@@ -31,12 +31,32 @@ import {
   ChevronRight,
   ArrowRightLeft,
   ArrowLeft,
+  Zap,
+  PackageMinus,
 } from 'lucide-react';
-import { Rack, Device, Role, User as AuthUser, DeviceTelemetry, TempReading, DiskDetail } from '../types';
+import {
+  Rack,
+  Device,
+  Role,
+  User as AuthUser,
+  DeviceTelemetry,
+  TempReading,
+  DiskDetail,
+  PowerSupplyDetail,
+  UnmountDeviceResult,
+} from '../types';
 import { hasPermission } from '../utils/permissions';
+import {
+  formatPowerWatts,
+  getEffectivePower,
+  formatPowerSourceLabel,
+  formatPowerHealthLabel,
+  formatPowerStateLabel,
+} from '../utils/power';
 import { api } from '../api/client';
 import { DeviceModal } from './DeviceModal';
 import { DeviceMoveModal } from './DeviceMoveModal';
+import { DeviceUnmountModal } from './DeviceUnmountModal';
 import { WebTerminalModal } from './WebTerminalModal';
 import { Rack3DView } from './Rack3DView';
 import { PlacementModal } from './PlacementModal';
@@ -138,6 +158,7 @@ export function RackDetailDrawer({
   const [rackEditOpen, setRackEditOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Device | null>(null);
   const [moveTarget, setMoveTarget] = useState<Device | null>(null);
+  const [unmountTarget, setUnmountTarget] = useState<Device | null>(null);
   const [actionError, setActionError] = useState('');
   const [localToast, setLocalToast] = useState<ToastState | null>(null);
   const [placementStartU, setPlacementStartU] = useState<number>(1);
@@ -172,7 +193,8 @@ export function RackDetailDrawer({
       rackEditOpen ||
       termOpen ||
       deleteTarget !== null ||
-      moveTarget !== null
+      moveTarget !== null ||
+      unmountTarget !== null
   );
 
   useEffect(() => {
@@ -299,6 +321,7 @@ export function RackDetailDrawer({
       setRackEditOpen(false);
       setTermOpen(false);
       setMoveTarget(null);
+      setUnmountTarget(null);
       setSelectedDevice(null);
       setFocusDeviceId(null);
     }
@@ -408,6 +431,7 @@ export function RackDetailDrawer({
         u_height: dev.u_height,
         type: dev.type,
         sub_brand: dev.sub_brand || '',
+        rear_layout: dev.rear_layout || '',
         name: dev.name,
         hostname: dev.hostname || '',
         asset_tag: dev.asset_tag || '',
@@ -415,9 +439,12 @@ export function RackDetailDrawer({
         model: dev.model || '',
         serial_number: dev.serial_number || '',
         mgmt_ip: dev.mgmt_ip || '',
+        sp_b_ip: dev.sp_b_ip || '',
         bmc_ip: dev.bmc_ip || '',
         notes: dev.notes || '',
         owner: dev.owner || '',
+        estimated_power_watts: dev.estimated_power_watts ?? null,
+        power_display_mode: dev.power_display_mode || 'auto',
       });
       setMoveErr(null);
       await fetchRack();
@@ -889,9 +916,26 @@ export function RackDetailDrawer({
                     />
                   </Tabs>
                 </div>
-                <span className="text-xs text-slate-500 font-mono">
-                  已占用: {rack?.used_u || 0} / {rack?.total_u || 42} U
-                </span>
+                <div className="flex items-center gap-3 text-xs text-slate-500 font-mono">
+                  <span
+                    className={`inline-flex items-center gap-1 ${
+                      rack?.power_device_count && rack.power_device_count > 0
+                        ? 'text-sky-300'
+                        : 'text-slate-500'
+                    }`}
+                    title={
+                      rack?.power_device_count && rack.power_device_count > 0
+                        ? `已统计 ${rack.power_device_count} 台设备功耗`
+                        : '暂无功耗数据'
+                    }
+                  >
+                    <Zap className="w-3 h-3 shrink-0" />
+                    {formatPowerWatts(rack?.total_power_watts)}
+                  </span>
+                  <span>
+                    已占用: {rack?.used_u || 0} / {rack?.total_u || 42} U
+                  </span>
+                </div>
               </div>
               {rackView === '3d' && rack ? (
                 <Rack3DView
@@ -928,6 +972,23 @@ export function RackDetailDrawer({
                             onPress={() => setMoveTarget(selectedDevice)}
                           >
                             <ArrowRightLeft className="w-3.5 h-3.5" />
+                          </Button>
+                        </Tooltip>
+                        <Tooltip content="下架">
+                          <Button
+                            size="sm"
+                            isIconOnly
+                            variant="light"
+                            aria-label="下架"
+                            className="text-amber-400"
+                            onPress={() =>
+                              setUnmountTarget({
+                                ...selectedDevice,
+                                rack_code: selectedDevice.rack_code || rack?.code,
+                              })
+                            }
+                          >
+                            <PackageMinus className="w-3.5 h-3.5" />
                           </Button>
                         </Tooltip>
                         <Tooltip content="编辑设备">
@@ -1010,6 +1071,9 @@ export function RackDetailDrawer({
 
                   {/* 温度传感器分组显示 */}
                   <TemperaturePanel telemetry={selectedDevice.telemetry} />
+
+                  {/* 功耗与电源 */}
+                  <PowerPanel device={selectedDevice} />
 
                   {/* 3. 环境信息（服务器设备，位于网口组上方） */}
                   {selectedDevice.type === 'server' && (
@@ -1277,6 +1341,22 @@ export function RackDetailDrawer({
         />
       )}
 
+      {/* 设备下架弹窗 */}
+      <DeviceUnmountModal
+        isOpen={Boolean(unmountTarget)}
+        device={unmountTarget}
+        onClose={() => setUnmountTarget(null)}
+        onSuccess={async (result: UnmountDeviceResult) => {
+          setUnmountTarget(null);
+          selectDevice(null);
+          await fetchRack();
+          onDeviceChange();
+          const unlinkNote =
+            result.unlinked_count > 0 ? `，已断开 ${result.unlinked_count} 条连线` : '';
+          notifyToast(`已下架 ${result.device_name}${unlinkNote}`);
+        }}
+      />
+
       {/* WebSSH / IPMI 弹窗 */}
       {termDevice && (
         <WebTerminalModal
@@ -1289,7 +1369,140 @@ export function RackDetailDrawer({
           target={termDevice.target}
         />
       )}
+
+      {!onToast && <UndoToast toast={localToast} onDismiss={() => setLocalToast(null)} />}
     </>
+  );
+}
+
+// ---- 功耗与电源 ----
+
+function formatPsuWatts(psu: PowerSupplyDetail): string {
+  const parts: string[] = [];
+  if (psu.input_watts != null && Number.isFinite(psu.input_watts)) {
+    parts.push(`输入 ${formatPowerWatts(psu.input_watts)}`);
+  }
+  if (psu.output_watts != null && Number.isFinite(psu.output_watts)) {
+    parts.push(`输出 ${formatPowerWatts(psu.output_watts)}`);
+  }
+  if (psu.capacity_watts != null && Number.isFinite(psu.capacity_watts)) {
+    parts.push(`额定 ${formatPowerWatts(psu.capacity_watts)}`);
+  }
+  return parts.length > 0 ? parts.join(' / ') : '--';
+}
+
+function psuHealthClass(health?: string): string {
+  switch ((health || '').trim().toLowerCase()) {
+    case 'critical':
+      return 'text-red-400 font-medium';
+    case 'warning':
+      return 'text-amber-400 font-medium';
+    case 'ok':
+      return 'text-emerald-400';
+    default:
+      return 'text-slate-400';
+  }
+}
+
+function PowerPanel({ device }: { device: Device }) {
+  const tel = device.telemetry;
+  const eff = getEffectivePower(device);
+  const powerSupplies = tel?.power_supplies || [];
+
+  return (
+    <div className="space-y-2 border-t border-slate-800 pt-3">
+      <div className="flex items-center justify-between">
+        <span className="font-semibold text-slate-400 flex items-center gap-1.5 text-[11px] uppercase tracking-wider">
+          <Zap className="w-3.5 h-3.5 text-sky-400" />
+          功耗与电源
+        </span>
+      </div>
+      <div className="grid grid-cols-2 gap-x-4 gap-y-2">
+        <div>
+          <span className="text-[10px] text-slate-500 block">有效功耗</span>
+          <div className="flex items-baseline gap-1.5 mt-0.5">
+            <span className="font-mono text-xs font-semibold text-slate-100">
+              {formatPowerWatts(eff.watts)}
+            </span>
+            {eff.source !== 'none' && (
+              <span className="text-[10px] text-slate-400">
+                {formatPowerSourceLabel(eff.source)}
+              </span>
+            )}
+          </div>
+        </div>
+        <div>
+          <span className="text-[10px] text-slate-500 block">均值功耗</span>
+          <span className="font-mono text-xs text-slate-200 block mt-0.5">
+            {formatPowerWatts(tel?.power_avg_watts)}
+          </span>
+        </div>
+        <div>
+          <span className="text-[10px] text-slate-500 block">峰值功耗</span>
+          <span className="font-mono text-xs text-slate-200 block mt-0.5">
+            {formatPowerWatts(tel?.power_peak_watts)}
+          </span>
+        </div>
+        <div>
+          <span className="text-[10px] text-slate-500 block">额定容量</span>
+          <span className="font-mono text-xs text-slate-200 block mt-0.5">
+            {formatPowerWatts(tel?.power_capacity_watts)}
+          </span>
+        </div>
+        {device.estimated_power_watts != null && (
+          <div className="col-span-2 flex items-center justify-between text-[11px] pt-1.5 border-t border-slate-800/60">
+            <span className="text-slate-500">手动估算</span>
+            <span className="text-slate-300">
+              <span className="font-mono font-medium text-slate-200">
+                {formatPowerWatts(device.estimated_power_watts)}
+              </span>
+              {' / '}
+              {device.power_display_mode === 'manual' ? '手动覆盖' : '自动兜底'}
+            </span>
+          </div>
+        )}
+      </div>
+      {powerSupplies.length > 0 && (
+        <div className="pt-1.5 border-t border-slate-800/60">
+          <div className="flex items-center justify-between mb-1">
+            <span className="text-[10px] text-slate-500">电源模块</span>
+            <span className="text-[10px] font-mono text-slate-500">{powerSupplies.length} 个</span>
+          </div>
+          <div className="divide-y divide-slate-800/70">
+            {powerSupplies.map((psu, idx) => {
+              const title = psu.name || `电源 ${idx + 1}`;
+              return (
+                <div key={`${title}-${idx}`} className="py-1.5 space-y-0.5 text-[11px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className="text-slate-200 truncate"
+                      title={psu.model ? `${title} / ${psu.model}` : title}
+                    >
+                      {title}
+                      {psu.model && (
+                        <span className="text-slate-400 font-normal"> / {psu.model}</span>
+                      )}
+                    </span>
+                    <span className="shrink-0 text-[10px] flex items-center gap-1">
+                      <span className={psuHealthClass(psu.health)}>
+                        {formatPowerHealthLabel(psu.health)}
+                      </span>
+                      <span className="text-slate-600">/</span>
+                      <span className="text-slate-400">
+                        {formatPowerStateLabel(psu.state)}
+                      </span>
+                    </span>
+                  </div>
+                  <div className="text-[10px] font-mono text-slate-400">
+                    {formatPsuWatts(psu)}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 

@@ -11,6 +11,20 @@ import (
 	"github.com/LanceHE6/rackops/internal/repository"
 )
 
+// handleDeviceBonds GET /devices/{id}/bonds
+func (s *Server) handleDeviceBonds(w http.ResponseWriter, r *http.Request, deviceID int64) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	bonds, err := s.repo.ListBondGroupsByDevice(deviceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, bonds)
+}
+
 // handleDevicePorts GET /devices/{id}/ports, POST /devices/{id}/ports
 func (s *Server) handleDevicePorts(w http.ResponseWriter, r *http.Request, deviceID int64) {
 	switch r.Method {

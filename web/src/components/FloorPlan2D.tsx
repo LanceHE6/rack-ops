@@ -14,8 +14,10 @@ import {
   Cpu,
   Thermometer,
   Wind,
+  Zap,
 } from 'lucide-react';
 import { RoomRow, Rack, Device, Role } from '../types';
+import { formatPowerWatts } from '../utils/power';
 import { ConfirmDialog } from './ConfirmDialog';
 
 // 网格：1 格 = 1 个机柜位。编辑模式严格吸附整格
@@ -751,6 +753,21 @@ export function FloorPlan2D({
                               进风 {Math.round(inletTemp)}°C
                             </div>
                           )}
+                          <div
+                            className={`flex items-center gap-1 text-[10px] font-mono min-w-0 ${
+                              rack.power_device_count && rack.power_device_count > 0
+                                ? 'text-sky-300'
+                                : 'text-slate-500'
+                            }`}
+                            title={
+                              rack.power_device_count && rack.power_device_count > 0
+                                ? `已统计 ${rack.power_device_count} 台设备功耗`
+                                : '暂无功耗数据'
+                            }
+                          >
+                            <Zap className="w-2.5 h-2.5 shrink-0" />
+                            <span className="truncate">{formatPowerWatts(rack.total_power_watts)}</span>
+                          </div>
                           <div className="flex justify-between text-[9px] font-mono text-slate-500">
                             <span>{used}/{total}U</span>
                             <span>{devs.length > 0 ? `${devs.length} 台` : ''}</span>
@@ -863,6 +880,9 @@ export function FloorPlan2D({
         <span className="flex items-center gap-1" title="卡片内温度为设备传感器读数，非机房环境温度">
           <Thermometer className="w-3 h-3 text-amber-300" />最高温
           <Wind className="w-3 h-3 text-slate-400" />进风温
+        </span>
+        <span className="flex items-center gap-1" title="机柜内已统计在架设备的聚合功耗">
+          <Zap className="w-3 h-3 text-sky-300" />功耗
         </span>
       </div>
 

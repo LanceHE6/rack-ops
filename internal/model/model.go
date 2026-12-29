@@ -1,6 +1,7 @@
 package model
 
 import (
+	"math"
 	"strings"
 	"time"
 )
@@ -61,10 +62,32 @@ type Rack struct {
 	UpdatedAt   time.Time `json:"updated_at"`
 
 	// 动态统计字段
-	UsedU       int       `json:"used_u,omitempty"`
-	MaxTemp     *float64  `json:"max_temp,omitempty"`
-	HealthState string    `json:"health_state,omitempty"` // ok, warning, critical, unknown
-	Devices     []*Device `json:"devices,omitempty"`
+	UsedU            int       `json:"used_u,omitempty"`
+	MaxTemp          *float64  `json:"max_temp,omitempty"`
+	HealthState      string    `json:"health_state,omitempty"` // ok, warning, critical, unknown
+	TotalPowerWatts  *float64  `json:"total_power_watts,omitempty"`
+	PowerDeviceCount int       `json:"power_device_count,omitempty"`
+	Devices          []*Device `json:"devices,omitempty"`
+}
+
+const (
+	MountStatusMounted   = "mounted"
+	MountStatusUnmounted = "unmounted"
+
+	PowerDisplayAuto   = "auto"
+	PowerDisplayManual = "manual"
+
+	PowerSourceRedfish = "redfish"
+	PowerSourceManual  = "manual"
+	PowerSourceNone    = "none"
+)
+
+func IsValidMountStatus(s string) bool {
+	return s == MountStatusMounted || s == MountStatusUnmounted
+}
+
+func IsValidPowerDisplayMode(s string) bool {
+	return s == PowerDisplayAuto || s == PowerDisplayManual
 }
 
 type DeviceType string
@@ -99,11 +122,108 @@ type Device struct {
 	CreatedAt    time.Time  `json:"created_at"`
 	UpdatedAt    time.Time  `json:"updated_at"`
 
+	// 上下架生命周期字段
+	MountStatus    string     `json:"mount_status"` // mounted | unmounted
+	UnmountedAt    *time.Time `json:"unmounted_at,omitempty"`
+	UnmountNote    string     `json:"unmount_note,omitempty"`
+	OriginRackID   *int64     `json:"origin_rack_id,omitempty"`
+	OriginRackCode string     `json:"origin_rack_code,omitempty"`
+	OriginRowName  string     `json:"origin_row_name,omitempty"`
+	OriginStartU   int        `json:"origin_start_u,omitempty"`
+
+	// 功耗配置与有效功耗计算字段
+	EstimatedPowerWatts *float64 `json:"estimated_power_watts,omitempty"`
+	PowerDisplayMode    string   `json:"power_display_mode"` // auto | manual
+	EffectivePowerWatts *float64 `json:"effective_power_watts,omitempty"`
+	PowerSource         string   `json:"power_source,omitempty"` // redfish | manual | none
+
 	// 关联或聚合字段
 	RackCode   string            `json:"rack_code,omitempty"`
 	RowName    string            `json:"row_name,omitempty"`
 	Credential *DeviceCredential `json:"credential,omitempty"`
 	Telemetry  *DeviceTelemetry  `json:"telemetry,omitempty"`
+}
+
+func isValidPowerValue(v *float64) bool {
+	return v != nil && !math.IsNaN(*v) && !math.IsInf(*v, 0) && *v >= 0
+}
+
+func float64Ptr(v float64) *float64 {
+	return &v
+}
+
+// ComputeEffectivePower 计算设备当前有效功耗及数据来源。
+func ComputeEffectivePower(dev *Device) (*float64, string) {
+	if dev == nil || dev.MountStatus == MountStatusUnmounted {
+		return nil, PowerSourceNone
+	}
+
+	isOffOrOffline := dev.Telemetry != nil &&
+		(strings.EqualFold(dev.Telemetry.PowerState, "off") || strings.EqualFold(dev.Telemetry.OnlineStatus, "offline"))
+
+	mode := dev.PowerDisplayMode
+	if mode == "" {
+		mode = PowerDisplayAuto
+	}
+
+	hasManual := isValidPowerValue(dev.EstimatedPowerWatts)
+	if mode == PowerDisplayManual && hasManual {
+		if isOffOrOffline {
+			return float64Ptr(0.0), PowerSourceManual
+		}
+		return float64Ptr(*dev.EstimatedPowerWatts), PowerSourceManual
+	}
+
+	hasRedfish := dev.Telemetry != nil && isValidPowerValue(dev.Telemetry.PowerWatts)
+	if isOffOrOffline {
+		if hasRedfish {
+			return float64Ptr(0.0), PowerSourceRedfish
+		}
+		if hasManual {
+			return float64Ptr(0.0), PowerSourceManual
+		}
+		return nil, PowerSourceNone
+	}
+
+	if hasRedfish {
+		return float64Ptr(*dev.Telemetry.PowerWatts), PowerSourceRedfish
+	}
+	if hasManual {
+		return float64Ptr(*dev.EstimatedPowerWatts), PowerSourceManual
+	}
+	return nil, PowerSourceNone
+}
+
+// HydratePower 按当前遥测与功耗配置填充设备的有效功耗与功耗来源。
+func (d *Device) HydratePower() {
+	if d == nil {
+		return
+	}
+	d.EffectivePowerWatts, d.PowerSource = ComputeEffectivePower(d)
+}
+
+type UnmountDeviceResult struct {
+	DeviceID       int64     `json:"device_id"`
+	DeviceName     string    `json:"device_name"`
+	MountStatus    string    `json:"mount_status"`
+	OriginRackID   *int64    `json:"origin_rack_id,omitempty"`
+	OriginRackCode string    `json:"origin_rack_code,omitempty"`
+	OriginRowName  string    `json:"origin_row_name,omitempty"`
+	OriginStartU   int       `json:"origin_start_u,omitempty"`
+	UnmountedAt    time.Time `json:"unmounted_at"`
+	UnmountNote    string    `json:"unmount_note,omitempty"`
+	UnlinkedCount  int64     `json:"unlinked_count"`
+}
+
+type MountDeviceResult struct {
+	DeviceID    int64  `json:"device_id"`
+	DeviceName  string `json:"device_name"`
+	MountStatus string `json:"mount_status"`
+	RackID      int64  `json:"rack_id"`
+	RackCode    string `json:"rack_code"`
+	RowName     string `json:"row_name"`
+	StartU      int    `json:"start_u"`
+	UHeight     int    `json:"u_height"`
 }
 
 type DeviceCredential struct {
@@ -160,25 +280,90 @@ func (c *DeviceCredential) ResolveSSHCreds(target, defaultSecret, spBSecret stri
 }
 
 type DeviceTelemetry struct {
-	DeviceID          int64         `json:"device_id"`
-	OnlineStatus      string        `json:"online_status"` // online, offline, unknown
-	PowerState        string        `json:"power_state"`   // on, off, unknown
-	HealthStatus      string        `json:"health_status"` // ok, warning, critical, unknown
-	MaxTempC          *float64      `json:"max_temp_c"`
-	InletTempC        *float64      `json:"inlet_temp_c"`
-	CPUModel          string        `json:"cpu_model"`
-	CPUCount          int           `json:"cpu_count"`
-	MemoryGB          int           `json:"memory_gb"`
-	DiskCount         int           `json:"disk_count"`
-	DiskDetails       []DiskDetail  `json:"disk_details,omitempty"`
-	Temps             []TempReading `json:"temps,omitempty"`
-	DiskHealthSummary string        `json:"disk_health_summary"`
-	FirmwareVersion   string        `json:"firmware_version"`
-	OSInfo            string        `json:"os_info"`
-	MCloudVersion     string        `json:"mcloud_version,omitempty"`
-	RawSensorsJSON    string        `json:"raw_sensors_json,omitempty"`
-	LastCollectedAt   *time.Time    `json:"last_collected_at"`
-	LastError         string        `json:"last_error"`
+	DeviceID           int64               `json:"device_id"`
+	OnlineStatus       string              `json:"online_status"` // online, offline, unknown
+	PowerState         string              `json:"power_state"`   // on, off, unknown
+	HealthStatus       string              `json:"health_status"` // ok, warning, critical, unknown
+	MaxTempC           *float64            `json:"max_temp_c"`
+	InletTempC         *float64            `json:"inlet_temp_c"`
+	PowerWatts         *float64            `json:"power_watts,omitempty"`
+	PowerAvgWatts      *float64            `json:"power_avg_watts,omitempty"`
+	PowerPeakWatts     *float64            `json:"power_peak_watts,omitempty"`
+	PowerCapacityWatts *float64            `json:"power_capacity_watts,omitempty"`
+	PowerSupplies      []PowerSupplyDetail `json:"power_supplies,omitempty"`
+	SVIIPs             []SVIIP             `json:"svi_ips,omitempty"`
+	CPUModel           string              `json:"cpu_model"`
+	CPUCount           int                 `json:"cpu_count"`
+	MemoryGB           int                 `json:"memory_gb"`
+	DiskCount          int                 `json:"disk_count"`
+	DiskDetails        []DiskDetail        `json:"disk_details,omitempty"`
+	Temps              []TempReading       `json:"temps,omitempty"`
+	DiskHealthSummary  string              `json:"disk_health_summary"`
+	FirmwareVersion    string              `json:"firmware_version"`
+	OSInfo             string              `json:"os_info"`
+	MCloudVersion      string              `json:"mcloud_version,omitempty"`
+	RawSensorsJSON     string              `json:"raw_sensors_json,omitempty"`
+	LastCollectedAt    *time.Time          `json:"last_collected_at"`
+	LastError          string              `json:"last_error"`
+}
+
+// PowerSupplyDetail 单颗电源模块明细（来自 Redfish Power）
+type PowerSupplyDetail struct {
+	Name          string   `json:"name"`
+	Model         string   `json:"model,omitempty"`
+	Serial        string   `json:"serial,omitempty"`
+	InputWatts    *float64 `json:"input_watts,omitempty"`
+	OutputWatts   *float64 `json:"output_watts,omitempty"`
+	CapacityWatts *float64 `json:"capacity_watts,omitempty"`
+	Health        string   `json:"health,omitempty"`
+	State         string   `json:"state,omitempty"`
+}
+
+// PortIPAddress 端口关联的 IP 地址（直配 / Bond / VLAN / Bridge / BMC / MGMT）
+type PortIPAddress struct {
+	IP     string `json:"ip"`
+	Prefix int    `json:"prefix,omitempty"`
+	Source string `json:"source"` // direct | bond | vlan | bridge | bmc | mgmt
+	Via    string `json:"via,omitempty"`
+}
+
+// SVIIP 交换机三层接口 / VLANIF IP 信息
+type SVIIP struct {
+	Interface string `json:"interface"`
+	IP        string `json:"ip"`
+	Prefix    int    `json:"prefix,omitempty"`
+	VLAN      string `json:"vlan,omitempty"`
+	Status    string `json:"status,omitempty"`
+}
+
+// DeviceBondGroup 设备端口聚合组（Linux Bond / 交换机 LAG / MLAG）
+type DeviceBondGroup struct {
+	ID          int64           `json:"id"`
+	DeviceID    int64           `json:"device_id"`
+	Name        string          `json:"name"`
+	Kind        string          `json:"kind"` // bond | lag | mlag
+	Mode        string          `json:"mode"`
+	MlagID      string          `json:"mlag_id,omitempty"`
+	LinkStatus  string          `json:"link_status"`
+	SpeedMbps   int             `json:"speed_mbps"`
+	IPAddresses []PortIPAddress `json:"ip_addresses,omitempty"`
+	Members     []string        `json:"members,omitempty"`
+	ActiveSlave string          `json:"active_slave,omitempty"`
+	Source      string          `json:"source,omitempty"`
+	Note        string          `json:"note,omitempty"`
+	CreatedAt   time.Time       `json:"created_at"`
+	UpdatedAt   time.Time       `json:"updated_at"`
+}
+
+// PortBondBrief 端口上挂载的聚合组摘要
+type PortBondBrief struct {
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	Kind       string `json:"kind"`
+	Mode       string `json:"mode"`
+	MlagID     string `json:"mlag_id,omitempty"`
+	LinkStatus string `json:"link_status"`
+	SpeedMbps  int    `json:"speed_mbps,omitempty"`
 }
 
 // DeviceEnvironment 服务器基础软件与系统环境信息（详情页按需探测）
@@ -303,21 +488,24 @@ func IsValidLinkStatus(s string) bool {
 
 // DevicePort 设备物理网口
 type DevicePort struct {
-	ID         int64     `json:"id"`
-	DeviceID   int64     `json:"device_id"`
-	Name       string    `json:"name"`
-	Kind       string    `json:"kind"`
-	SpeedMbps  int       `json:"speed_mbps"`
-	Media      string    `json:"media"`
-	Seq        int       `json:"seq"`
-	Source     string    `json:"source"`
-	Mac        string    `json:"mac"`
-	Adapter    string    `json:"adapter"`
-	Slot       string    `json:"slot"`
-	LinkStatus string    `json:"link_status"`
-	Note       string    `json:"note"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	ID          int64           `json:"id"`
+	DeviceID    int64           `json:"device_id"`
+	Name        string          `json:"name"`
+	Kind        string          `json:"kind"`
+	SpeedMbps   int             `json:"speed_mbps"`
+	Media       string          `json:"media"`
+	Seq         int             `json:"seq"`
+	Source      string          `json:"source"`
+	Mac         string          `json:"mac"`
+	Adapter     string          `json:"adapter"`
+	Slot        string          `json:"slot"`
+	LinkStatus  string          `json:"link_status"`
+	Note        string          `json:"note"`
+	IPAddresses []PortIPAddress `json:"ip_addresses,omitempty"`
+	BondGroupID *int64          `json:"bond_group_id,omitempty"`
+	BondGroup   *PortBondBrief  `json:"bond_group,omitempty"`
+	CreatedAt   time.Time       `json:"created_at"`
+	UpdatedAt   time.Time       `json:"updated_at"`
 
 	// 视图字段：本端端口上的链路（无链路则为 nil）
 	Link *PortLinkView `json:"link,omitempty"`
@@ -440,27 +628,31 @@ type NetworkTopologyNode struct {
 }
 
 type NetworkTopologyLink struct {
-	ID              int64    `json:"id"`
-	SourceKey       string   `json:"source_key"`
-	TargetKey       string   `json:"target_key"`
-	APortID         int64    `json:"a_port_id"`
-	APortName       string   `json:"a_port_name"`
-	APortKind       string   `json:"a_port_kind"`
-	APortSpeedMbps  int      `json:"a_port_speed_mbps"`
-	APortMedia      string   `json:"a_port_media"`
-	BPortID         *int64   `json:"b_port_id,omitempty"`
-	BPortName       string   `json:"b_port_name"`
-	BPortKind       string   `json:"b_port_kind"`
-	BPortSpeedMbps  int      `json:"b_port_speed_mbps"`
-	BPortMedia      string   `json:"b_port_media"`
-	BExternal       string   `json:"b_external"`
-	CableKind       string   `json:"cable_kind"`
-	CableLabel      string   `json:"cable_label"`
-	LengthM         *float64 `json:"length_m,omitempty"`
-	Status          string   `json:"status"`
-	NetworkPlane    string   `json:"network_plane"`
-	VLAN            string   `json:"vlan"`
-	Note            string   `json:"note"`
+	ID             int64           `json:"id"`
+	SourceKey      string          `json:"source_key"`
+	TargetKey      string          `json:"target_key"`
+	APortID        int64           `json:"a_port_id"`
+	APortName      string          `json:"a_port_name"`
+	APortKind      string          `json:"a_port_kind"`
+	APortSpeedMbps int             `json:"a_port_speed_mbps"`
+	APortMedia     string          `json:"a_port_media"`
+	APortIPs       []PortIPAddress `json:"a_port_ips,omitempty"`
+	ABondGroup     *PortBondBrief  `json:"a_bond_group,omitempty"`
+	BPortID        *int64          `json:"b_port_id,omitempty"`
+	BPortName      string          `json:"b_port_name"`
+	BPortKind      string          `json:"b_port_kind"`
+	BPortSpeedMbps int             `json:"b_port_speed_mbps"`
+	BPortMedia     string          `json:"b_port_media"`
+	BPortIPs       []PortIPAddress `json:"b_port_ips,omitempty"`
+	BBondGroup     *PortBondBrief  `json:"b_bond_group,omitempty"`
+	BExternal      string          `json:"b_external"`
+	CableKind      string          `json:"cable_kind"`
+	CableLabel     string          `json:"cable_label"`
+	LengthM        *float64        `json:"length_m,omitempty"`
+	Status         string          `json:"status"`
+	NetworkPlane   string          `json:"network_plane"`
+	VLAN           string          `json:"vlan"`
+	Note           string          `json:"note"`
 }
 
 type NetworkTopologyRowFacet struct {

@@ -79,10 +79,18 @@ export interface Rack {
   used_u?: number;
   max_temp?: number;
   health_state?: 'ok' | 'warning' | 'critical' | 'unknown';
+  total_power_watts?: number;
+  power_device_count?: number;
   devices?: Device[];
 }
 
 export type DeviceType = 'server' | 'switch' | 'storage' | 'other';
+
+export type MountStatus = 'mounted' | 'unmounted';
+export type PowerDisplayMode = 'auto' | 'manual';
+export type PowerSource = 'redfish' | 'manual' | 'none';
+export type PortIPSource = 'direct' | 'bond' | 'vlan' | 'bridge' | 'bmc' | 'mgmt';
+export type BondKind = 'bond' | 'lag' | 'mlag';
 
 export interface Device {
   id: number;
@@ -106,10 +114,45 @@ export interface Device {
   tags?: Tag[];
   created_at: string;
   updated_at: string;
+  mount_status?: MountStatus;
+  unmounted_at?: string | null;
+  unmount_note?: string;
+  origin_rack_id?: number | null;
+  origin_rack_code?: string;
+  origin_row_name?: string;
+  origin_start_u?: number;
+  estimated_power_watts?: number | null;
+  power_display_mode?: PowerDisplayMode;
+  effective_power_watts?: number | null;
+  power_source?: PowerSource;
   rack_code?: string;
   row_name?: string;
   telemetry?: DeviceTelemetry;
   credential?: DeviceCredential;
+}
+
+export interface UnmountDeviceResult {
+  device_id: number;
+  device_name: string;
+  mount_status: MountStatus;
+  origin_rack_id?: number | null;
+  origin_rack_code?: string;
+  origin_row_name?: string;
+  origin_start_u?: number;
+  unmounted_at: string;
+  unmount_note?: string;
+  unlinked_count: number;
+}
+
+export interface MountDeviceResult {
+  device_id: number;
+  device_name: string;
+  mount_status: MountStatus;
+  rack_id: number;
+  rack_code: string;
+  row_name: string;
+  start_u: number;
+  u_height: number;
 }
 
 export interface DeviceCredential {
@@ -129,6 +172,60 @@ export interface DeviceCredential {
   sp_b_ssh_secret_mask?: string;
 }
 
+export interface PowerSupplyDetail {
+  name: string;
+  model?: string;
+  serial?: string;
+  input_watts?: number;
+  output_watts?: number;
+  capacity_watts?: number;
+  health?: string;
+  state?: string;
+}
+
+export interface PortIPAddress {
+  ip: string;
+  prefix?: number;
+  source: PortIPSource | string;
+  via?: string;
+}
+
+export interface SVIIP {
+  interface: string;
+  ip: string;
+  prefix?: number;
+  vlan?: string;
+  status?: string;
+}
+
+export interface PortBondBrief {
+  id: number;
+  name: string;
+  kind: BondKind | string;
+  mode: string;
+  mlag_id?: string;
+  link_status: string;
+  speed_mbps?: number;
+}
+
+export interface DeviceBondGroup {
+  id: number;
+  device_id: number;
+  name: string;
+  kind: BondKind | string;
+  mode: string;
+  mlag_id?: string;
+  link_status: string;
+  speed_mbps: number;
+  ip_addresses?: PortIPAddress[];
+  members?: string[];
+  active_slave?: string;
+  source?: string;
+  note?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
 export interface DeviceTelemetry {
   device_id: number;
   online_status: 'online' | 'offline' | 'unknown';
@@ -136,6 +233,12 @@ export interface DeviceTelemetry {
   health_status: 'ok' | 'warning' | 'critical' | 'unknown';
   max_temp_c?: number;
   inlet_temp_c?: number;
+  power_watts?: number | null;
+  power_avg_watts?: number | null;
+  power_peak_watts?: number | null;
+  power_capacity_watts?: number | null;
+  power_supplies?: PowerSupplyDetail[];
+  svi_ips?: SVIIP[];
   cpu_model: string;
   cpu_count: number;
   memory_gb: number;
@@ -274,6 +377,9 @@ export interface DevicePort {
   slot?: string;
   link_status: string;         // up | down | unknown
   note: string;
+  ip_addresses?: PortIPAddress[];
+  bond_group_id?: number | null;
+  bond_group?: PortBondBrief | null;
   link?: PortLinkView | null;
 }
 
@@ -314,6 +420,8 @@ export interface CablingLinkRow {
   a_port_name: string;
   a_port_kind: string;
   a_port_speed_mbps: number;
+  a_port_ips?: PortIPAddress[];
+  a_bond_group?: PortBondBrief | null;
   a_device_id: number;
   a_device_name: string;
   a_rack_code: string;
@@ -324,6 +432,8 @@ export interface CablingLinkRow {
   b_port_name: string;
   b_port_kind: string;
   b_port_speed_mbps: number;
+  b_port_ips?: PortIPAddress[];
+  b_bond_group?: PortBondBrief | null;
   b_device_id?: number;
   b_device_name: string;
   b_rack_code: string;

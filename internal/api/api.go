@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -714,11 +715,29 @@ func (s *Server) handleRackRestore(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, rack)
 }
 
+func parseMountStatusQuery(r *http.Request) (string, error) {
+	ms := strings.TrimSpace(r.URL.Query().Get("mount_status"))
+	if ms == "" {
+		return model.MountStatusMounted, nil
+	}
+	switch ms {
+	case model.MountStatusMounted, model.MountStatusUnmounted, "all":
+		return ms, nil
+	default:
+		return "", fmt.Errorf("无效的 mount_status 参数，允许值: mounted/unmounted/all")
+	}
+}
+
 // Device Handlers
 func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		devices, err := s.repo.ListAllDevices()
+		ms, err := parseMountStatusQuery(r)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		devices, err := s.repo.ListAllDevices(ms)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -729,25 +748,27 @@ func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var req struct {
-			RackID       int64            `json:"rack_id"`
-			StartU       int              `json:"start_u"`
-			UHeight      int              `json:"u_height"`
-			Type         model.DeviceType `json:"type"`
-			SubBrand     string           `json:"sub_brand"`
-			RearLayout   string           `json:"rear_layout"`
-			Name         string           `json:"name"`
-			Hostname     string           `json:"hostname"`
-			AssetTag     string           `json:"asset_tag"`
-			Vendor       string           `json:"vendor"`
-			Model        string           `json:"model"`
-			SerialNumber string           `json:"serial_number"`
-			MgmtIP       string           `json:"mgmt_ip"`
-			SpBIP        string           `json:"sp_b_ip"`
-			BmcIP        string           `json:"bmc_ip"`
-			Notes        string           `json:"notes"`
-			Owner        string           `json:"owner"`
-			TagIDs       *[]int64         `json:"tag_ids"`
-			Credential   *struct {
+			RackID              int64            `json:"rack_id"`
+			StartU              int              `json:"start_u"`
+			UHeight             int              `json:"u_height"`
+			Type                model.DeviceType `json:"type"`
+			SubBrand            string           `json:"sub_brand"`
+			RearLayout          string           `json:"rear_layout"`
+			Name                string           `json:"name"`
+			Hostname            string           `json:"hostname"`
+			AssetTag            string           `json:"asset_tag"`
+			Vendor              string           `json:"vendor"`
+			Model               string           `json:"model"`
+			SerialNumber        string           `json:"serial_number"`
+			MgmtIP              string           `json:"mgmt_ip"`
+			SpBIP               string           `json:"sp_b_ip"`
+			BmcIP               string           `json:"bmc_ip"`
+			Notes               string           `json:"notes"`
+			Owner               string           `json:"owner"`
+			EstimatedPowerWatts *float64         `json:"estimated_power_watts"`
+			PowerDisplayMode    string           `json:"power_display_mode"`
+			TagIDs              *[]int64         `json:"tag_ids"`
+			Credential          *struct {
 				BmcProtocol       string `json:"bmc_protocol"`
 				BmcPort           int    `json:"bmc_port"`
 				BmcUser           string `json:"bmc_user"`
@@ -773,23 +794,25 @@ func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 			req.UHeight = 1
 		}
 		dev := &model.Device{
-			RackID:       req.RackID,
-			StartU:       req.StartU,
-			UHeight:      req.UHeight,
-			Type:         req.Type,
-			SubBrand:     req.SubBrand,
-			RearLayout:   req.RearLayout,
-			Name:         req.Name,
-			Hostname:     req.Hostname,
-			AssetTag:     req.AssetTag,
-			Vendor:       req.Vendor,
-			Model:        req.Model,
-			SerialNumber: req.SerialNumber,
-			MgmtIP:       req.MgmtIP,
-			SpBIP:        req.SpBIP,
-			BmcIP:        req.BmcIP,
-			Notes:        req.Notes,
-			Owner:        req.Owner,
+			RackID:              req.RackID,
+			StartU:              req.StartU,
+			UHeight:             req.UHeight,
+			Type:                req.Type,
+			SubBrand:            req.SubBrand,
+			RearLayout:          req.RearLayout,
+			Name:                req.Name,
+			Hostname:            req.Hostname,
+			AssetTag:            req.AssetTag,
+			Vendor:              req.Vendor,
+			Model:               req.Model,
+			SerialNumber:        req.SerialNumber,
+			MgmtIP:              req.MgmtIP,
+			SpBIP:               req.SpBIP,
+			BmcIP:               req.BmcIP,
+			Notes:               req.Notes,
+			Owner:               req.Owner,
+			EstimatedPowerWatts: req.EstimatedPowerWatts,
+			PowerDisplayMode:    req.PowerDisplayMode,
 		}
 		var cred *model.DeviceCredential
 		if req.Credential != nil {
@@ -835,9 +858,11 @@ func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 		}
 		s.auditor.Log(r, "device_create", "device", created.ID, created.Name, req, "success")
 		// 异步触发一次即时探测
-		go func(id int64) {
-			_ = s.engine.CollectDevice(id)
-		}(created.ID)
+		if s.engine != nil {
+			go func(id int64) {
+				_ = s.engine.CollectDevice(id)
+			}(created.ID)
+		}
 
 		writeJSON(w, http.StatusCreated, created)
 	default:
@@ -926,6 +951,21 @@ func (s *Server) handleDeviceDetail(w http.ResponseWriter, r *http.Request) {
 		s.handleDevicePorts(w, r, deviceID)
 		return
 	}
+	// /devices/{id}/bonds
+	if len(parts) > 1 && parts[1] == "bonds" {
+		s.handleDeviceBonds(w, r, deviceID)
+		return
+	}
+	// /devices/{id}/unmount
+	if len(parts) > 1 && parts[1] == "unmount" {
+		s.handleDeviceUnmount(w, r, deviceID)
+		return
+	}
+	// /devices/{id}/mount
+	if len(parts) > 1 && parts[1] == "mount" {
+		s.handleDeviceMount(w, r, deviceID)
+		return
+	}
 	// /devices/{id}/environment (服务器环境信息按需探测)
 	if len(parts) > 1 && parts[1] == "environment" {
 		if r.Method != http.MethodGet {
@@ -1007,25 +1047,27 @@ func (s *Server) handleDeviceDetail(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var req struct {
-			RackID       int64            `json:"rack_id"`
-			StartU       int              `json:"start_u"`
-			UHeight      int              `json:"u_height"`
-			Type         model.DeviceType `json:"type"`
-			SubBrand     string           `json:"sub_brand"`
-			RearLayout   string           `json:"rear_layout"`
-			Name         string           `json:"name"`
-			Hostname     string           `json:"hostname"`
-			AssetTag     string           `json:"asset_tag"`
-			Vendor       string           `json:"vendor"`
-			Model        string           `json:"model"`
-			SerialNumber string           `json:"serial_number"`
-			MgmtIP       string           `json:"mgmt_ip"`
-			SpBIP        string           `json:"sp_b_ip"`
-			BmcIP        string           `json:"bmc_ip"`
-			Notes        string           `json:"notes"`
-			Owner        string           `json:"owner"`
-			TagIDs       *[]int64         `json:"tag_ids"`
-			Credential   *struct {
+			RackID              int64            `json:"rack_id"`
+			StartU              int              `json:"start_u"`
+			UHeight             int              `json:"u_height"`
+			Type                model.DeviceType `json:"type"`
+			SubBrand            string           `json:"sub_brand"`
+			RearLayout          string           `json:"rear_layout"`
+			Name                string           `json:"name"`
+			Hostname            string           `json:"hostname"`
+			AssetTag            string           `json:"asset_tag"`
+			Vendor              string           `json:"vendor"`
+			Model               string           `json:"model"`
+			SerialNumber        string           `json:"serial_number"`
+			MgmtIP              string           `json:"mgmt_ip"`
+			SpBIP               string           `json:"sp_b_ip"`
+			BmcIP               string           `json:"bmc_ip"`
+			Notes               string           `json:"notes"`
+			Owner               string           `json:"owner"`
+			EstimatedPowerWatts *float64         `json:"estimated_power_watts"`
+			PowerDisplayMode    string           `json:"power_display_mode"`
+			TagIDs              *[]int64         `json:"tag_ids"`
+			Credential          *struct {
 				BmcProtocol       string `json:"bmc_protocol"`
 				BmcPort           int    `json:"bmc_port"`
 				BmcUser           string `json:"bmc_user"`
@@ -1048,24 +1090,26 @@ func (s *Server) handleDeviceDetail(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		dev := &model.Device{
-			ID:           deviceID,
-			RackID:       req.RackID,
-			StartU:       req.StartU,
-			UHeight:      req.UHeight,
-			Type:         req.Type,
-			SubBrand:     req.SubBrand,
-			RearLayout:   req.RearLayout,
-			Name:         req.Name,
-			Hostname:     req.Hostname,
-			AssetTag:     req.AssetTag,
-			Vendor:       req.Vendor,
-			Model:        req.Model,
-			SerialNumber: req.SerialNumber,
-			MgmtIP:       req.MgmtIP,
-			SpBIP:        req.SpBIP,
-			BmcIP:        req.BmcIP,
-			Notes:        req.Notes,
-			Owner:        req.Owner,
+			ID:                  deviceID,
+			RackID:              req.RackID,
+			StartU:              req.StartU,
+			UHeight:             req.UHeight,
+			Type:                req.Type,
+			SubBrand:            req.SubBrand,
+			RearLayout:          req.RearLayout,
+			Name:                req.Name,
+			Hostname:            req.Hostname,
+			AssetTag:            req.AssetTag,
+			Vendor:              req.Vendor,
+			Model:               req.Model,
+			SerialNumber:        req.SerialNumber,
+			MgmtIP:              req.MgmtIP,
+			SpBIP:               req.SpBIP,
+			BmcIP:               req.BmcIP,
+			Notes:               req.Notes,
+			Owner:               req.Owner,
+			EstimatedPowerWatts: req.EstimatedPowerWatts,
+			PowerDisplayMode:    req.PowerDisplayMode,
 		}
 		var cred *model.DeviceCredential
 		if req.Credential != nil {
@@ -1109,9 +1153,11 @@ func (s *Server) handleDeviceDetail(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		s.auditor.Log(r, "device_update", "device", deviceID, dev.Name, req, "success")
-		go func(id int64) {
-			_ = s.engine.CollectDevice(id)
-		}(deviceID)
+		if s.engine != nil && dev.MountStatus == model.MountStatusMounted {
+			go func(id int64) {
+				_ = s.engine.CollectDevice(id)
+			}(deviceID)
+		}
 		writeJSON(w, http.StatusOK, map[string]string{"message": "updated"})
 	case http.MethodDelete:
 		if !s.requirePerm(w, r, model.PermDeviceWrite) {
@@ -1170,13 +1216,102 @@ func (s *Server) handleDeviceMove(w http.ResponseWriter, r *http.Request, device
 	})
 }
 
+func (s *Server) handleDeviceUnmount(w http.ResponseWriter, r *http.Request, deviceID int64) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if !s.requirePerm(w, r, model.PermDeviceWrite) {
+		return
+	}
+	var req struct {
+		Note      string `json:"note"`
+		UnlinkAll *bool  `json:"unlink_all"`
+	}
+	if r.Body != nil {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+			writeError(w, http.StatusBadRequest, "invalid body: "+err.Error())
+			return
+		}
+	}
+	unlinkAll := true
+	if req.UnlinkAll != nil {
+		unlinkAll = *req.UnlinkAll
+	}
+	res, err := s.repo.UnmountDevice(deviceID, req.Note, unlinkAll)
+	if err != nil {
+		if err.Error() == "device not found" {
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.auditor.Log(r, "device_unmount", "device", deviceID, res.DeviceName, res, "success")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"message": "unmounted",
+		"result":  res,
+	})
+}
+
+func (s *Server) handleDeviceMount(w http.ResponseWriter, r *http.Request, deviceID int64) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if !s.requirePerm(w, r, model.PermDeviceWrite) {
+		return
+	}
+	var req struct {
+		TargetRackID int64 `json:"target_rack_id"`
+		TargetStartU int   `json:"target_start_u"`
+		UHeight      int   `json:"u_height"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid body: "+err.Error())
+		return
+	}
+	if req.TargetRackID <= 0 {
+		writeError(w, http.StatusBadRequest, "target_rack_id required")
+		return
+	}
+	if req.TargetStartU < 1 {
+		writeError(w, http.StatusBadRequest, "target_start_u must be at least 1")
+		return
+	}
+	res, err := s.repo.MountDevice(deviceID, req.TargetRackID, req.TargetStartU, req.UHeight)
+	if err != nil {
+		if err.Error() == "device not found" {
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.auditor.Log(r, "device_mount", "device", deviceID, res.DeviceName, res, "success")
+	if s.engine != nil {
+		go func(id int64) {
+			_ = s.engine.CollectDevice(id)
+		}(deviceID)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"message": "mounted",
+		"result":  res,
+	})
+}
+
 func (s *Server) handleSearchDevices(w http.ResponseWriter, r *http.Request) {
+	ms, err := parseMountStatusQuery(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	if q == "" {
 		writeJSON(w, http.StatusOK, []*model.Device{})
 		return
 	}
-	devices, err := s.repo.SearchDevices(q)
+	devices, err := s.repo.SearchDevices(q, ms)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1197,16 +1332,24 @@ func (s *Server) handleTriggerCollect(w http.ResponseWriter, r *http.Request) {
 	if deviceIDStr != "" {
 		id, err := strconv.ParseInt(deviceIDStr, 10, 64)
 		if err == nil {
-			go func(dID int64) {
-				_ = s.engine.CollectDevice(dID)
-			}(id)
+			if dev, getErr := s.repo.GetDeviceByID(id); getErr == nil && dev != nil && dev.MountStatus == model.MountStatusUnmounted {
+				writeError(w, http.StatusBadRequest, "设备已下架，不支持采集")
+				return
+			}
+			if s.engine != nil {
+				go func(dID int64) {
+					_ = s.engine.CollectDevice(dID)
+				}(id)
+			}
 			s.auditor.Log(r, "collect_refresh", "device", id, "", nil, "success")
 			writeJSON(w, http.StatusOK, map[string]string{"message": "single device collect triggered"})
 			return
 		}
 	}
 
-	go s.engine.CollectAll()
+	if s.engine != nil {
+		go s.engine.CollectAll()
+	}
 	s.auditor.Log(r, "collect_refresh", "system", 0, "all_devices", nil, "success")
 	writeJSON(w, http.StatusOK, map[string]string{"message": "full room collect triggered"})
 }

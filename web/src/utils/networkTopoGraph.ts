@@ -1,3 +1,4 @@
+import type { PortBondBrief } from '../types';
 import type {
   ComputedLinkGeometry,
   FindNetworkPathsOptions,
@@ -19,6 +20,12 @@ import type {
   TopologyLayoutBounds,
   TopologyLayoutResult,
 } from '../types/networkTopology';
+import {
+  formatBondSummary,
+  formatPortIP,
+  getLinkBondGroupKeys,
+  getLinkCollapseBundleKey,
+} from './bond';
 
 export const DEFAULT_NETWORK_TOPOLOGY_FILTER: NetworkTopologyFilterState = {
   rowId: null,
@@ -95,6 +102,16 @@ export function matchesLinkSearch(link: NetworkTopologyLink, rawQuery: string): 
     link.vlan,
     link.network_plane,
     link.note,
+    link.a_bond_group?.name || '',
+    link.a_bond_group?.mlag_id || '',
+    link.a_bond_group?.mode || '',
+    formatBondSummary(link.a_bond_group),
+    link.b_bond_group?.name || '',
+    link.b_bond_group?.mlag_id || '',
+    link.b_bond_group?.mode || '',
+    formatBondSummary(link.b_bond_group),
+    ...(link.a_port_ips || []).flatMap((addr) => [addr.ip, formatPortIP(addr), addr.via || '']),
+    ...(link.b_port_ips || []).flatMap((addr) => [addr.ip, formatPortIP(addr), addr.via || '']),
   ];
   return fields.some((f) => f && f.toLowerCase().includes(q));
 }
@@ -2197,4 +2214,222 @@ export function computeLinkGeometries(
   }
 
   return geometries;
+}
+
+/* ---- 聚合链路折叠与跨交换机 MLAG/Bond 联动高亮辅助 ---- */
+
+export interface FoldedTopologyLinksResult {
+  links: NetworkTopologyLink[];
+  bundledLinksByRepId: Map<number, NetworkTopologyLink[]>;
+  repIdByMemberId: Map<number, number>;
+}
+
+const BUNDLE_STATUS_SEVERITY: Record<NetworkLinkStatus, number> = {
+  fault: 0,
+  reserved: 1,
+  up: 2,
+};
+
+function compareBundleRepresentativeLink(
+  a: NetworkTopologyLink,
+  b: NetworkTopologyLink,
+): number {
+  const sevA = BUNDLE_STATUS_SEVERITY[a.status] ?? 3;
+  const sevB = BUNDLE_STATUS_SEVERITY[b.status] ?? 3;
+  if (sevA !== sevB) return sevA - sevB;
+
+  const speedA = Math.max(a.a_port_speed_mbps || 0, a.b_port_speed_mbps || 0);
+  const speedB = Math.max(b.a_port_speed_mbps || 0, b.b_port_speed_mbps || 0);
+  if (speedA !== speedB) return speedB - speedA;
+
+  return a.id - b.id;
+}
+
+export function foldTopologyLinks(
+  links: NetworkTopologyLink[],
+  collapseBonds: boolean,
+): FoldedTopologyLinksResult {
+  const bundledLinksByRepId = new Map<number, NetworkTopologyLink[]>();
+  const repIdByMemberId = new Map<number, number>();
+
+  if (!collapseBonds) {
+    for (const l of links) {
+      repIdByMemberId.set(l.id, l.id);
+    }
+    return {
+      links,
+      bundledLinksByRepId,
+      repIdByMemberId,
+    };
+  }
+
+  const groups = new Map<string, NetworkTopologyLink[]>();
+  const orderedSlots: Array<{ kind: 'single'; link: NetworkTopologyLink } | { kind: 'bundle'; key: string }> = [];
+
+  for (const link of links) {
+    const bundleKey = getLinkCollapseBundleKey(link);
+    if (!bundleKey) {
+      orderedSlots.push({ kind: 'single', link });
+      continue;
+    }
+    const existing = groups.get(bundleKey);
+    if (existing) {
+      existing.push(link);
+    } else {
+      groups.set(bundleKey, [link]);
+      orderedSlots.push({ kind: 'bundle', key: bundleKey });
+    }
+  }
+
+  const foldedLinks: NetworkTopologyLink[] = [];
+  for (const slot of orderedSlots) {
+    if (slot.kind === 'single') {
+      foldedLinks.push(slot.link);
+      repIdByMemberId.set(slot.link.id, slot.link.id);
+      continue;
+    }
+    const members = groups.get(slot.key);
+    if (!members || members.length === 0) continue;
+    const sortedMembers =
+      members.length >= 2 ? [...members].sort(compareBundleRepresentativeLink) : members;
+    const rep = sortedMembers[0];
+    foldedLinks.push(rep);
+    if (sortedMembers.length >= 2) {
+      bundledLinksByRepId.set(rep.id, sortedMembers);
+    }
+    for (const m of sortedMembers) {
+      repIdByMemberId.set(m.id, rep.id);
+    }
+  }
+
+  return {
+    links: foldedLinks,
+    bundledLinksByRepId,
+    repIdByMemberId,
+  };
+}
+
+export interface CanvasLinkBondIndex {
+  keysByLinkId: Map<number, string[]>;
+  linkIdsByKey: Map<string, Set<number>>;
+}
+
+export function buildCanvasLinkBondIndex(
+  canvasLinks: NetworkTopologyLink[],
+  bundledLinksByRepId?: Map<number, NetworkTopologyLink[]>,
+): CanvasLinkBondIndex {
+  const keysByLinkId = new Map<number, string[]>();
+  const linkIdsByKey = new Map<string, Set<number>>();
+
+  for (const link of canvasLinks) {
+    const members = bundledLinksByRepId?.get(link.id) || [link];
+    const keySet = new Set<string>();
+    for (const member of members) {
+      for (const key of getLinkBondGroupKeys(member)) {
+        keySet.add(key);
+      }
+    }
+    const keys = Array.from(keySet);
+    if (keys.length === 0) continue;
+    keysByLinkId.set(link.id, keys);
+    for (const key of keys) {
+      let ids = linkIdsByKey.get(key);
+      if (!ids) {
+        ids = new Set<number>();
+        linkIdsByKey.set(key, ids);
+      }
+      ids.add(link.id);
+    }
+  }
+
+  return { keysByLinkId, linkIdsByKey };
+}
+
+export function getRelatedCanvasLinkIds(
+  linkId: number,
+  index: CanvasLinkBondIndex,
+): Set<number> {
+  const result = new Set<number>([linkId]);
+  const keys = index.keysByLinkId.get(linkId);
+  if (!keys || keys.length === 0) {
+    return result;
+  }
+  for (const key of keys) {
+    const linked = index.linkIdsByKey.get(key);
+    if (!linked) continue;
+    for (const id of linked) {
+      result.add(id);
+    }
+  }
+  return result;
+}
+
+function formatEdgeSpeedShort(mbps?: number): string {
+  if (!mbps || mbps <= 0) return '';
+  return mbps >= 1000 ? `${Math.round(mbps / 1000)}G` : `${mbps}M`;
+}
+
+export function pickPrimaryLinkBond(
+  link: NetworkTopologyLink,
+  members?: NetworkTopologyLink[],
+): PortBondBrief | null {
+  const candidates: PortBondBrief[] = [];
+  const pushBond = (b?: PortBondBrief | null) => {
+    if (b) candidates.push(b);
+  };
+  pushBond(link.a_bond_group);
+  pushBond(link.b_bond_group);
+  if (members) {
+    for (const m of members) {
+      pushBond(m.a_bond_group);
+      pushBond(m.b_bond_group);
+    }
+  }
+  if (candidates.length === 0) return null;
+  const mlagBond = candidates.find((b) => Boolean((b.mlag_id || '').trim()));
+  return mlagBond || candidates[0];
+}
+
+export function formatCanvasEdgeLabel(
+  link: NetworkTopologyLink,
+  bundleMembers?: NetworkTopologyLink[],
+  fallbackLabel?: string,
+): string {
+  const isBundle = Boolean(bundleMembers && bundleMembers.length >= 2);
+  if (isBundle && bundleMembers) {
+    const primaryBond = pickPrimaryLinkBond(link, bundleMembers);
+    const bondText = formatBondSummary(primaryBond);
+    const speeds = bundleMembers
+      .map((m) => Math.max(m.a_port_speed_mbps || 0, m.b_port_speed_mbps || 0))
+      .filter((s) => s > 0);
+    let speedPart = '';
+    if (speeds.length === bundleMembers.length && speeds.every((s) => s === speeds[0])) {
+      speedPart = `${bundleMembers.length}x${formatEdgeSpeedShort(speeds[0])}`;
+    } else if (speeds.length > 0) {
+      const totalSpeed = speeds.reduce((acc, s) => acc + s, 0);
+      speedPart = `${bundleMembers.length}条 ${formatEdgeSpeedShort(totalSpeed)}`;
+    } else {
+      speedPart = `${bundleMembers.length}条`;
+    }
+    return [bondText || '聚合链路', speedPart].filter(Boolean).join(' ');
+  }
+
+  const primaryBond = pickPrimaryLinkBond(link);
+  if (!primaryBond) {
+    return fallbackLabel || '';
+  }
+
+  const bondTag = (primaryBond.mlag_id || '').trim()
+    ? formatBondSummary(primaryBond)
+    : (primaryBond.name || '').trim() || formatBondSummary(primaryBond);
+  if (!bondTag) {
+    return fallbackLabel || '';
+  }
+  if (!fallbackLabel) {
+    return bondTag;
+  }
+  if (fallbackLabel.includes(bondTag)) {
+    return fallbackLabel;
+  }
+  return `${bondTag} / ${fallbackLabel}`;
 }

@@ -35,9 +35,13 @@ import type {
   NetworkTopologyResponse,
 } from '../types/networkTopology';
 import {
+  buildCanvasLinkBondIndex,
   DEFAULT_NETWORK_TOPOLOGY_FILTER,
   filterNetworkTopology,
   findNetworkPaths,
+  foldTopologyLinks,
+  formatCanvasEdgeLabel,
+  getRelatedCanvasLinkIds,
 } from '../utils/networkTopoGraph';
 import {
   computeElkTopology,
@@ -118,6 +122,7 @@ export function NetworkTopologyPage({
   const [edgeStyle, setEdgeStyle] = useState<TopologyEdgeStyle>('straight');
   const [filter, setFilter] = useState<NetworkTopologyFilterState>(INITIAL_TOPOLOGY_FILTER);
   const [showLinkLabels, setShowLinkLabels] = useState(true);
+  const [collapseBonds, setCollapseBonds] = useState(true);
 
   // 搜索跳转下拉
   const [searchOpen, setSearchOpen] = useState(false);
@@ -320,6 +325,17 @@ export function NetworkTopologyPage({
     };
   }, [subgraphFocus, filtered.nodes, filtered.links]);
 
+  // 聚合链路折叠与 Bond/MLAG 联动索引
+  const foldedGraph = useMemo(
+    () => foldTopologyLinks(displayGraph.links, collapseBonds),
+    [displayGraph.links, collapseBonds],
+  );
+
+  const canvasBondIndex = useMemo(
+    () => buildCanvasLinkBondIndex(foldedGraph.links, foldedGraph.bundledLinksByRepId),
+    [foldedGraph.links, foldedGraph.bundledLinksByRepId],
+  );
+
   // ELKjs 异步工业级正交分层布局
   const [elkResult, setElkResult] = useState<ElkTopologyResult>(EMPTY_ELK_RESULT);
 
@@ -333,7 +349,7 @@ export function NetworkTopologyPage({
       return;
     }
     let cancelled = false;
-    computeElkTopology(displayGraph.nodes, displayGraph.links, layoutMode, edgeStyle)
+    computeElkTopology(displayGraph.nodes, foldedGraph.links, layoutMode, edgeStyle)
       .then((res) => {
         if (cancelled) return;
         setElkResult(res);
@@ -347,10 +363,33 @@ export function NetworkTopologyPage({
     return () => {
       cancelled = true;
     };
-  }, [displayGraph.nodes, displayGraph.links, layoutMode, edgeStyle]);
+  }, [displayGraph.nodes, foldedGraph.links, layoutMode, edgeStyle]);
 
   const effectiveLayout = elkResult.layout;
   const linkGeometries = elkResult.linkGeometries;
+
+  const exportLinkGeometries = useMemo(
+    () =>
+      linkGeometries.map((geom) => {
+        const members = foldedGraph.bundledLinksByRepId.get(geom.link.id);
+        const isBundle = Boolean(members && members.length >= 2);
+        return {
+          ...geom,
+          labelText: formatCanvasEdgeLabel(geom.link, members, geom.labelText),
+          strokeWidth: isBundle ? geom.strokeWidth + 1.4 : geom.strokeWidth,
+        };
+      }),
+    [linkGeometries, foldedGraph.bundledLinksByRepId],
+  );
+
+  const effectiveSelectedLinkId = useMemo(() => {
+    if (selectedLinkId === null) return null;
+    return foldedGraph.repIdByMemberId.get(selectedLinkId) ?? selectedLinkId;
+  }, [selectedLinkId, foldedGraph.repIdByMemberId]);
+
+  const isSelectedLinkVisible =
+    selectedLinkId !== null && foldedGraph.repIdByMemberId.has(selectedLinkId);
+  const visibleSelectedLinkId = isSelectedLinkVisible ? effectiveSelectedLinkId : null;
 
   // 路径计算（仅在起点、终点均选定时触发）
   const pathSearchResult = useMemo(() => {
@@ -373,22 +412,34 @@ export function NetworkTopologyPage({
         ] || null
       : null;
 
-  // 高亮与降暗计算（路径追踪 > 点击选中链路 > 关键词检索高亮；常态不虚化）
+  // 高亮与降暗计算（路径追踪 > 点击选中链路含聚合联动 > 关键词检索高亮；常态不虚化）
   const { highlightedNodeKeys, highlightedLinkIds, dimUnrelated } = useMemo(() => {
     if (activePath) {
+      const mappedLinkIds = new Set<number>();
+      for (const id of activePath.linkIds) {
+        mappedLinkIds.add(foldedGraph.repIdByMemberId.get(id) ?? id);
+      }
       return {
         highlightedNodeKeys: new Set(activePath.nodeKeys),
-        highlightedLinkIds: new Set(activePath.linkIds),
+        highlightedLinkIds: mappedLinkIds,
         dimUnrelated: true,
       };
     }
 
-    if (selectedLinkId !== null) {
-      const selLink = linkMap[selectedLinkId];
+    if (visibleSelectedLinkId !== null) {
+      const selLink = linkMap[visibleSelectedLinkId];
       if (selLink) {
+        const relatedIds = getRelatedCanvasLinkIds(visibleSelectedLinkId, canvasBondIndex);
+        const hNodes = new Set<string>([selLink.source_key, selLink.target_key]);
+        for (const l of foldedGraph.links) {
+          if (relatedIds.has(l.id)) {
+            hNodes.add(l.source_key);
+            hNodes.add(l.target_key);
+          }
+        }
         return {
-          highlightedNodeKeys: new Set([selLink.source_key, selLink.target_key]),
-          highlightedLinkIds: new Set([selLink.id]),
+          highlightedNodeKeys: hNodes,
+          highlightedLinkIds: relatedIds,
           dimUnrelated: true,
         };
       }
@@ -397,10 +448,13 @@ export function NetworkTopologyPage({
     const q = filter.searchQuery.trim();
     if (q) {
       const hNodes = new Set(filtered.matchedNodeKeys);
-      const hLinks = new Set(filtered.matchedLinkIds);
+      const hLinks = new Set<number>();
+      for (const id of filtered.matchedLinkIds) {
+        hLinks.add(foldedGraph.repIdByMemberId.get(id) ?? id);
+      }
       for (const l of filtered.links) {
         if (hNodes.has(l.source_key) || hNodes.has(l.target_key)) {
-          hLinks.add(l.id);
+          hLinks.add(foldedGraph.repIdByMemberId.get(l.id) ?? l.id);
         }
       }
       return {
@@ -415,7 +469,16 @@ export function NetworkTopologyPage({
       highlightedLinkIds: new Set<number>(),
       dimUnrelated: false,
     };
-  }, [activePath, selectedLinkId, linkMap, filter.searchQuery, filtered]);
+  }, [
+    activePath,
+    visibleSelectedLinkId,
+    linkMap,
+    canvasBondIndex,
+    foldedGraph.links,
+    foldedGraph.repIdByMemberId,
+    filter.searchQuery,
+    filtered,
+  ]);
 
   // 搜索跳转命中列表
   const searchJumpNodes = useMemo(() => {
@@ -436,7 +499,33 @@ export function NetworkTopologyPage({
   );
 
   const selectedNode = selectedNodeKey ? nodeMap[selectedNodeKey] || null : null;
-  const selectedLink = selectedLinkId ? linkMap[selectedLinkId] || null : null;
+  const selectedLink =
+    effectiveSelectedLinkId !== null ? linkMap[effectiveSelectedLinkId] || null : null;
+
+  const selectedBundledMembers = useMemo(
+    () =>
+      visibleSelectedLinkId !== null
+        ? foldedGraph.bundledLinksByRepId.get(visibleSelectedLinkId)
+        : undefined,
+    [visibleSelectedLinkId, foldedGraph.bundledLinksByRepId],
+  );
+
+  const relatedBondLinks = useMemo(() => {
+    if (visibleSelectedLinkId === null) return [];
+    const relatedIds = getRelatedCanvasLinkIds(visibleSelectedLinkId, canvasBondIndex);
+    if (relatedIds.size <= 1) return [];
+    return foldedGraph.links.filter(
+      (l) => l.id !== visibleSelectedLinkId && relatedIds.has(l.id),
+    );
+  }, [visibleSelectedLinkId, canvasBondIndex, foldedGraph.links]);
+
+  const handleExpandBonds = useCallback((focusLinkId?: number) => {
+    setCollapseBonds(false);
+    if (focusLinkId !== undefined) {
+      setSelectedLinkId(focusLinkId);
+      setSelectedNodeKey(null);
+    }
+  }, []);
 
   const handleSelectNode = useCallback(
     (nodeKey: string | null) => {
@@ -518,8 +607,8 @@ export function NetworkTopologyPage({
     try {
       exportTopologySvg({
         layout: effectiveLayout,
-        links: displayGraph.links,
-        linkGeometries,
+        links: foldedGraph.links,
+        linkGeometries: exportLinkGeometries,
         theme,
         title: displayGraph.activeFocus
           ? `RackOps 网络拓扑图 (${displayGraph.activeFocus.title})`
@@ -529,7 +618,7 @@ export function NetworkTopologyPage({
         highlightedNodeKeys,
         highlightedLinkIds,
         selectedNodeKey,
-        selectedLinkId,
+        selectedLinkId: visibleSelectedLinkId,
         dimUnrelated,
         includeLegend: true,
       });
@@ -547,8 +636,8 @@ export function NetworkTopologyPage({
     try {
       const dim = await exportTopologyPng({
         layout: effectiveLayout,
-        links: displayGraph.links,
-        linkGeometries,
+        links: foldedGraph.links,
+        linkGeometries: exportLinkGeometries,
         theme,
         title: displayGraph.activeFocus
           ? `RackOps 网络拓扑图 (${displayGraph.activeFocus.title})`
@@ -558,7 +647,7 @@ export function NetworkTopologyPage({
         highlightedNodeKeys,
         highlightedLinkIds,
         selectedNodeKey,
-        selectedLinkId,
+        selectedLinkId: visibleSelectedLinkId,
         dimUnrelated,
         includeLegend: true,
       });
@@ -942,6 +1031,16 @@ export function NetworkTopologyPage({
             className="text-[11px]"
           >
             链路标签
+          </Switch>
+
+          <Switch
+            size="sm"
+            data-testid="topo-toggle-collapse-bonds"
+            isSelected={collapseBonds}
+            onValueChange={setCollapseBonds}
+            className="text-[11px]"
+          >
+            聚合链路折叠
           </Switch>
 
           {filtered.hasActiveFilters && (
@@ -1398,9 +1497,10 @@ export function NetworkTopologyPage({
           <NetworkTopoCanvas
             layout={effectiveLayout}
             linkGeometries={linkGeometries}
+            bundledLinksByRepId={foldedGraph.bundledLinksByRepId}
             showLinkLabels={showLinkLabels}
             selectedNodeKey={selectedNodeKey}
-            selectedLinkId={selectedLinkId}
+            selectedLinkId={visibleSelectedLinkId}
             highlightedNodeKeys={highlightedNodeKeys}
             highlightedLinkIds={highlightedLinkIds}
             dimUnrelated={dimUnrelated}
@@ -1415,6 +1515,10 @@ export function NetworkTopologyPage({
           <NetworkTopoInspector
             selectedNode={selectedNode}
             selectedLink={selectedLink}
+            bundledMembers={selectedBundledMembers}
+            relatedBondLinks={relatedBondLinks}
+            bundledLinksByRepId={foldedGraph.bundledLinksByRepId}
+            onExpandBonds={handleExpandBonds}
             nodeMap={nodeMap}
             allLinks={allLinks}
             onClose={() => {

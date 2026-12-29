@@ -1,8 +1,14 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Button, Tooltip } from '@heroui/react';
 import { Plug, Unplug, Plus, Wand2, Edit, Trash2, Box, Lock, RefreshCw } from 'lucide-react';
 import { api } from '../api/client';
-import { Device, DevicePort, Role } from '../types';
+import { Device, DeviceBondGroup, DevicePort, PortBondBrief, Role } from '../types';
+import {
+  formatBondStatusLabel,
+  formatBondSummary,
+  formatPortIP,
+  formatPortIPSourceLabel,
+} from '../utils/bond';
 import { LinkModal } from './LinkModal';
 import { PortEditModal } from './PortEditModal';
 import { CardAddModal } from './CardAddModal';
@@ -13,6 +19,48 @@ import { resolveServerRearLayout } from '../three/serverLayouts';
 import { ServerRear3DPreview } from './ServerRear3DPreview';
 
 const SPEED_TEXT = (v: number) => (v >= 1000 ? `${v / 1000}G` : v > 0 ? `${v}M` : '—');
+
+function bondStatusColor(status?: string): string {
+  switch ((status || '').trim().toLowerCase()) {
+    case 'up':
+    case 'ok':
+    case 'active':
+      return 'text-emerald-400';
+    case 'degraded':
+      return 'text-amber-400';
+    case 'down':
+    case 'inactive':
+      return 'text-red-400';
+    default:
+      return 'text-slate-400';
+  }
+}
+
+function bondStatusDotColor(status?: string): string {
+  switch ((status || '').trim().toLowerCase()) {
+    case 'up':
+    case 'ok':
+    case 'active':
+      return 'bg-emerald-400';
+    case 'degraded':
+      return 'bg-amber-400';
+    case 'down':
+    case 'inactive':
+      return 'bg-red-400';
+    default:
+      return 'bg-slate-500';
+  }
+}
+
+function formatSVIStatusLabel(status?: string): string {
+  const normalized = (status || '').trim().toLowerCase();
+  if (!normalized) return '';
+  if (normalized === 'up' || normalized === 'ok' || normalized === 'active') return '正常';
+  if (normalized === 'down' || normalized === 'inactive') return '断开';
+  if (normalized.includes('admin')) return '管理关闭';
+  if (normalized === 'degraded') return '降级';
+  return '未知';
+}
 
 const KIND_TEXT: Record<string, string> = {
   rj45: '电口',
@@ -71,7 +119,9 @@ export function PortsPanel({
   onJumpToPeer,
 }: Props) {
   const [ports, setPorts] = useState<DevicePort[]>([]);
+  const [bonds, setBonds] = useState<DeviceBondGroup[]>([]);
   const [loading, setLoading] = useState(false);
+  const loadSeqRef = useRef(0);
   const [syncing, setSyncing] = useState(false);
   const [active, setActive] = useState<DevicePort | null>(null);
   const [selectedCardKey, setSelectedCardKey] = useState<string | null>(null);
@@ -102,10 +152,16 @@ export function PortsPanel({
     );
 
   const load = async () => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     try {
-      const list = await api.listPorts(deviceId);
+      const [list, bondList] = await Promise.all([
+        api.listPorts(deviceId),
+        api.listDeviceBonds(deviceId).catch(() => [] as DeviceBondGroup[]),
+      ]);
+      if (seq !== loadSeqRef.current) return;
       setPorts(list);
+      setBonds(Array.isArray(bondList) ? bondList : []);
       setActive((cur) => {
         if (initialPortId != null) {
           const hit = list.find((p) => p.id === initialPortId);
@@ -114,20 +170,67 @@ export function PortsPanel({
         return cur ? list.find((p) => p.id === cur.id) || null : null;
       });
     } catch (err: any) {
+      if (seq !== loadSeqRef.current) return;
       setError(err?.message || '端口加载失败');
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   };
 
   useEffect(() => {
     setActive(null);
     setSelectedCardKey(null);
+    setBonds([]);
     setMsg('');
     setError('');
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deviceId]);
+
+  const portByName = useMemo(() => {
+    const map = new Map<string, DevicePort>();
+    for (const p of ports) {
+      const key = (p.name || '').trim().toLowerCase();
+      if (key) map.set(key, p);
+    }
+    return map;
+  }, [ports]);
+
+  const bondById = useMemo(() => {
+    const map = new Map<number, DeviceBondGroup>();
+    for (const b of bonds) {
+      if (b.id != null) map.set(b.id, b);
+    }
+    return map;
+  }, [bonds]);
+
+  const bondByMemberName = useMemo(() => {
+    const map = new Map<string, DeviceBondGroup>();
+    for (const b of bonds) {
+      for (const member of b.members || []) {
+        const key = member.trim().toLowerCase();
+        if (key && !map.has(key)) map.set(key, b);
+      }
+    }
+    return map;
+  }, [bonds]);
+
+  const getPortBond = (p: DevicePort): PortBondBrief | DeviceBondGroup | null => {
+    if (p.bond_group) return p.bond_group;
+    if (p.bond_group_id != null) {
+      const hit = bondById.get(p.bond_group_id);
+      if (hit) return hit;
+    }
+    const key = (p.name || '').trim().toLowerCase();
+    return key ? bondByMemberName.get(key) || null : null;
+  };
+
+  const sviIPs = useMemo(
+    () => (device?.telemetry?.svi_ips || []).filter((item) => item.ip || item.interface),
+    [device?.telemetry?.svi_ips]
+  );
 
   const total = ports.length;
   const used = ports.filter((p) => p.link).length;
@@ -485,15 +588,30 @@ export function PortsPanel({
                       ? `预留 → ${peer}`
                       : `已接 → ${peer}`
                     : '空闲';
+                  const portBond = getPortBond(p);
+                  const portBondSummary = formatBondSummary(portBond);
+                  const portIPs = (p.ip_addresses || []).filter((addr) => formatPortIP(addr));
+                  const tooltipParts = [
+                    p.name,
+                    stateText,
+                    p.slot ? `槽位 ${p.slot}` : '',
+                    portBondSummary
+                      ? `聚合组 ${portBondSummary} (${formatBondStatusLabel(portBond?.link_status)})`
+                      : '',
+                    portIPs.length > 0 ? `IP ${portIPs.map(formatPortIP).join(', ')}` : '',
+                  ].filter(Boolean);
+                  const hasAnnotation = Boolean(portBondSummary || portIPs.length > 0);
                   return (
-                    <Tooltip key={p.id} content={`${p.name} / ${stateText}${p.slot ? ` / 槽位 ${p.slot}` : ''}`} placement="top" className="text-[11px]">
+                    <Tooltip key={p.id} content={tooltipParts.join(' / ')} placement="top" className="text-[11px]">
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
                           setActive(p);
                           setSelectedCardKey(g.key);
                         }}
-                        className={`w-[3.4rem] px-1 pt-1 pb-0.5 rounded border flex flex-col items-center gap-0.5 transition ${portChipClass(p)} ${
+                        className={`${
+                          hasAnnotation ? 'min-w-[3.8rem] max-w-[6.4rem] px-1.5' : 'w-[3.4rem] px-1'
+                        } pt-1 pb-0.5 rounded border flex flex-col items-center gap-0.5 transition ${portChipClass(p)} ${
                           active?.id === p.id
                             ? 'ring-2 ring-violet-400 ring-offset-2 ring-offset-slate-950 scale-105 z-10'
                             : 'hover:border-slate-500'
@@ -504,6 +622,21 @@ export function PortsPanel({
                           {shortName(p)}
                         </span>
                         <span className="text-[9px] leading-none opacity-60">{SPEED_TEXT(p.speed_mbps)}</span>
+                        {portBondSummary && (
+                          <span className="inline-flex items-center justify-center gap-1 max-w-full text-[8.5px] font-mono leading-tight text-indigo-400">
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${bondStatusDotColor(portBond?.link_status)}`}
+                            />
+                            <span className="truncate">{portBondSummary}</span>
+                          </span>
+                        )}
+                        {portIPs.length > 0 && (
+                          <span className="max-w-full truncate text-[8.5px] font-mono leading-tight text-cyan-400">
+                            {portIPs.length === 1
+                              ? formatPortIP(portIPs[0])
+                              : `${formatPortIP(portIPs[0])} +${portIPs.length - 1}`}
+                          </span>
+                        )}
                       </button>
                     </Tooltip>
                   );
@@ -644,6 +777,177 @@ export function PortsPanel({
           ) : (
             <div className="text-slate-500">空闲</div>
           )}
+          {(() => {
+            const activeBond = getPortBond(active);
+            const activeBondSummary = formatBondSummary(activeBond);
+            const activeIPs = (active.ip_addresses || []).filter((addr) => formatPortIP(addr));
+            return (
+              <>
+                {activeBondSummary && (
+                  <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5">
+                    <span className="text-slate-500">所属聚合组</span>
+                    <span className="font-mono text-indigo-400">{activeBondSummary}</span>
+                    <span className={bondStatusColor(activeBond?.link_status)}>
+                      {formatBondStatusLabel(activeBond?.link_status)}
+                    </span>
+                    {activeBond?.speed_mbps && activeBond.speed_mbps > 0 ? (
+                      <span className="font-mono text-slate-400">{SPEED_TEXT(activeBond.speed_mbps)}</span>
+                    ) : null}
+                  </div>
+                )}
+                {activeIPs.length > 0 && (
+                  <div className="space-y-0.5 pt-0.5">
+                    <div className="text-slate-500">识别 IP</div>
+                    <div className="space-y-0.5 pl-1">
+                      {activeIPs.map((addr, idx) => {
+                        const ipText = formatPortIP(addr);
+                        const sourceText = formatPortIPSourceLabel(addr.source);
+                        const via = (addr.via || '').trim();
+                        return (
+                          <div
+                            key={`${ipText}-${addr.source}-${via}-${idx}`}
+                            className="flex items-center flex-wrap gap-x-2 gap-y-0.5"
+                          >
+                            <span className="font-mono text-cyan-400">{ipText}</span>
+                            <span className="text-slate-400">{via ? `${sourceText} ${via}` : sourceText}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </>
+            );
+          })()}
+        </div>
+      )}
+
+      {bonds.length > 0 && (
+        <div className="mt-3 pt-2.5 border-t border-slate-800">
+          <div className="flex items-center justify-between mb-1">
+            <span className="text-[11px] font-semibold text-slate-400">
+              聚合组 ({bonds.length})
+            </span>
+          </div>
+          <div className="divide-y divide-slate-800/70">
+            {bonds.map((b) => {
+              const bondSummary = formatBondSummary(b);
+              const members = (b.members || []).filter((m) => m.trim().length > 0);
+              const bondIPs = (b.ip_addresses || []).filter((addr) => formatPortIP(addr));
+              return (
+                <div key={b.id || b.name} className="py-1.5 text-[11px] space-y-1">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 min-w-0">
+                      <span className="font-mono font-medium text-slate-200">{bondSummary}</span>
+                      <span className={bondStatusColor(b.link_status)}>
+                        {formatBondStatusLabel(b.link_status)}
+                      </span>
+                      {b.speed_mbps > 0 && (
+                        <span className="font-mono text-slate-400">{SPEED_TEXT(b.speed_mbps)}</span>
+                      )}
+                    </div>
+                    {b.active_slave && (
+                      <span className="text-[10px] font-mono text-slate-400">
+                        活跃口 {b.active_slave}
+                      </span>
+                    )}
+                  </div>
+                  {members.length > 0 && (
+                    <div className="flex items-center flex-wrap gap-x-1 gap-y-0.5 text-[10px] text-slate-400">
+                      <span className="text-slate-500 mr-1">成员口</span>
+                      {members.map((memberName, idx) => {
+                        const matchedPort = portByName.get(memberName.trim().toLowerCase());
+                        return (
+                          <React.Fragment key={`${memberName}-${idx}`}>
+                            {idx > 0 && <span className="text-slate-600">,</span>}
+                            {matchedPort ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActive(matchedPort);
+                                  setSelectedCardKey(cardBase(matchedPort));
+                                }}
+                                className={`font-mono underline decoration-dotted underline-offset-2 transition ${
+                                  active?.id === matchedPort.id
+                                    ? 'text-sky-400 decoration-solid font-medium'
+                                    : 'text-sky-300 hover:text-sky-400 hover:decoration-solid'
+                                }`}
+                                title={`选中端口 ${matchedPort.name}`}
+                              >
+                                {memberName}
+                              </button>
+                            ) : (
+                              <span className="font-mono text-slate-300">{memberName}</span>
+                            )}
+                          </React.Fragment>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {bondIPs.length > 0 && (
+                    <div className="flex items-center flex-wrap gap-x-2.5 gap-y-0.5 text-[10px]">
+                      <span className="text-slate-500">IP</span>
+                      {bondIPs.map((addr, idx) => {
+                        const ipText = formatPortIP(addr);
+                        const sourceText = formatPortIPSourceLabel(addr.source);
+                        const via = (addr.via || '').trim();
+                        return (
+                          <span
+                            key={`${ipText}-${addr.source}-${via}-${idx}`}
+                            className="inline-flex items-center gap-1"
+                          >
+                            <span className="font-mono text-cyan-400">{ipText}</span>
+                            <span className="text-slate-400">{via ? `${sourceText} ${via}` : sourceText}</span>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {sviIPs.length > 0 && (
+        <div className="mt-3 pt-2.5 border-t border-slate-800">
+          <div className="flex items-center justify-between mb-1">
+            <span className="text-[11px] font-semibold text-slate-400">
+              三层接口 IP ({sviIPs.length})
+            </span>
+          </div>
+          <div className="divide-y divide-slate-800/70">
+            {sviIPs.map((svi, idx) => {
+              const rawIP = (svi.ip || '').trim();
+              const ipText = rawIP
+                ? typeof svi.prefix === 'number' && Number.isFinite(svi.prefix) && svi.prefix > 0
+                  ? `${rawIP}/${svi.prefix}`
+                  : rawIP
+                : '';
+              const vlanText = svi.vlan
+                ? /^vlan/i.test(svi.vlan.trim())
+                  ? svi.vlan.trim()
+                  : `VLAN ${svi.vlan.trim()}`
+                : '';
+              const statusLabel = formatSVIStatusLabel(svi.status);
+              return (
+                <div
+                  key={`${svi.interface}-${ipText}-${idx}`}
+                  className="py-1.5 text-[11px] flex items-center justify-between gap-2 flex-wrap"
+                >
+                  <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 min-w-0">
+                    <span className="font-mono text-slate-200">{svi.interface}</span>
+                    {ipText && <span className="font-mono text-cyan-400">{ipText}</span>}
+                    {vlanText && <span className="text-[10px] text-slate-400">{vlanText}</span>}
+                  </div>
+                  {statusLabel && (
+                    <span className={`text-[10px] ${bondStatusColor(svi.status)}`}>{statusLabel}</span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 

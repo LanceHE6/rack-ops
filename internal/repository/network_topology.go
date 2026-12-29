@@ -193,7 +193,12 @@ func (r *Repository) GetNetworkTopology(filter NetworkTopologyFilter) (*model.Ne
 		return nil, err
 	}
 	devPortNames := make(map[int64][]string)
-	pNameRows, err := r.db.Query(`SELECT device_id, name FROM device_ports ORDER BY seq ASC, id ASC`)
+	pNameRows, err := r.db.Query(`
+		SELECT p.device_id, p.name
+		FROM device_ports p
+		JOIN devices d ON d.id = p.device_id
+		WHERE COALESCE(NULLIF(d.mount_status, ''), 'mounted') = 'mounted'
+		ORDER BY p.seq ASC, p.id ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -246,6 +251,7 @@ func (r *Repository) GetNetworkTopology(filter NetworkTopologyFilter) (*model.Ne
 		JOIN racks r ON r.id = d.rack_id
 		JOIN room_rows rr ON rr.id = r.row_id
 		LEFT JOIN device_telemetry t ON t.device_id = d.id
+		WHERE COALESCE(NULLIF(d.mount_status, ''), 'mounted') = 'mounted'
 		ORDER BY rr.sort_order ASC, r.col_index ASC, d.start_u DESC, d.id ASC`)
 	if err != nil {
 		return nil, err
@@ -291,20 +297,26 @@ func (r *Repository) GetNetworkTopology(filter NetworkTopologyFilter) (*model.Ne
 	}
 	devRows.Close()
 
-	// 5. 加载全部链路并聚合外部节点与交换机直连图（用于 tier 推导）
+	// 5. 加载全部在架链路并聚合外部节点与交换机直连图（用于 tier 推导）
 	linkRows, err := r.db.Query(`
 		SELECT l.id,
-		       pa.id, pa.name, pa.kind, pa.speed_mbps, pa.media, COALESCE(pa.slot, ''),
+		       pa.id, pa.name, pa.kind, pa.speed_mbps, pa.media, COALESCE(pa.slot, ''), COALESCE(pa.ip_addrs_json, ''),
+		       ba.id, ba.name, ba.kind, ba.mode, COALESCE(ba.mlag_id, ''), ba.link_status, ba.speed_mbps,
 		       da.id, da.type, da.sub_brand,
-		       l.b_port_id, pb.name, pb.kind, pb.speed_mbps, pb.media, COALESCE(pb.slot, ''),
+		       l.b_port_id, pb.name, pb.kind, pb.speed_mbps, pb.media, COALESCE(pb.slot, ''), COALESCE(pb.ip_addrs_json, ''),
+		       bb.id, bb.name, bb.kind, bb.mode, COALESCE(bb.mlag_id, ''), bb.link_status, bb.speed_mbps,
 		       db.id, db.type, db.sub_brand,
 		       l.b_external, l.cable_kind, l.cable_label, l.length_m, l.status,
 		       COALESCE(l.network_plane, ''), COALESCE(l.vlan, ''), l.note
 		FROM port_links l
 		JOIN device_ports pa ON pa.id = l.a_port_id
+		LEFT JOIN device_bond_groups ba ON ba.id = pa.bond_group_id
 		JOIN devices da ON da.id = pa.device_id
 		LEFT JOIN device_ports pb ON pb.id = l.b_port_id
+		LEFT JOIN device_bond_groups bb ON bb.id = pb.bond_group_id
 		LEFT JOIN devices db ON db.id = pb.device_id
+		WHERE COALESCE(NULLIF(da.mount_status, ''), 'mounted') = 'mounted'
+		  AND (db.id IS NULL OR COALESCE(NULLIF(db.mount_status, ''), 'mounted') = 'mounted')
 		ORDER BY l.id ASC`)
 	if err != nil {
 		return nil, err
@@ -323,12 +335,18 @@ func (r *Repository) GetNetworkTopology(filter NetworkTopologyFilter) (*model.Ne
 			id                                           int64
 			aPortID                                      int64
 			aPortName, aPortKind, aPortMedia, aPortSlot  string
+			aPortIPJSON                                  string
 			aPortSpeed                                   int
+			baID, baSpeed                                sql.NullInt64
+			baName, baKind, baMode, baMlagID, baStatus   sql.NullString
 			aDevID                                       int64
 			aDevType, aSubBrand                          string
 			bPortID, bDevID                              sql.NullInt64
 			bPortName, bPortKind, bPortMedia, bPortSlot  sql.NullString
+			bPortIPJSON                                  sql.NullString
 			bPortSpeed                                   sql.NullInt64
+			bbID, bbSpeed                                sql.NullInt64
+			bbName, bbKind, bbMode, bbMlagID, bbStatus   sql.NullString
 			bDevType, bSubBrand                          sql.NullString
 			bExternal, cableKind, cableLabel, status     string
 			storedPlane, vlan, note                      string
@@ -336,9 +354,11 @@ func (r *Repository) GetNetworkTopology(filter NetworkTopologyFilter) (*model.Ne
 		)
 		if err := linkRows.Scan(
 			&id,
-			&aPortID, &aPortName, &aPortKind, &aPortSpeed, &aPortMedia, &aPortSlot,
+			&aPortID, &aPortName, &aPortKind, &aPortSpeed, &aPortMedia, &aPortSlot, &aPortIPJSON,
+			&baID, &baName, &baKind, &baMode, &baMlagID, &baStatus, &baSpeed,
 			&aDevID, &aDevType, &aSubBrand,
-			&bPortID, &bPortName, &bPortKind, &bPortSpeed, &bPortMedia, &bPortSlot,
+			&bPortID, &bPortName, &bPortKind, &bPortSpeed, &bPortMedia, &bPortSlot, &bPortIPJSON,
+			&bbID, &bbName, &bbKind, &bbMode, &bbMlagID, &bbStatus, &bbSpeed,
 			&bDevID, &bDevType, &bSubBrand,
 			&bExternal, &cableKind, &cableLabel, &lengthM, &status,
 			&storedPlane, &vlan, &note,
@@ -375,6 +395,8 @@ func (r *Repository) GetNetworkTopology(filter NetworkTopologyFilter) (*model.Ne
 			APortKind:      aPortKind,
 			APortSpeedMbps: aPortSpeed,
 			APortMedia:     aPortMedia,
+			APortIPs:       parsePortIPs(aPortIPJSON),
+			ABondGroup:     buildPortBondBrief(baID, baName, baKind, baMode, baMlagID, baStatus, baSpeed),
 			BPortName:      bPortName.String,
 			BPortKind:      bPortKind.String,
 			BPortSpeedMbps: int(bPortSpeed.Int64),
@@ -390,6 +412,8 @@ func (r *Repository) GetNetworkTopology(filter NetworkTopologyFilter) (*model.Ne
 		if bPortID.Valid {
 			v := bPortID.Int64
 			tl.BPortID = &v
+			tl.BPortIPs = parsePortIPs(bPortIPJSON.String)
+			tl.BBondGroup = buildPortBondBrief(bbID, bbName, bbKind, bbMode, bbMlagID, bbStatus, bbSpeed)
 		}
 		if lengthM.Valid {
 			v := lengthM.Float64
@@ -558,11 +582,30 @@ func filterNetworkTopologyGraph(
 		if q == "" {
 			return true
 		}
-		return strings.Contains(strings.ToLower(l.CableLabel), q) ||
+		if strings.Contains(strings.ToLower(l.CableLabel), q) ||
 			strings.Contains(strings.ToLower(l.APortName), q) ||
 			strings.Contains(strings.ToLower(l.BPortName), q) ||
 			strings.Contains(strings.ToLower(l.BExternal), q) ||
-			strings.Contains(strings.ToLower(l.VLAN), q)
+			strings.Contains(strings.ToLower(l.VLAN), q) {
+			return true
+		}
+		if l.ABondGroup != nil && strings.Contains(strings.ToLower(l.ABondGroup.Name), q) {
+			return true
+		}
+		if l.BBondGroup != nil && strings.Contains(strings.ToLower(l.BBondGroup.Name), q) {
+			return true
+		}
+		for _, ip := range l.APortIPs {
+			if strings.Contains(strings.ToLower(ip.IP), q) || strings.Contains(strings.ToLower(ip.Via), q) {
+				return true
+			}
+		}
+		for _, ip := range l.BPortIPs {
+			if strings.Contains(strings.ToLower(ip.IP), q) || strings.Contains(strings.ToLower(ip.Via), q) {
+				return true
+			}
+		}
+		return false
 	}
 
 	candidateLinks := make([]model.NetworkTopologyLink, 0)

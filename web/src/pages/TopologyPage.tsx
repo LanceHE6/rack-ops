@@ -18,9 +18,11 @@ import {
   LayoutGrid,
   Cable,
   ArrowLeft,
+  Zap,
 } from 'lucide-react';
 import { RoomRow, Rack, Device, User, LayoutApplyPayload, CablingLinkRow, PortGeom } from '../types';
 import { hasPermission } from '../utils/permissions';
+import { formatPowerWatts, sumRoomPower } from '../utils/power';
 import { api } from '../api/client';
 import type { TourCommand } from '../components/onboarding/guideConfig';
 import { FloorPlan2D } from '../components/FloorPlan2D';
@@ -702,6 +704,7 @@ export function TopologyPage({
   };
 
   const totalRacks = rows.reduce((s, r) => s + (r.racks?.length || 0), 0);
+  const roomPower = useMemo(() => sumRoomPower(rows), [rows]);
   const onlineCount = devices.filter((d) => d.telemetry?.online_status === 'online').length;
   const alertCount = devices.filter(
     (d) => d.telemetry?.health_status === 'critical' || d.telemetry?.health_status === 'warning'
@@ -981,6 +984,21 @@ export function TopologyPage({
           <Thermometer className="w-3.5 h-3.5 text-slate-500" />
           <span>进风温度 {inletText}</span>
         </span>
+        <Tooltip
+          size="sm"
+          content={
+            roomPower.deviceCount > 0
+              ? `已统计 ${roomPower.deviceCount} 台在架设备`
+              : '暂无设备功耗数据'
+          }
+        >
+          <span className="inline-flex items-center gap-1.5 cursor-default">
+            <Zap className="w-3.5 h-3.5 text-slate-500" />
+            <span>
+              总功耗 <span className="font-mono">{formatPowerWatts(roomPower.totalWatts)}</span>
+            </span>
+          </span>
+        </Tooltip>
         {alertCount > 0 && (
           <span className="inline-flex items-center gap-1 text-amber-400 font-medium">
             <AlertTriangle className="w-3.5 h-3.5" />

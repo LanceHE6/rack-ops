@@ -2,6 +2,7 @@ package repository
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -10,19 +11,88 @@ import (
 	"github.com/LanceHE6/rackops/internal/model"
 )
 
+func parsePortIPs(raw string) []model.PortIPAddress {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return nil
+	}
+	var ips []model.PortIPAddress
+	if err := json.Unmarshal([]byte(s), &ips); err != nil || len(ips) == 0 {
+		return nil
+	}
+	return ips
+}
+
+func marshalPortIPs(ips []model.PortIPAddress) string {
+	if len(ips) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(ips)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+func parseStringSlice(raw string) []string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return nil
+	}
+	var out []string
+	if err := json.Unmarshal([]byte(s), &out); err != nil || len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func marshalStringSlice(list []string) string {
+	if len(list) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(list)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+func buildPortBondBrief(
+	id sql.NullInt64,
+	name, kind, mode, mlagID, linkStatus sql.NullString,
+	speed sql.NullInt64,
+) *model.PortBondBrief {
+	if !id.Valid {
+		return nil
+	}
+	return &model.PortBondBrief{
+		ID:         id.Int64,
+		Name:       name.String,
+		Kind:       kind.String,
+		Mode:       mode.String,
+		MlagID:     mlagID.String,
+		LinkStatus: linkStatus.String,
+		SpeedMbps:  int(speed.Int64),
+	}
+}
+
 // ---------- 端口 ----------
 
 const portSelectCols = `p.id, p.device_id, p.name, p.kind, p.speed_mbps, p.media, p.seq, p.source,
-	p.mac, p.adapter, COALESCE(p.slot, ''), p.link_status, p.note, p.created_at, p.updated_at`
+	p.mac, p.adapter, COALESCE(p.slot, ''), p.link_status, p.note,
+	COALESCE(p.ip_addrs_json, ''), p.bond_group_id,
+	p.created_at, p.updated_at`
 
-// ListPortsByDevice 返回设备端口及每个端口上的链路（对端可能是库内端口或外部端点）
+// ListPortsByDevice 返回设备端口及每个端口上的链路与聚合组信息（对端可能是库内端口或外部端点）
 func (r *Repository) ListPortsByDevice(deviceID int64) ([]model.DevicePort, error) {
 	rows, err := r.db.Query(`
 		SELECT `+portSelectCols+`,
+		       bg.id, bg.name, bg.kind, bg.mode, COALESCE(bg.mlag_id, ''), bg.link_status, bg.speed_mbps,
 		       l.id, l.status, l.cable_kind, l.cable_label, l.length_m, COALESCE(l.network_plane, ''), COALESCE(l.vlan, ''), l.note,
 		       peer.id, peer.name, pd.id, pd.name, pr.id, pr.code, pr.name,
 		       CASE WHEN l.a_port_id = p.id THEN l.b_external ELSE '' END
 		FROM device_ports p
+		LEFT JOIN device_bond_groups bg ON bg.id = p.bond_group_id
 		LEFT JOIN port_links l ON l.status <> 'fault' AND (l.a_port_id = p.id OR l.b_port_id = p.id)
 		LEFT JOIN device_ports peer ON peer.id = CASE WHEN l.a_port_id = p.id THEN l.b_port_id ELSE l.a_port_id END
 		LEFT JOIN devices pd ON pd.id = peer.device_id
@@ -37,18 +107,30 @@ func (r *Repository) ListPortsByDevice(deviceID int64) ([]model.DevicePort, erro
 	out := []model.DevicePort{}
 	for rows.Next() {
 		var p model.DevicePort
+		var ipAddrsJSON string
+		var bondGroupID, bgID, bgSpeed sql.NullInt64
+		var bgName, bgKind, bgMode, bgMlagID, bgLinkStatus sql.NullString
 		var linkID, peerPortID, peerDevID sql.NullInt64
 		var peerRackID sql.NullInt64
 		var status, cableKind, cableLabel, netPlane, vlan, note, peerPortName, peerDevName, peerRackCode, peerRackName, peerExternal sql.NullString
 		var lengthM sql.NullFloat64
 		if err := rows.Scan(
 			&p.ID, &p.DeviceID, &p.Name, &p.Kind, &p.SpeedMbps, &p.Media, &p.Seq, &p.Source,
-			&p.Mac, &p.Adapter, &p.Slot, &p.LinkStatus, &p.Note, &p.CreatedAt, &p.UpdatedAt,
+			&p.Mac, &p.Adapter, &p.Slot, &p.LinkStatus, &p.Note,
+			&ipAddrsJSON, &bondGroupID,
+			&p.CreatedAt, &p.UpdatedAt,
+			&bgID, &bgName, &bgKind, &bgMode, &bgMlagID, &bgLinkStatus, &bgSpeed,
 			&linkID, &status, &cableKind, &cableLabel, &lengthM, &netPlane, &vlan, &note,
 			&peerPortID, &peerPortName, &peerDevID, &peerDevName, &peerRackID, &peerRackCode, &peerRackName, &peerExternal,
 		); err != nil {
 			return nil, err
 		}
+		p.IPAddresses = parsePortIPs(ipAddrsJSON)
+		if bondGroupID.Valid {
+			id := bondGroupID.Int64
+			p.BondGroupID = &id
+		}
+		p.BondGroup = buildPortBondBrief(bgID, bgName, bgKind, bgMode, bgMlagID, bgLinkStatus, bgSpeed)
 		if linkID.Valid {
 			v := &model.PortLinkView{
 				ID:             linkID.Int64,
@@ -89,13 +171,159 @@ func (r *Repository) ListPortsByDevice(deviceID int64) ([]model.DevicePort, erro
 
 func (r *Repository) GetPort(id int64) (*model.DevicePort, error) {
 	p := &model.DevicePort{}
-	err := r.db.QueryRow(`SELECT `+portSelectCols+` FROM device_ports p WHERE p.id = ?`, id).
+	var ipAddrsJSON string
+	var bondGroupID, bgID, bgSpeed sql.NullInt64
+	var bgName, bgKind, bgMode, bgMlagID, bgLinkStatus sql.NullString
+	err := r.db.QueryRow(`
+		SELECT `+portSelectCols+`,
+		       bg.id, bg.name, bg.kind, bg.mode, COALESCE(bg.mlag_id, ''), bg.link_status, bg.speed_mbps
+		FROM device_ports p
+		LEFT JOIN device_bond_groups bg ON bg.id = p.bond_group_id
+		WHERE p.id = ?`, id).
 		Scan(&p.ID, &p.DeviceID, &p.Name, &p.Kind, &p.SpeedMbps, &p.Media, &p.Seq, &p.Source,
-			&p.Mac, &p.Adapter, &p.Slot, &p.LinkStatus, &p.Note, &p.CreatedAt, &p.UpdatedAt)
+			&p.Mac, &p.Adapter, &p.Slot, &p.LinkStatus, &p.Note,
+			&ipAddrsJSON, &bondGroupID,
+			&p.CreatedAt, &p.UpdatedAt,
+			&bgID, &bgName, &bgKind, &bgMode, &bgMlagID, &bgLinkStatus, &bgSpeed)
 	if err != nil {
 		return nil, err
 	}
+	p.IPAddresses = parsePortIPs(ipAddrsJSON)
+	if bondGroupID.Valid {
+		bid := bondGroupID.Int64
+		p.BondGroupID = &bid
+	}
+	p.BondGroup = buildPortBondBrief(bgID, bgName, bgKind, bgMode, bgMlagID, bgLinkStatus, bgSpeed)
 	return p, nil
+}
+
+// ListBondGroupsByDevice 返回设备的全部端口聚合组（无记录时返回空切片）
+func (r *Repository) ListBondGroupsByDevice(deviceID int64) ([]model.DeviceBondGroup, error) {
+	rows, err := r.db.Query(`
+		SELECT id, device_id, name, kind, mode, COALESCE(mlag_id, ''), link_status, speed_mbps,
+		       COALESCE(ip_addrs_json, ''), COALESCE(members_json, ''), COALESCE(active_slave, ''),
+		       COALESCE(source, ''), COALESCE(note, ''), created_at, updated_at
+		FROM device_bond_groups
+		WHERE device_id = ?
+		ORDER BY name ASC, id ASC`, deviceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []model.DeviceBondGroup{}
+	for rows.Next() {
+		var b model.DeviceBondGroup
+		var ipJSON, membersJSON string
+		if err := rows.Scan(
+			&b.ID, &b.DeviceID, &b.Name, &b.Kind, &b.Mode, &b.MlagID, &b.LinkStatus, &b.SpeedMbps,
+			&ipJSON, &membersJSON, &b.ActiveSlave, &b.Source, &b.Note, &b.CreatedAt, &b.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		b.IPAddresses = parsePortIPs(ipJSON)
+		b.Members = parseStringSlice(membersJSON)
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+// UpsertDeviceBonds 事务性更新设备聚合组，并重新关联成员端口的 bond_group_id
+func (r *Repository) UpsertDeviceBonds(deviceID int64, bonds []model.DeviceBondGroup) error {
+	tx, err := r.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	now := time.Now()
+	type upsertedBond struct {
+		id      int64
+		members []string
+	}
+	keepNames := make([]string, 0, len(bonds))
+	upserted := make([]upsertedBond, 0, len(bonds))
+
+	for _, b := range bonds {
+		name := strings.TrimSpace(b.Name)
+		if name == "" {
+			continue
+		}
+		kind := strings.TrimSpace(b.Kind)
+		if kind == "" {
+			kind = "bond"
+		}
+		linkStatus := strings.TrimSpace(b.LinkStatus)
+		if linkStatus == "" {
+			linkStatus = "unknown"
+		}
+		ipJSON := marshalPortIPs(b.IPAddresses)
+		membersJSON := marshalStringSlice(b.Members)
+
+		if _, err := tx.Exec(`
+			INSERT INTO device_bond_groups (
+				device_id, name, kind, mode, mlag_id, link_status, speed_mbps,
+				ip_addrs_json, members_json, active_slave, source, note, created_at, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(device_id, name) DO UPDATE SET
+				kind = excluded.kind,
+				mode = excluded.mode,
+				mlag_id = excluded.mlag_id,
+				link_status = excluded.link_status,
+				speed_mbps = excluded.speed_mbps,
+				ip_addrs_json = excluded.ip_addrs_json,
+				members_json = excluded.members_json,
+				active_slave = excluded.active_slave,
+				source = excluded.source,
+				note = excluded.note,
+				updated_at = excluded.updated_at`,
+			deviceID, name, kind, strings.TrimSpace(b.Mode), strings.TrimSpace(b.MlagID), linkStatus, b.SpeedMbps,
+			ipJSON, membersJSON, strings.TrimSpace(b.ActiveSlave), strings.TrimSpace(b.Source), strings.TrimSpace(b.Note), now, now); err != nil {
+			return err
+		}
+
+		var bgID int64
+		if err := tx.QueryRow(`SELECT id FROM device_bond_groups WHERE device_id = ? AND name = ?`, deviceID, name).Scan(&bgID); err != nil {
+			return err
+		}
+		keepNames = append(keepNames, name)
+		upserted = append(upserted, upsertedBond{id: bgID, members: b.Members})
+	}
+
+	if len(keepNames) == 0 {
+		if _, err := tx.Exec(`DELETE FROM device_bond_groups WHERE device_id = ?`, deviceID); err != nil {
+			return err
+		}
+	} else {
+		placeholders := make([]string, len(keepNames))
+		args := make([]any, 0, len(keepNames)+1)
+		args = append(args, deviceID)
+		for i, n := range keepNames {
+			placeholders[i] = "?"
+			args = append(args, n)
+		}
+		if _, err := tx.Exec(`DELETE FROM device_bond_groups WHERE device_id = ? AND name NOT IN (`+strings.Join(placeholders, ",")+`)`, args...); err != nil {
+			return err
+		}
+	}
+
+	if _, err := tx.Exec(`UPDATE device_ports SET bond_group_id = NULL WHERE device_id = ?`, deviceID); err != nil {
+		return err
+	}
+
+	for _, ub := range upserted {
+		for _, member := range ub.members {
+			m := strings.TrimSpace(member)
+			if m == "" {
+				continue
+			}
+			if _, err := tx.Exec(`UPDATE device_ports SET bond_group_id = ? WHERE device_id = ? AND LOWER(name) = LOWER(?)`, ub.id, deviceID, m); err != nil {
+				return err
+			}
+		}
+	}
+
+	return tx.Commit()
 }
 
 // CreatePort 新增单个端口
@@ -351,13 +579,15 @@ func (r *Repository) ListPortTemplates() ([]model.PortTemplate, error) {
 	return out, rows.Err()
 }
 
-// PortSummaries 每台设备的端口总数与已占用数
+// PortSummaries 每台在架设备的端口总数与已占用数
 func (r *Repository) PortSummaries() (map[int64]model.PortSummary, error) {
 	rows, err := r.db.Query(`
 		SELECT p.device_id, COUNT(*) AS total,
 		       SUM(CASE WHEN l.id IS NOT NULL THEN 1 ELSE 0 END) AS used
 		FROM device_ports p
+		JOIN devices d ON d.id = p.device_id
 		LEFT JOIN port_links l ON l.status <> 'fault' AND (l.a_port_id = p.id OR l.b_port_id = p.id)
+		WHERE COALESCE(NULLIF(d.mount_status, ''), 'mounted') = 'mounted'
 		GROUP BY p.device_id`)
 	if err != nil {
 		return nil, err
@@ -387,37 +617,41 @@ type LinkRow struct {
 	VLAN         string   `json:"vlan"`
 	Note         string   `json:"note"`
 
-	APortID     int64  `json:"a_port_id"`
-	APortName   string `json:"a_port_name"`
-	APortKind   string `json:"a_port_kind"`
-	APortSpeed  int    `json:"a_port_speed_mbps"`
-	ADeviceID   int64  `json:"a_device_id"`
-	ADeviceName string `json:"a_device_name"`
-	ARackCode   string `json:"a_rack_code"`
-	ARackName   string `json:"a_rack_name"`
-	ARackID     int64  `json:"a_rack_id"`
-	ARowID      int64  `json:"a_row_id"`
+	APortID     int64                 `json:"a_port_id"`
+	APortName   string                `json:"a_port_name"`
+	APortKind   string                `json:"a_port_kind"`
+	APortSpeed  int                   `json:"a_port_speed_mbps"`
+	APortIPs    []model.PortIPAddress `json:"a_port_ips,omitempty"`
+	ABondGroup  *model.PortBondBrief  `json:"a_bond_group,omitempty"`
+	ADeviceID   int64                 `json:"a_device_id"`
+	ADeviceName string                `json:"a_device_name"`
+	ARackCode   string                `json:"a_rack_code"`
+	ARackName   string                `json:"a_rack_name"`
+	ARackID     int64                 `json:"a_rack_id"`
+	ARowID      int64                 `json:"a_row_id"`
 	// 3D 跳线渲染所需的几何信息
 	AStartU    int `json:"a_start_u"`
 	AUHeight   int `json:"a_u_height"`
 	ASeq       int `json:"a_port_seq"`
 	APortCount int `json:"a_port_count"`
 
-	BPortID     *int64 `json:"b_port_id,omitempty"`
-	BPortName   string `json:"b_port_name"`
-	BPortKind   string `json:"b_port_kind"`
-	BPortSpeed  int    `json:"b_port_speed_mbps"`
-	BDeviceID   *int64 `json:"b_device_id,omitempty"`
-	BDeviceName string `json:"b_device_name"`
-	BRackCode   string `json:"b_rack_code"`
-	BRackName   string `json:"b_rack_name"`
-	BRackID     *int64 `json:"b_rack_id,omitempty"`
-	BStartU     int    `json:"b_start_u"`
-	BUHeight    int    `json:"b_u_height"`
-	BSeq        int    `json:"b_port_seq"`
-	BPortCount  int       `json:"b_port_count"`
-	BExternal   string    `json:"b_external"`
-	CreatedAt   time.Time `json:"created_at"`
+	BPortID     *int64                `json:"b_port_id,omitempty"`
+	BPortName   string                `json:"b_port_name"`
+	BPortKind   string                `json:"b_port_kind"`
+	BPortSpeed  int                   `json:"b_port_speed_mbps"`
+	BPortIPs    []model.PortIPAddress `json:"b_port_ips,omitempty"`
+	BBondGroup  *model.PortBondBrief  `json:"b_bond_group,omitempty"`
+	BDeviceID   *int64                `json:"b_device_id,omitempty"`
+	BDeviceName string                `json:"b_device_name"`
+	BRackCode   string                `json:"b_rack_code"`
+	BRackName   string                `json:"b_rack_name"`
+	BRackID     *int64                `json:"b_rack_id,omitempty"`
+	BStartU     int                   `json:"b_start_u"`
+	BUHeight    int                   `json:"b_u_height"`
+	BSeq        int                   `json:"b_port_seq"`
+	BPortCount  int                   `json:"b_port_count"`
+	BExternal   string                `json:"b_external"`
+	CreatedAt   time.Time             `json:"created_at"`
 }
 
 type LinkFilter struct {
@@ -430,20 +664,29 @@ type LinkFilter struct {
 
 func (r *Repository) ListLinks(f LinkFilter) ([]LinkRow, error) {
 	q := `SELECT l.id, l.status, l.cable_kind, l.cable_label, l.length_m, COALESCE(l.network_plane, ''), COALESCE(l.vlan, ''), l.note,
-		       pa.id, pa.name, pa.kind, pa.speed_mbps, da.id, da.name, ra.code, ra.name, ra.id, ra.row_id,
+		       pa.id, pa.name, pa.kind, pa.speed_mbps, COALESCE(pa.ip_addrs_json, ''),
+		       ba.id, ba.name, ba.kind, ba.mode, COALESCE(ba.mlag_id, ''), ba.link_status, ba.speed_mbps,
+		       da.id, da.name, ra.code, ra.name, ra.id, ra.row_id,
 		       da.start_u, da.u_height, pa.seq, (SELECT COUNT(*) FROM device_ports x WHERE x.device_id = da.id),
-		       pb.id, pb.name, pb.kind, pb.speed_mbps, db.id, db.name, rb.code, rb.name, rb.id, l.b_external,
+		       pb.id, pb.name, pb.kind, pb.speed_mbps, COALESCE(pb.ip_addrs_json, ''),
+		       bb.id, bb.name, bb.kind, bb.mode, COALESCE(bb.mlag_id, ''), bb.link_status, bb.speed_mbps,
+		       db.id, db.name, rb.code, rb.name, rb.id, l.b_external,
 		       COALESCE(db.start_u, 0), COALESCE(db.u_height, 0), COALESCE(pb.seq, 0),
 		       COALESCE((SELECT COUNT(*) FROM device_ports y WHERE y.device_id = db.id), 0),
 		       l.created_at
 		FROM port_links l
 		JOIN device_ports pa ON pa.id = l.a_port_id
+		LEFT JOIN device_bond_groups ba ON ba.id = pa.bond_group_id
 		JOIN devices da ON da.id = pa.device_id
 		JOIN racks ra ON ra.id = da.rack_id
 		LEFT JOIN device_ports pb ON pb.id = l.b_port_id
+		LEFT JOIN device_bond_groups bb ON bb.id = pb.bond_group_id
 		LEFT JOIN devices db ON db.id = pb.device_id
 		LEFT JOIN racks rb ON rb.id = db.rack_id`
-	var conds []string
+	conds := []string{
+		`COALESCE(NULLIF(da.mount_status, ''), 'mounted') = 'mounted'`,
+		`(db.id IS NULL OR COALESCE(NULLIF(db.mount_status, ''), 'mounted') = 'mounted')`,
+	}
 	var args []any
 	if f.RowID > 0 {
 		conds = append(conds, `(ra.row_id = ? OR rb.row_id = ?)`)
@@ -464,9 +707,7 @@ func (r *Repository) ListLinks(f LinkFilter) ([]LinkRow, error) {
 		conds = append(conds, `l.status = ?`)
 		args = append(args, f.Status)
 	}
-	if len(conds) > 0 {
-		q += ` WHERE ` + strings.Join(conds, " AND ")
-	}
+	q += ` WHERE ` + strings.Join(conds, " AND ")
 	q += ` ORDER BY l.id DESC`
 
 	rows, err := r.db.Query(q, args...)
@@ -478,18 +719,28 @@ func (r *Repository) ListLinks(f LinkFilter) ([]LinkRow, error) {
 	for rows.Next() {
 		var l LinkRow
 		var lengthM sql.NullFloat64
+		var aIPJSON, bIPJSON string
+		var baID, baSpeed, bbID, bbSpeed sql.NullInt64
+		var baName, baKind, baMode, baMlagID, baLinkStatus sql.NullString
+		var bbName, bbKind, bbMode, bbMlagID, bbLinkStatus sql.NullString
 		var bPortID, bDevID, bRackID sql.NullInt64
 		var bPortName, bPortKind, bDevName, bRackCode, bRackName, bExternal sql.NullString
 		var bSpeed sql.NullInt64
 		if err := rows.Scan(&l.ID, &l.Status, &l.CableKind, &l.CableLabel, &lengthM, &l.NetworkPlane, &l.VLAN, &l.Note,
-			&l.APortID, &l.APortName, &l.APortKind, &l.APortSpeed, &l.ADeviceID, &l.ADeviceName,
+			&l.APortID, &l.APortName, &l.APortKind, &l.APortSpeed, &aIPJSON,
+			&baID, &baName, &baKind, &baMode, &baMlagID, &baLinkStatus, &baSpeed,
+			&l.ADeviceID, &l.ADeviceName,
 			&l.ARackCode, &l.ARackName, &l.ARackID, &l.ARowID,
 			&l.AStartU, &l.AUHeight, &l.ASeq, &l.APortCount,
-			&bPortID, &bPortName, &bPortKind, &bSpeed, &bDevID, &bDevName, &bRackCode, &bRackName, &bRackID, &bExternal,
+			&bPortID, &bPortName, &bPortKind, &bSpeed, &bIPJSON,
+			&bbID, &bbName, &bbKind, &bbMode, &bbMlagID, &bbLinkStatus, &bbSpeed,
+			&bDevID, &bDevName, &bRackCode, &bRackName, &bRackID, &bExternal,
 			&l.BStartU, &l.BUHeight, &l.BSeq, &l.BPortCount, &l.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
+		l.APortIPs = parsePortIPs(aIPJSON)
+		l.ABondGroup = buildPortBondBrief(baID, baName, baKind, baMode, baMlagID, baLinkStatus, baSpeed)
 		if lengthM.Valid {
 			m := lengthM.Float64
 			l.LengthM = &m
@@ -500,6 +751,8 @@ func (r *Repository) ListLinks(f LinkFilter) ([]LinkRow, error) {
 			l.BPortName = bPortName.String
 			l.BPortKind = bPortKind.String
 			l.BPortSpeed = int(bSpeed.Int64)
+			l.BPortIPs = parsePortIPs(bIPJSON)
+			l.BBondGroup = buildPortBondBrief(bbID, bbName, bbKind, bbMode, bbMlagID, bbLinkStatus, bbSpeed)
 		}
 		if bDevID.Valid {
 			id := bDevID.Int64
@@ -653,7 +906,7 @@ func (r *Repository) GetLink(id int64) (*model.PortLink, error) {
 	return l, nil
 }
 
-// UpsertCollectedPorts 用采集结果补齐/更新端口（不清除手工端口，不删除已消失端口）
+// UpsertCollectedPorts 用采集结果补齐/更新端口（保留手工非空 MAC，支持 IP 刷新）
 func (r *Repository) UpsertCollectedPorts(deviceID int64, ports []model.DevicePort) (int, error) {
 	if len(ports) == 0 {
 		return 0, nil
@@ -666,19 +919,29 @@ func (r *Repository) UpsertCollectedPorts(deviceID int64, ports []model.DevicePo
 	defer tx.Rollback()
 	n := 0
 	for _, p := range ports {
+		ipJSON := marshalPortIPs(p.IPAddresses)
 		_, err := tx.Exec(`INSERT INTO device_ports
-			(device_id, name, kind, speed_mbps, media, seq, source, mac, adapter, link_status, note, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)
+			(device_id, name, kind, speed_mbps, media, seq, source, mac, adapter, link_status, note, ip_addrs_json, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)
 			ON CONFLICT(device_id, name) DO UPDATE SET
 				kind = excluded.kind,
 				speed_mbps = excluded.speed_mbps,
 				media = excluded.media,
 				seq = CASE WHEN device_ports.seq = 0 THEN excluded.seq ELSE device_ports.seq END,
-				mac = CASE WHEN excluded.mac <> '' THEN excluded.mac ELSE device_ports.mac END,
+				mac = CASE
+					WHEN device_ports.source = 'manual' AND device_ports.mac <> '' THEN device_ports.mac
+					WHEN excluded.mac <> '' THEN excluded.mac
+					ELSE device_ports.mac
+				END,
 				adapter = CASE WHEN excluded.adapter <> '' THEN excluded.adapter ELSE device_ports.adapter END,
 				link_status = excluded.link_status,
+				ip_addrs_json = CASE
+					WHEN excluded.source IN ('ssh', 'telnet') THEN excluded.ip_addrs_json
+					WHEN excluded.ip_addrs_json <> '' THEN excluded.ip_addrs_json
+					ELSE device_ports.ip_addrs_json
+				END,
 				updated_at = excluded.updated_at`,
-			deviceID, p.Name, p.Kind, p.SpeedMbps, p.Media, p.Seq, p.Source, p.Mac, p.Adapter, p.LinkStatus, now, now)
+			deviceID, p.Name, p.Kind, p.SpeedMbps, p.Media, p.Seq, p.Source, p.Mac, p.Adapter, p.LinkStatus, ipJSON, now, now)
 		if err != nil {
 			return n, err
 		}
@@ -686,15 +949,18 @@ func (r *Repository) UpsertCollectedPorts(deviceID int64, ports []model.DevicePo
 	}
 	// 清掉本次采集未返回、且未连线的旧采集端口（硬件换卡/改名后不残留）
 	if len(ports) > 0 {
-		names := make([]string, 0, len(ports))
-		for _, p := range ports {
-			names = append(names, "'"+strings.ReplaceAll(p.Name, "'", "")+"'")
+		placeholders := make([]string, len(ports))
+		args := make([]any, 0, len(ports)+1)
+		args = append(args, deviceID)
+		for i, p := range ports {
+			placeholders[i] = "?"
+			args = append(args, p.Name)
 		}
 		if _, err := tx.Exec(`DELETE FROM device_ports
 			WHERE device_id = ? AND source IN ('ssh','redfish','telnet')
-			  AND name NOT IN (`+strings.Join(names, ",")+`)
+			  AND name NOT IN (`+strings.Join(placeholders, ",")+`)
 			  AND id NOT IN (SELECT a_port_id FROM port_links UNION SELECT b_port_id FROM port_links WHERE b_port_id IS NOT NULL)`,
-			deviceID); err != nil {
+			args...); err != nil {
 			return n, err
 		}
 	}
@@ -844,7 +1110,7 @@ type PortGeomRow struct {
 	LinkStatus       string `json:"link_status"`
 }
 
-// ListAllPorts 返回全部端口及其所属设备/机柜几何信息（3D 视图按网卡建模端口用）
+// ListAllPorts 返回全部在架设备端口及其所属设备/机柜几何信息（3D 视图按网卡建模端口用）
 func (r *Repository) ListAllPorts() ([]PortGeomRow, error) {
 	rows, err := r.db.Query(`
 		SELECT p.id, p.device_id, d.name, COALESCE(d.type, 'other'), COALESCE(d.sub_brand, 'other'), COALESCE(d.vendor, ''), COALESCE(d.rear_layout, ''),
@@ -854,6 +1120,7 @@ func (r *Repository) ListAllPorts() ([]PortGeomRow, error) {
 		FROM device_ports p
 		JOIN devices d ON d.id = p.device_id
 		JOIN racks r ON r.id = d.rack_id
+		WHERE COALESCE(NULLIF(d.mount_status, ''), 'mounted') = 'mounted'
 		ORDER BY p.device_id, p.seq, p.id`)
 	if err != nil {
 		return nil, err
@@ -1023,18 +1290,25 @@ type PortReadinessSummary struct {
 
 // BackfillDeviceBMCMAC 仅更新/补齐服务器带外 BMC 端口的 MAC 与状态，不影响其他网口及手工 3D 槽位
 func (r *Repository) BackfillDeviceBMCMAC(deviceID int64, mac string, speedMbps int, linkStatus string) (bool, error) {
+	return r.BackfillDeviceBMCPort(deviceID, mac, speedMbps, linkStatus, nil)
+}
+
+// BackfillDeviceBMCPort 更新/补齐服务器带外 BMC 端口的 MAC、状态与 IP 列表（保留手工非空 MAC）
+func (r *Repository) BackfillDeviceBMCPort(deviceID int64, mac string, speedMbps int, linkStatus string, ips []model.PortIPAddress) (bool, error) {
 	mac = strings.TrimSpace(mac)
-	if mac == "" {
+	ipJSON := marshalPortIPs(ips)
+	if mac == "" && ipJSON == "" {
 		return false, nil
 	}
+
 	var portID int64
-	var curMac, curSource, curStatus string
+	var curMac, curSource, curStatus, curIPJSON string
 	var curSpeed int
 	err := r.db.QueryRow(`
-		SELECT id, COALESCE(mac, ''), COALESCE(source, ''), speed_mbps, COALESCE(link_status, 'unknown')
+		SELECT id, COALESCE(mac, ''), COALESCE(source, ''), speed_mbps, COALESCE(link_status, 'unknown'), COALESCE(ip_addrs_json, '')
 		FROM device_ports
 		WHERE device_id = ? AND (slot = 'BMC' OR LOWER(name) = 'bmc')
-		ORDER BY id ASC LIMIT 1`, deviceID).Scan(&portID, &curMac, &curSource, &curSpeed, &curStatus)
+		ORDER BY id ASC LIMIT 1`, deviceID).Scan(&portID, &curMac, &curSource, &curSpeed, &curStatus, &curIPJSON)
 
 	now := time.Now()
 	if err == sql.ErrNoRows {
@@ -1047,9 +1321,9 @@ func (r *Repository) BackfillDeviceBMCMAC(deviceID int64, mac string, speedMbps 
 			ls = "up"
 		}
 		_, insErr := r.db.Exec(`
-			INSERT INTO device_ports (device_id, name, kind, speed_mbps, media, seq, source, mac, adapter, slot, link_status, note, created_at, updated_at)
-			VALUES (?, 'BMC', 'rj45', ?, 'copper', 0, 'redfish', ?, 'BMC', 'BMC', ?, '带外管理网口', ?, ?)`,
-			deviceID, sp, mac, ls, now, now)
+			INSERT INTO device_ports (device_id, name, kind, speed_mbps, media, seq, source, mac, adapter, slot, link_status, note, ip_addrs_json, created_at, updated_at)
+			VALUES (?, 'BMC', 'rj45', ?, 'copper', 0, 'redfish', ?, 'BMC', 'BMC', ?, '带外管理网口', ?, ?, ?)`,
+			deviceID, sp, mac, ls, ipJSON, now, now)
 		return insErr == nil, insErr
 	}
 	if err != nil {
@@ -1057,39 +1331,44 @@ func (r *Repository) BackfillDeviceBMCMAC(deviceID int64, mac string, speedMbps 
 	}
 
 	// 手工维护过的非空 MAC 不强行覆盖；模板占位或历史 Redfish 采集口允许刷新
-	if strings.TrimSpace(curMac) != "" && curSource == "manual" {
-		return false, nil
-	}
+	manualMACLocked := strings.TrimSpace(curMac) != "" && curSource == "manual"
 
 	newMac := curMac
-	if strings.TrimSpace(curMac) == "" || !strings.EqualFold(strings.TrimSpace(curMac), mac) {
-		newMac = mac
-	}
 	newSpeed := curSpeed
-	if speedMbps > 0 && curSpeed <= 0 {
-		newSpeed = speedMbps
-	}
 	newStatus := curStatus
-	if linkStatus != "" && linkStatus != "unknown" {
-		newStatus = linkStatus
-	}
 	newSource := curSource
-	if curSource == "" || curSource == "template" {
-		newSource = "redfish"
+	if !manualMACLocked {
+		if mac != "" && (strings.TrimSpace(curMac) == "" || !strings.EqualFold(strings.TrimSpace(curMac), mac)) {
+			newMac = mac
+		}
+		if speedMbps > 0 && curSpeed <= 0 {
+			newSpeed = speedMbps
+		}
+		if linkStatus != "" && linkStatus != "unknown" {
+			newStatus = linkStatus
+		}
+		if mac != "" && (curSource == "" || curSource == "template") {
+			newSource = "redfish"
+		}
 	}
 
-	if newMac == curMac && newSpeed == curSpeed && newStatus == curStatus && newSource == curSource {
+	newIPJSON := curIPJSON
+	if ipJSON != "" {
+		newIPJSON = ipJSON
+	}
+
+	if newMac == curMac && newSpeed == curSpeed && newStatus == curStatus && newSource == curSource && newIPJSON == curIPJSON {
 		return false, nil
 	}
 	_, upErr := r.db.Exec(`
 		UPDATE device_ports
-		SET mac = ?, speed_mbps = ?, link_status = ?, source = ?, updated_at = ?
+		SET mac = ?, speed_mbps = ?, link_status = ?, source = ?, ip_addrs_json = ?, updated_at = ?
 		WHERE id = ?`,
-		newMac, newSpeed, newStatus, newSource, now, portID)
+		newMac, newSpeed, newStatus, newSource, newIPJSON, now, portID)
 	return upErr == nil, upErr
 }
 
-// GetPortReadinessSummary 统计主机（服务器/存储）业务网口及 BMC 端口 MAC 补全情况
+// GetPortReadinessSummary 统计在架主机（服务器/存储）业务网口及 BMC 端口 MAC 补全情况
 func (r *Repository) GetPortReadinessSummary() (*PortReadinessSummary, error) {
 	rows, err := r.db.Query(`
 		SELECT d.id, d.type, COALESCE(d.mgmt_ip, ''), COALESCE(d.sp_b_ip, ''), COALESCE(d.bmc_ip, ''), COALESCE(d.notes, ''),
@@ -1098,7 +1377,7 @@ func (r *Repository) GetPortReadinessSummary() (*PortReadinessSummary, error) {
 		                 AND TRIM(COALESCE(p.mac, '')) <> '' THEN 1 ELSE 0 END) as nic_mac_cnt
 		FROM devices d
 		LEFT JOIN device_ports p ON p.device_id = d.id
-		WHERE d.type IN ('server', 'storage')
+		WHERE d.type IN ('server', 'storage') AND COALESCE(NULLIF(d.mount_status, ''), 'mounted') = 'mounted'
 		GROUP BY d.id
 		ORDER BY d.id ASC`)
 	if err != nil {

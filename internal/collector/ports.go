@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,98 +16,24 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// sshPorts 通过 OS 视图读取网口清单（只读命令），作为 Redfish 不可用时的回退
-func readSSHPorts(client *ssh.Client) []model.DevicePort {
+// readSSHPortsAndBonds 在单次 SSH 会话中采集物理网口、Bond 聚合组、IPv4 地址与 VLAN/Bridge/OVS 映射
+func readSSHPortsAndBonds(client *ssh.Client) ([]model.DevicePort, []model.DeviceBondGroup) {
 	session, err := client.NewSession()
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	defer session.Close()
 
-	// 只取物理网口：/sys/class/net/<if>/device 存在才是真实 NIC，可过滤 bond/bridge/docker/veth/overlay 等逻辑口
-	cmd := `for d in /sys/class/net/*; do n=${d##*/}; [ "$n" = "lo" ] && continue; [ -e "$d/device" ] || continue; ` +
-		`mac=$(cat $d/address 2>/dev/null); st=$(cat $d/operstate 2>/dev/null); ` +
-		`sp=$(cat $d/speed 2>/dev/null); dv=$(basename $(readlink -f $d/device/driver 2>/dev/null) 2>/dev/null); ` +
-		`echo "$n|$mac|$st|$sp|$dv"; done`
-	out, err := session.Output(cmd)
+	out, err := session.Output(linuxNetworkSnapshotCmd)
 	if err != nil && len(out) == 0 {
-		return nil
+		return nil, nil
 	}
+	return parseLinuxNetworkSnapshot(string(out))
+}
 
-	ports := []model.DevicePort{}
-	for _, line := range strings.Split(string(out), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		f := strings.Split(line, "|")
-		if len(f) < 5 {
-			continue
-		}
-		name := f[0]
-		mac := f[1]
-		oper := f[2]
-		speedMbps, _ := strconv.Atoi(strings.TrimSpace(f[3]))
-		if speedMbps < 0 {
-			speedMbps = 0
-		}
-		driver := strings.ToLower(strings.TrimSpace(f[4]))
-
-		kind := model.PortKindRJ45
-		media := model.PortMediaCopper
-		switch {
-		case speedMbps >= 40000:
-			kind = model.PortKindQSFP
-			media = model.PortMediaFiber
-		case speedMbps >= 25000:
-			kind = model.PortKindSFP28
-			media = model.PortMediaFiber
-		case speedMbps >= 10000:
-			kind = model.PortKindSFPPlus
-			media = model.PortMediaFiber
-		}
-		// 网卡驱动可进一步判断光口
-		if strings.Contains(driver, "ixgbe") || strings.Contains(driver, "ixgb") ||
-			strings.Contains(driver, "mlx") || strings.Contains(driver, "bnxt") ||
-			strings.Contains(driver, "cxgb") || strings.Contains(driver, "ice") {
-			if speedMbps >= 10000 {
-				media = model.PortMediaFiber
-			}
-		}
-
-		linkStatus := "unknown"
-		switch oper {
-		case "up":
-			linkStatus = "up"
-		case "down":
-			linkStatus = "down"
-		}
-
-		// 没有 /sys/class/net/<if>/device/driver 的都不是物理网卡（bond/bridge/docker/veth/overlay 等），跳过
-		if driver == "" {
-			continue
-		}
-		// 跳过 VLAN/子接口（名字带点）
-		if strings.Contains(name, ".") {
-			continue
-		}
-		adapter := driver
-
-		ports = append(ports, model.DevicePort{
-			Name:       name,
-			Kind:       kind,
-			SpeedMbps:  speedMbps,
-			Media:      media,
-			Source:     "ssh",
-			Mac:        mac,
-			Adapter:    adapter,
-			LinkStatus: linkStatus,
-		})
-	}
-	sort.Slice(ports, func(i, j int) bool { return ports[i].Name < ports[j].Name })
-	for i := range ports {
-		ports[i].Seq = i + 1
-	}
+// readSSHPorts 通过 OS 视图读取网口清单（只读命令），作为 Redfish 不可用时的回退
+func readSSHPorts(client *ssh.Client) []model.DevicePort {
+	ports, _ := readSSHPortsAndBonds(client)
 	return ports
 }
 
@@ -556,12 +481,13 @@ func redfishPorts(dev *model.Device, cred *model.DeviceCredential, password stri
 }
 
 type bmcPortInfo struct {
-	Mac        string
-	SpeedMbps  int
-	LinkStatus string
+	Mac         string
+	SpeedMbps   int
+	LinkStatus  string
+	IPAddresses []model.PortIPAddress
 }
 
-// readRedfishBMCMAC 通过 Redfish Managers EthernetInterfaces 读取服务器带外 BMC 口 MAC
+// readRedfishBMCMAC 通过 Redfish Managers EthernetInterfaces 读取服务器带外 BMC 口 MAC 与 IPv4
 func readRedfishBMCMAC(client *http.Client, baseURL, bmcIP, user, password string) bmcPortInfo {
 	var ifaceCollections []string
 	if body, ok := redfishGET(client, baseURL+"/Managers", user, password); ok {
@@ -592,6 +518,29 @@ func readRedfishBMCMAC(client *http.Client, baseURL, bmcIP, user, password strin
 		ifaceCollections = []string{baseURL + "/Managers/1/EthernetInterfaces"}
 	}
 
+	type redfishIPv4Entry struct {
+		Address    string `json:"Address"`
+		SubnetMask string `json:"SubnetMask"`
+	}
+	extractBMCIPs := func(entries []redfishIPv4Entry) []model.PortIPAddress {
+		var out []model.PortIPAddress
+		for _, item := range entries {
+			ip, pref, ok := parseIPv4WithPrefix(item.Address)
+			if !ok {
+				continue
+			}
+			if pref == 0 {
+				pref = subnetMaskToPrefix(item.SubnetMask)
+			}
+			out = append(out, model.PortIPAddress{
+				IP:     ip,
+				Prefix: pref,
+				Source: "bmc",
+			})
+		}
+		return dedupSortPortIPs(out)
+	}
+
 	var fallback bmcPortInfo
 	cleanBmcIP := strings.TrimSpace(bmcIP)
 	for _, collURL := range ifaceCollections {
@@ -613,13 +562,12 @@ func readRedfishBMCMAC(client *http.Client, baseURL, bmcIP, user, password strin
 				continue
 			}
 			var eth struct {
-				MACAddress          string `json:"MACAddress"`
-				PermanentMACAddress string `json:"PermanentMACAddress"`
-				SpeedMbps           int    `json:"SpeedMbps"`
-				LinkStatus          string `json:"LinkStatus"`
-				IPv4Addresses       []struct {
-					Address string `json:"Address"`
-				} `json:"IPv4Addresses"`
+				MACAddress          string             `json:"MACAddress"`
+				PermanentMACAddress string             `json:"PermanentMACAddress"`
+				SpeedMbps           int                `json:"SpeedMbps"`
+				LinkStatus          string             `json:"LinkStatus"`
+				IPv4Addresses       []redfishIPv4Entry `json:"IPv4Addresses"`
+				IPv4StaticAddresses []redfishIPv4Entry `json:"IPv4StaticAddresses"`
 			}
 			if err := json.Unmarshal(pBody, &eth); err != nil {
 				continue
@@ -628,7 +576,14 @@ func readRedfishBMCMAC(client *http.Client, baseURL, bmcIP, user, password strin
 			if mac == "" {
 				mac = NormalizeMAC(eth.PermanentMACAddress)
 			}
-			if mac == "" || mac == "00:00:00:00:00:00" {
+			if mac == "00:00:00:00:00:00" {
+				mac = ""
+			}
+			ips := extractBMCIPs(eth.IPv4Addresses)
+			if len(ips) == 0 {
+				ips = extractBMCIPs(eth.IPv4StaticAddresses)
+			}
+			if mac == "" && len(ips) == 0 {
 				continue
 			}
 			ls := "unknown"
@@ -638,13 +593,20 @@ func readRedfishBMCMAC(client *http.Client, baseURL, bmcIP, user, password strin
 			case "down", "linkdown":
 				ls = "down"
 			}
-			info := bmcPortInfo{Mac: mac, SpeedMbps: eth.SpeedMbps, LinkStatus: ls}
-			for _, ip := range eth.IPv4Addresses {
-				if cleanBmcIP != "" && strings.TrimSpace(ip.Address) == cleanBmcIP {
-					return info
+			info := bmcPortInfo{Mac: mac, SpeedMbps: eth.SpeedMbps, LinkStatus: ls, IPAddresses: ips}
+			matchedIP := false
+			if cleanBmcIP != "" {
+				for _, ip := range ips {
+					if ip.IP == cleanBmcIP {
+						matchedIP = true
+						break
+					}
 				}
 			}
-			if fallback.Mac == "" {
+			if matchedIP {
+				return info
+			}
+			if fallback.Mac == "" && (info.Mac != "" || len(fallback.IPAddresses) == 0) {
 				fallback = info
 			}
 		}
@@ -670,8 +632,14 @@ type SyncDevicePortsResult struct {
 // mergeDualSPPorts 合并 SAN SP-A 与 SP-B 两个控制器采集到的网口：
 // SP-A 保留原名；SP-B 中与 SP-A 重复 MAC 的口跳过，本地同名口（eth_1_* -> eth_2_*，其余加 sp2_ 前缀）区分两组，避免唯一索引冲突覆盖。
 func mergeDualSPPorts(portsA, portsB []model.DevicePort) []model.DevicePort {
-	if len(portsB) == 0 {
-		return portsA
+	merged, _ := mergeDualSPPortsAndBonds(portsA, portsB, nil, nil)
+	return merged
+}
+
+// mergeDualSPPortsAndBonds 合并 SAN SP-A 与 SP-B 的物理网口与 Bond 聚合组，保证 SP-B 端口改名后 Bond 名称与成员一致。
+func mergeDualSPPortsAndBonds(portsA, portsB []model.DevicePort, bondsA, bondsB []model.DeviceBondGroup) ([]model.DevicePort, []model.DeviceBondGroup) {
+	if len(portsB) == 0 && len(bondsB) == 0 {
+		return portsA, bondsA
 	}
 	merged := make([]model.DevicePort, 0, len(portsA)+len(portsB))
 	usedNames := make(map[string]bool, len(portsA)+len(portsB))
@@ -694,7 +662,10 @@ func mergeDualSPPorts(portsA, portsB []model.DevicePort) []model.DevicePort {
 		}
 	}
 
+	spBPortMap := make(map[string]string, len(portsB))
+	spBStartIdx := len(merged)
 	for _, p := range portsB {
+		origName := p.Name
 		mac := strings.ToLower(strings.TrimSpace(p.Mac))
 		if mac != "" && mac != "00:00:00:00:00:00" && seenMACs[mac] {
 			continue
@@ -713,18 +684,98 @@ func mergeDualSPPorts(portsA, portsB []model.DevicePort) []model.DevicePort {
 		if mac != "" && mac != "00:00:00:00:00:00" {
 			seenMACs[mac] = true
 		}
+		spBPortMap[origName] = p.Name
 		merged = append(merged, p)
 	}
 	for i := range merged {
 		merged[i].Seq = i + 1
 	}
-	return merged
+
+	mergedBonds := make([]model.DeviceBondGroup, 0, len(bondsA)+len(bondsB))
+	usedBondNames := make(map[string]bool, len(bondsA)+len(bondsB))
+	for _, b := range bondsA {
+		mergedBonds = append(mergedBonds, b)
+		usedBondNames[b.Name] = true
+	}
+
+	spBBondNameMap := make(map[string]string, len(bondsB))
+	for _, b := range bondsB {
+		origBondName := b.Name
+		if usedBondNames[b.Name] || !strings.HasPrefix(strings.ToLower(b.Name), "sp2_") {
+			if !strings.HasPrefix(strings.ToLower(b.Name), "sp2_") {
+				b.Name = "sp2_" + b.Name
+			}
+			base := b.Name
+			for suffix := 2; usedBondNames[b.Name]; suffix++ {
+				b.Name = fmt.Sprintf("%s_%d", base, suffix)
+			}
+		}
+		usedBondNames[b.Name] = true
+		spBBondNameMap[origBondName] = b.Name
+
+		if len(b.Members) > 0 {
+			remapped := make([]string, 0, len(b.Members))
+			for _, m := range b.Members {
+				if mapped, ok := spBPortMap[m]; ok {
+					remapped = append(remapped, mapped)
+				} else {
+					remapped = append(remapped, m)
+				}
+			}
+			b.Members = remapped
+		}
+		if b.ActiveSlave != "" {
+			if mapped, ok := spBPortMap[b.ActiveSlave]; ok {
+				b.ActiveSlave = mapped
+			}
+		}
+		if len(b.IPAddresses) > 0 && b.Name != origBondName {
+			ips := make([]model.PortIPAddress, len(b.IPAddresses))
+			for i, ip := range b.IPAddresses {
+				if ip.Via == origBondName {
+					ip.Via = b.Name
+				}
+				ips[i] = ip
+			}
+			b.IPAddresses = dedupSortPortIPs(ips)
+		}
+		mergedBonds = append(mergedBonds, b)
+	}
+
+	if len(spBBondNameMap) > 0 {
+		for i := spBStartIdx; i < len(merged); i++ {
+			if len(merged[i].IPAddresses) == 0 {
+				continue
+			}
+			changed := false
+			ips := make([]model.PortIPAddress, len(merged[i].IPAddresses))
+			for j, ip := range merged[i].IPAddresses {
+				if newVia, ok := spBBondNameMap[ip.Via]; ok && newVia != ip.Via {
+					ip.Via = newVia
+					changed = true
+				}
+				ips[j] = ip
+			}
+			if changed {
+				merged[i].IPAddresses = dedupSortPortIPs(ips)
+			}
+		}
+	}
+
+	return merged, mergedBonds
 }
 
 func (e *Engine) syncSingleDevicePorts(id int64) SyncDevicePortsResult {
 	dev, err := e.repo.GetDeviceByID(id)
 	if err != nil {
 		return SyncDevicePortsResult{DeviceID: id, Error: err.Error()}
+	}
+	if dev.MountStatus == model.MountStatusUnmounted {
+		return SyncDevicePortsResult{
+			DeviceID:   dev.ID,
+			DeviceName: dev.Name,
+			Error:      "设备已下架，跳过端口同步",
+		}
 	}
 	res := SyncDevicePortsResult{
 		DeviceID:   dev.ID,
@@ -735,25 +786,37 @@ func (e *Engine) syncSingleDevicePorts(id int64) SyncDevicePortsResult {
 	}
 	cred, bmcPass, sshSecret, spBSSHSecret, _ := e.repo.GetDecryptedDeviceCredentialFull(dev.ID)
 	var ports []model.DevicePort
+	var bonds []model.DeviceBondGroup
+	var bondsCollected bool
+	var sviIPs []model.SVIIP
+	var sviCollected bool
 	var errs []string
 
-	// 0. 交换机通过 SSH/Telnet 自动探测物理网口（支持盛科 / 华三 / 博科）
+	// 0. 交换机通过 SSH/Telnet 自动探测物理网口、聚合组与 SVI IP（支持盛科 / 华三 / 迪普 / 博科）
 	if dev.Type == model.DeviceTypeSwitch {
-		swPorts, src, swErr := probeSwitchPorts(dev, cred, sshSecret)
+		swRes, swErr := probeSwitchPorts(dev, cred, sshSecret)
 		if swErr != nil {
 			errs = append(errs, swErr.Error())
 		} else {
+			swPorts := swRes.Ports
+			swBonds := swRes.Bonds
 			if existing, lErr := e.repo.ListPortsByDevice(dev.ID); lErr == nil && len(existing) > 0 {
-				swPorts = alignSwitchPortsToExisting(swPorts, existing)
+				swPorts, swBonds = alignSwitchPortsAndBonds(swPorts, swBonds, existing)
 			}
 			ports = swPorts
-			res.Source = src
+			bonds = swBonds
+			bondsCollected = swRes.HasBondScan
+			sviIPs = swRes.SVIIPs
+			sviCollected = swRes.HasSVIScan
+			res.Source = swRes.Source
 		}
 	}
 
-	// 1. 主机/存储优先通过 OS SSH 读取物理 NIC MAC 与速率（存储同时支持 SP-A 与 SP-B 双控抓取）
+	// 1. 主机/存储优先通过 OS SSH 读取物理 NIC、Bond 聚合组与 IPv4（存储同时支持 SP-A 与 SP-B 双控抓取）
 	if dev.Type != model.DeviceTypeSwitch && cred != nil && cred.TerminalProtocol != "telnet" {
 		var portsA, portsB []model.DevicePort
+		var bondsA, bondsB []model.DeviceBondGroup
+		sshOK := false
 		if strings.TrimSpace(dev.MgmtIP) != "" && (cred.SSHUser != "" || sshSecret != "") {
 			portA, userA, authA, secA := cred.ResolveSSHCreds("sp1", sshSecret, "")
 			clientA, dialErr := dialSSHClient(dev.MgmtIP, portA, userA, authA, secA, 5*time.Second)
@@ -764,9 +827,11 @@ func (e *Engine) syncSingleDevicePorts(id int64) SyncDevicePortsResult {
 				}
 				errs = append(errs, prefix+": "+dialErr.Error())
 			} else {
-				portsA = readSSHPorts(clientA)
+				portsA, bondsA = readSSHPortsAndBonds(clientA)
 				clientA.Close()
-				if len(portsA) == 0 {
+				if len(portsA) > 0 {
+					sshOK = true
+				} else {
 					errs = append(errs, "SP-1 SSH 已登录但未读取到带驱动的物理网卡")
 				}
 			}
@@ -781,18 +846,21 @@ func (e *Engine) syncSingleDevicePorts(id int64) SyncDevicePortsResult {
 				if dialErrB != nil {
 					errs = append(errs, "SP-2 SSH: "+dialErrB.Error())
 				} else {
-					portsB = readSSHPorts(clientB)
+					portsB, bondsB = readSSHPortsAndBonds(clientB)
 					clientB.Close()
-					if len(portsB) == 0 {
+					if len(portsB) > 0 {
+						sshOK = true
+					} else {
 						errs = append(errs, "SP-2 SSH 已登录但未读取到带驱动的物理网卡")
 					}
 				}
 			}
 		}
 
-		ports = mergeDualSPPorts(portsA, portsB)
+		ports, bonds = mergeDualSPPortsAndBonds(portsA, portsB, bondsA, bondsB)
 		if len(ports) > 0 {
 			res.Source = "ssh"
+			bondsCollected = sshOK
 		}
 	}
 
@@ -814,8 +882,18 @@ func (e *Engine) syncSingleDevicePorts(id int64) SyncDevicePortsResult {
 			res.Synced = n
 		}
 	}
+	if bondsCollected {
+		if bErr := e.repo.UpsertDeviceBonds(dev.ID, bonds); bErr != nil {
+			errs = append(errs, fmt.Sprintf("聚合组入库失败: %v", bErr))
+		}
+	}
+	if sviCollected {
+		if sErr := e.repo.UpdateDeviceSVIIPs(dev.ID, sviIPs); sErr != nil {
+			errs = append(errs, fmt.Sprintf("SVI IP 入库失败: %v", sErr))
+		}
+	}
 
-	// 3. 对服务器尝试同步带外 BMC 口 MAC（Managers/EthernetInterfaces）
+	// 3. 对服务器尝试同步带外 BMC 口 MAC 与 IP（Managers/EthernetInterfaces）
 	if dev.Type == model.DeviceTypeServer && dev.BmcIP != "" && cred != nil && cred.BmcUser != "" && bmcPass != "" {
 		bPort := cred.BmcPort
 		if bPort <= 0 {
@@ -829,8 +907,8 @@ func (e *Engine) syncSingleDevicePorts(id int64) SyncDevicePortsResult {
 		}
 		baseURL := "https://" + net.JoinHostPort(strings.TrimSpace(dev.BmcIP), strconv.Itoa(bPort)) + "/redfish/v1"
 		bmcInfo := readRedfishBMCMAC(client, baseURL, dev.BmcIP, cred.BmcUser, bmcPass)
-		if bmcInfo.Mac != "" {
-			if _, bmErr := e.repo.BackfillDeviceBMCMAC(dev.ID, bmcInfo.Mac, bmcInfo.SpeedMbps, bmcInfo.LinkStatus); bmErr == nil {
+		if bmcInfo.Mac != "" || len(bmcInfo.IPAddresses) > 0 {
+			if _, bmErr := e.repo.BackfillDeviceBMCPort(dev.ID, bmcInfo.Mac, bmcInfo.SpeedMbps, bmcInfo.LinkStatus, bmcInfo.IPAddresses); bmErr == nil {
 				res.BMCSynced = true
 				res.BMCMAC = bmcInfo.Mac
 				if res.Source == "" {

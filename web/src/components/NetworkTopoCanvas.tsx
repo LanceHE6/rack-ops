@@ -24,10 +24,16 @@ import type {
   ComputedLinkGeometry,
   LayoutNodeBox,
   LayoutZoneBox,
+  NetworkTopologyLink,
   TopologyLayoutResult,
   TopologyThemeTokens,
 } from '../types/networkTopology';
 import { getLinkColor, getTopologyThemeTokens } from '../utils/networkTopoExport';
+import {
+  buildCanvasLinkBondIndex,
+  formatCanvasEdgeLabel,
+  getRelatedCanvasLinkIds,
+} from '../utils/networkTopoGraph';
 import { NetworkDeviceIcon } from './NetworkDeviceIcon';
 
 export interface FocusNodeRequest {
@@ -38,6 +44,7 @@ export interface FocusNodeRequest {
 interface Props {
   layout: TopologyLayoutResult;
   linkGeometries: ComputedLinkGeometry[];
+  bundledLinksByRepId?: Map<number, NetworkTopologyLink[]>;
   showLinkLabels: boolean;
   selectedNodeKey: string | null;
   selectedLinkId: number | null;
@@ -67,6 +74,9 @@ interface RackZoneNodeData extends Record<string, unknown> {
 
 interface TopoEdgeData extends Record<string, unknown> {
   geom: ComputedLinkGeometry;
+  displayLabel: string;
+  isBundle: boolean;
+  isBondLinked: boolean;
   tokens: TopologyThemeTokens;
   isSelected: boolean;
   isHighlighted: boolean;
@@ -75,7 +85,8 @@ interface TopoEdgeData extends Record<string, unknown> {
   dimmed: boolean;
   showLabel: boolean;
   onSelectLink: (linkId: number) => void;
-  onHoverLink: (linkId: number | null) => void;
+  onHoverEnter: (linkId: number) => void;
+  onHoverLeave: (linkId: number) => void;
 }
 
 function getStatusDotColor(box: LayoutNodeBox, tokens: TopologyThemeTokens): string {
@@ -211,6 +222,9 @@ const TopoCustomEdge = memo(function TopoCustomEdge({ data }: EdgeProps<Edge<Top
   if (!data) return null;
   const {
     geom,
+    displayLabel,
+    isBundle,
+    isBondLinked,
     tokens,
     isSelected,
     isHighlighted,
@@ -219,24 +233,32 @@ const TopoCustomEdge = memo(function TopoCustomEdge({ data }: EdgeProps<Edge<Top
     dimmed,
     showLabel,
     onSelectLink,
-    onHoverLink,
+    onHoverEnter,
+    onHoverLeave,
   } = data;
 
   const l = geom.link;
-  const active = isSelected || isHighlighted || isHovered;
-  const strokeColor = isSelected ? tokens.selectionHighlight : getLinkColor(l, tokens);
-  const strokeWidth = active ? geom.strokeWidth + 1.2 : geom.strokeWidth;
+  const active = isSelected || isHighlighted || isHovered || isBondLinked;
+  const strokeColor = isSelected
+    ? tokens.selectionHighlight
+    : isBondLinked && l.status !== 'fault'
+      ? tokens.selectionHighlight
+      : getLinkColor(l, tokens);
+  const baseStrokeWidth = isBundle ? geom.strokeWidth + 1.4 : geom.strokeWidth;
+  const strokeWidth = active ? baseStrokeWidth + 1.2 : baseStrokeWidth;
   const opacity = dimmed ? 0.14 : active ? 1 : 0.86;
 
   return (
     <>
       <g
         data-link-id={l.id}
+        data-bundle={isBundle ? 'true' : undefined}
+        data-bond-linked={isBondLinked ? 'true' : undefined}
         data-testid={`topo-link-${l.id}`}
         style={{ opacity, transition: 'opacity 160ms ease' }}
         className="cursor-pointer"
-        onMouseEnter={() => onHoverLink(l.id)}
-        onMouseLeave={() => onHoverLink(null)}
+        onMouseEnter={() => onHoverEnter(l.id)}
+        onMouseLeave={() => onHoverLeave(l.id)}
         onClick={(e) => {
           e.stopPropagation();
           onSelectLink(l.id);
@@ -247,7 +269,7 @@ const TopoCustomEdge = memo(function TopoCustomEdge({ data }: EdgeProps<Edge<Top
             d={geom.pathD}
             fill="none"
             stroke={tokens.pathHighlight}
-            strokeWidth={geom.strokeWidth + 5}
+            strokeWidth={baseStrokeWidth + 5}
             strokeOpacity={0.26}
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -275,20 +297,23 @@ const TopoCustomEdge = memo(function TopoCustomEdge({ data }: EdgeProps<Edge<Top
         />
       </g>
 
-      {showLabel && geom.labelText && (
+      {showLabel && displayLabel && (
         <EdgeLabelRenderer>
           <div
             style={{
               position: 'absolute',
               transform: `translate(-50%, -50%) translate(${geom.labelPoint.x.toFixed(1)}px, ${geom.labelPoint.y.toFixed(1)}px)`,
               backgroundColor: tokens.labelBg,
-              borderColor: isSelected || isHovered ? tokens.selectionHighlight : tokens.labelBorder,
+              borderColor:
+                isSelected || isHovered || isBondLinked
+                  ? tokens.selectionHighlight
+                  : tokens.labelBorder,
               color: tokens.labelText,
               zIndex: active ? 40 : 10,
             }}
-            className="pointer-events-none px-2 py-0.5 rounded-full border text-[10px] font-mono font-semibold shadow-sm whitespace-nowrap"
+            className="pointer-events-none px-2 py-0.5 rounded-full border text-[10px] font-mono font-semibold whitespace-nowrap"
           >
-            {geom.labelText}
+            {displayLabel}
           </div>
         </EdgeLabelRenderer>
       )}
@@ -311,6 +336,7 @@ const EDGE_TYPES = {
 function NetworkTopoCanvasInner({
   layout,
   linkGeometries,
+  bundledLinksByRepId,
   showLinkLabels,
   selectedNodeKey,
   selectedLinkId,
@@ -336,6 +362,37 @@ function NetworkTopoCanvasInner({
 
   const hlNodes = highlightedNodeKeys ?? EMPTY_STRING_SET;
   const hlLinks = highlightedLinkIds ?? EMPTY_NUMBER_SET;
+
+  const canvasBondIndex = useMemo(
+    () =>
+      buildCanvasLinkBondIndex(
+        linkGeometries.map((g) => g.link),
+        bundledLinksByRepId,
+      ),
+    [linkGeometries, bundledLinksByRepId],
+  );
+
+  const hoveredBondLinkIds = useMemo(() => {
+    if (hoveredLinkId === null) return EMPTY_NUMBER_SET;
+    return getRelatedCanvasLinkIds(hoveredLinkId, canvasBondIndex);
+  }, [hoveredLinkId, canvasBondIndex]);
+
+  const selectedBondLinkIds = useMemo(() => {
+    if (selectedLinkId === null) return EMPTY_NUMBER_SET;
+    return getRelatedCanvasLinkIds(selectedLinkId, canvasBondIndex);
+  }, [selectedLinkId, canvasBondIndex]);
+
+  const hoveredBondNodeKeys = useMemo(() => {
+    if (hoveredBondLinkIds.size <= 1) return EMPTY_STRING_SET;
+    const keys = new Set<string>();
+    for (const geom of linkGeometries) {
+      if (hoveredBondLinkIds.has(geom.link.id)) {
+        keys.add(geom.link.source_key);
+        keys.add(geom.link.target_key);
+      }
+    }
+    return keys;
+  }, [hoveredBondLinkIds, linkGeometries]);
 
   // 限制平移边界在拓扑包围盒四周合理余量内，防止画布无限滑动与漂移
   const translateExtent = useMemo<[[number, number], [number, number]]>(() => {
@@ -363,7 +420,7 @@ function NetworkTopoCanvasInner({
     const deviceNodes: Node<DeviceNodeData>[] = layout.nodes.map((box) => {
       const k = box.key;
       const isSelected = selectedNodeKey === k;
-      const isHovered = hoveredNodeKey === k;
+      const isHovered = hoveredNodeKey === k || hoveredBondNodeKeys.has(k);
       const isHighlighted = hlNodes.has(k) || isSelected;
       // 仅在主动点击链路 / 路径追踪 / 搜索高亮时虚化其他节点，悬浮常态不虚化
       const dimmed = dimUnrelated && !isHighlighted;
@@ -394,6 +451,7 @@ function NetworkTopoCanvasInner({
     theme,
     selectedNodeKey,
     hoveredNodeKey,
+    hoveredBondNodeKeys,
     hlNodes,
     dimUnrelated,
   ]);
@@ -405,15 +463,32 @@ function NetworkTopoCanvasInner({
     [onSelectLink],
   );
 
+  const handleEdgeHoverEnter = useCallback((linkId: number) => {
+    setHoveredLinkId(linkId);
+  }, []);
+
+  const handleEdgeHoverLeave = useCallback((linkId: number) => {
+    setHoveredLinkId((prev) => (prev === linkId ? null : prev));
+  }, []);
+
   const rfEdges = useMemo<Edge<TopoEdgeData>[]>(() => {
     return linkGeometries.map((geom) => {
       const l = geom.link;
+      const bundleMembers = bundledLinksByRepId?.get(l.id);
+      const isBundle = Boolean(bundleMembers && bundleMembers.length >= 2);
       const isSelected = selectedLinkId === l.id;
-      const isHovered = hoveredLinkId === l.id;
-      const isHighlighted = hlLinks.has(l.id) || isSelected;
+      const isHovered = hoveredLinkId === l.id || hoveredBondLinkIds.has(l.id);
+      const isBondLinked =
+        (hoveredBondLinkIds.size > 1 && hoveredBondLinkIds.has(l.id)) ||
+        (selectedBondLinkIds.size > 1 && selectedBondLinkIds.has(l.id));
+      const isHighlighted = hlLinks.has(l.id) || isSelected || selectedBondLinkIds.has(l.id);
       // 仅在点击选中链路 / 路径追踪 / 搜索高亮时虚化其他连线，光标悬浮不虚化
       const dimmed = dimUnrelated && !isHighlighted && !isHovered;
-      const isPathAnimated = (dimUnrelated && hlLinks.has(l.id)) || isSelected;
+      const isPathAnimated =
+        (dimUnrelated && isHighlighted) ||
+        isSelected ||
+        (selectedBondLinkIds.size > 1 && selectedBondLinkIds.has(l.id));
+      const displayLabel = formatCanvasEdgeLabel(l, bundleMembers, geom.labelText);
       const showLabel = isHighlighted || isHovered || (showLinkLabels && !geom.labelOccluded);
 
       return {
@@ -421,9 +496,12 @@ function NetworkTopoCanvasInner({
         source: l.source_key,
         target: l.target_key,
         type: 'topoEdge',
-        zIndex: isHighlighted || isHovered ? 15 : 1,
+        zIndex: isHighlighted ? 15 : 1,
         data: {
           geom,
+          displayLabel,
+          isBundle,
+          isBondLinked,
           tokens,
           isSelected,
           isHighlighted,
@@ -432,19 +510,25 @@ function NetworkTopoCanvasInner({
           dimmed,
           showLabel,
           onSelectLink: handleEdgeSelect,
-          onHoverLink: setHoveredLinkId,
+          onHoverEnter: handleEdgeHoverEnter,
+          onHoverLeave: handleEdgeHoverLeave,
         },
       };
     });
   }, [
     linkGeometries,
+    bundledLinksByRepId,
     tokens,
     selectedLinkId,
     hoveredLinkId,
+    hoveredBondLinkIds,
+    selectedBondLinkIds,
     hlLinks,
     dimUnrelated,
     showLinkLabels,
     handleEdgeSelect,
+    handleEdgeHoverEnter,
+    handleEdgeHoverLeave,
   ]);
 
   const runFitView = useCallback(() => {

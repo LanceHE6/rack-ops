@@ -58,6 +58,8 @@ const ACTION_LABELS: Record<string, string> = {
   device_create: '创建设备',
   device_update: '更新设备',
   device_move: '迁移设备',
+  device_unmount: '设备下架',
+  device_mount: '设备重新上架',
   device_delete: '删除设备',
   tag_create: '创建标签',
   tag_update: '更新标签',

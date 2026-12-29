@@ -1,5 +1,5 @@
 import type { Theme } from '../theme';
-import type { DeviceType } from './index';
+import type { DeviceType, PortBondBrief, PortIPAddress } from './index';
 
 export type NetworkTopologyNodeKind = 'device' | 'external';
 
@@ -67,11 +67,15 @@ export interface NetworkTopologyLink {
   a_port_kind: string;
   a_port_speed_mbps: number;
   a_port_media: string;
+  a_port_ips?: PortIPAddress[];
+  a_bond_group?: PortBondBrief | null;
   b_port_id?: number | null;
   b_port_name: string;
   b_port_kind: string;
   b_port_speed_mbps: number;
   b_port_media: string;
+  b_port_ips?: PortIPAddress[];
+  b_bond_group?: PortBondBrief | null;
   b_external: string;
   cable_kind: string;
   cable_label: string;

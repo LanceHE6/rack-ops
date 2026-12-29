@@ -510,11 +510,36 @@ func parseBrocadeSwitchShow(out, source string) []model.DevicePort {
 	return ports
 }
 
+// switchProbeResult 交换机端口、聚合组与三层 SVI IP 的只读探测结果
+type switchProbeResult struct {
+	Ports       []model.DevicePort
+	Bonds       []model.DeviceBondGroup
+	SVIIPs      []model.SVIIP
+	Source      string
+	HasBondScan bool
+	HasSVIScan  bool
+}
+
+// computeSwitchScanFlags 仅当对应只读命令返回了有效非错误回显时才允许覆盖库内既有聚合组 / SVI IP，
+// 防止命令不支持、报错或空回显误清历史记录。
+func computeSwitchScanFlags(brand, aggOut, ipOut string) (hasBondScan, hasSVIScan bool) {
+	if brand == "brocade" {
+		return false, false
+	}
+	return !isCLIErrorOutput(aggOut), !isCLIErrorOutput(ipOut)
+}
+
 // alignSwitchPortsToExisting 若交换机库里已存在按 eth-0-N 建好的端口（例如历史手工录入且已有连线），
 // 将新探测到的端口（如华三 25GE1/0/1、XGE1/0/1）按尾号映射到已有端口名，原地更新状态与速率而不产生两套重复端口。
 func alignSwitchPortsToExisting(probed []model.DevicePort, existing []model.DevicePort) []model.DevicePort {
+	ports, _ := alignSwitchPortsAndBonds(probed, nil, existing)
+	return ports
+}
+
+// alignSwitchPortsAndBonds 按已有端口名对齐探测端口，并对聚合组成员端口名应用同一映射。
+func alignSwitchPortsAndBonds(probed []model.DevicePort, bonds []model.DeviceBondGroup, existing []model.DevicePort) ([]model.DevicePort, []model.DeviceBondGroup) {
 	if len(probed) == 0 || len(existing) == 0 {
-		return probed
+		return probed, bonds
 	}
 	existingExact := make(map[string]bool, len(existing))
 	ethByNum := make(map[int]string)
@@ -527,13 +552,15 @@ func alignSwitchPortsToExisting(probed []model.DevicePort, existing []model.Devi
 		}
 	}
 	if len(ethByNum) == 0 {
-		return probed
+		return probed, bonds
 	}
 
+	nameMap := make(map[string]string, len(probed))
 	out := make([]model.DevicePort, 0, len(probed))
 	seen := make(map[string]bool, len(probed))
 	for _, p := range probed {
-		if !existingExact[p.Name] {
+		origName := p.Name
+		if !strings.EqualFold(p.Name, "MGMT") && !existingExact[p.Name] {
 			if m := trailingDigitsRe.FindStringSubmatch(p.Name); len(m) == 2 {
 				if n, err := strconv.Atoi(m[1]); err == nil {
 					if mapped, ok := ethByNum[n]; ok {
@@ -543,6 +570,7 @@ func alignSwitchPortsToExisting(probed []model.DevicePort, existing []model.Devi
 				}
 			}
 		}
+		nameMap[strings.ToLower(origName)] = p.Name
 		if seen[p.Name] {
 			continue
 		}
@@ -550,16 +578,53 @@ func alignSwitchPortsToExisting(probed []model.DevicePort, existing []model.Devi
 		out = append(out, p)
 	}
 	sortPortsByTrailingIndex(out)
-	return out
+
+	if len(bonds) == 0 {
+		return out, bonds
+	}
+	alignedBonds := make([]model.DeviceBondGroup, len(bonds))
+	for i, b := range bonds {
+		aligned := b
+		if len(b.Members) > 0 {
+			remapped := make([]string, 0, len(b.Members))
+			memSeen := make(map[string]bool, len(b.Members))
+			for _, m := range b.Members {
+				target := m
+				if mapped, ok := nameMap[strings.ToLower(strings.TrimSpace(m))]; ok && mapped != "" {
+					target = mapped
+				} else if !existingExact[m] {
+					if dm := trailingDigitsRe.FindStringSubmatch(m); len(dm) == 2 {
+						if n, err := strconv.Atoi(dm[1]); err == nil {
+							if mapped, ok := ethByNum[n]; ok {
+								target = mapped
+							}
+						}
+					}
+				}
+				if !memSeen[target] {
+					memSeen[target] = true
+					remapped = append(remapped, target)
+				}
+			}
+			aligned.Members = remapped
+		}
+		if b.ActiveSlave != "" {
+			if mapped, ok := nameMap[strings.ToLower(strings.TrimSpace(b.ActiveSlave))]; ok && mapped != "" {
+				aligned.ActiveSlave = mapped
+			}
+		}
+		alignedBonds[i] = aligned
+	}
+	return out, alignedBonds
 }
 
-// probeSwitchPorts 通过 SSH/Telnet 登录交换机只读抓取物理端口清单（支持盛科 / 华三 / 博科）
-func probeSwitchPorts(dev *model.Device, cred *model.DeviceCredential, secret string) ([]model.DevicePort, string, error) {
+// probeSwitchPorts 通过 SSH/Telnet 登录交换机只读抓取物理端口清单、聚合组与 IP（支持盛科 / 华三 / 迪普 / 博科）
+func probeSwitchPorts(dev *model.Device, cred *model.DeviceCredential, secret string) (*switchProbeResult, error) {
 	if strings.TrimSpace(dev.MgmtIP) == "" {
-		return nil, "", fmt.Errorf("交换机未配置管理 IP")
+		return nil, fmt.Errorf("交换机未配置管理 IP")
 	}
 	if cred == nil {
-		return nil, "", fmt.Errorf("交换机未配置 SSH/Telnet 凭据")
+		return nil, fmt.Errorf("交换机未配置 SSH/Telnet 凭据")
 	}
 
 	brand := detectSwitchBrand(dev)
@@ -572,6 +637,9 @@ func probeSwitchPorts(dev *model.Device, cred *model.DeviceCredential, secret st
 			"screen-length disable",
 			"display interface brief",
 			mgmtCmd,
+			"display link-aggregation verbose",
+			"display m-lag summary",
+			"display ip interface brief",
 		}
 	case "dptech":
 		mgmtCmd = "show interface meth0_0"
@@ -579,6 +647,9 @@ func probeSwitchPorts(dev *model.Device, cred *model.DeviceCredential, secret st
 			"terminal line 0",
 			"show interface status",
 			mgmtCmd,
+			"show link-aggregation",
+			"show m-lag",
+			"show ip interface brief",
 		}
 	case "brocade":
 		mgmtCmd = "ifconfig eth0"
@@ -592,6 +663,9 @@ func probeSwitchPorts(dev *model.Device, cred *model.DeviceCredential, secret st
 			"terminal length 0",
 			"show interface status",
 			mgmtCmd,
+			"show channel-group summary",
+			"show mlag summary",
+			"show ip interface brief",
 		}
 	}
 
@@ -614,19 +688,35 @@ func probeSwitchPorts(dev *model.Device, cred *model.DeviceCredential, secret st
 		outputs, err = runTelnetSwitchCommands(dev.MgmtIP, port, cred.SSHUser, secret, cmds)
 	}
 	if err != nil {
-		return nil, source, fmt.Errorf("%s 探测失败: %w", strings.ToUpper(source), err)
+		return nil, fmt.Errorf("%s 探测失败: %w", strings.ToUpper(source), err)
 	}
 
 	var ports []model.DevicePort
+	var bonds []model.DeviceBondGroup
+	var ifaceIPs map[string][]model.PortIPAddress
+	var sviIPs []model.SVIIP
+	var aggOut, ipOut string
 	switch brand {
 	case "h3c":
+		aggOut = outputs["display link-aggregation verbose"]
+		ipOut = outputs["display ip interface brief"]
 		ports = parseH3CInterfaceBrief(outputs["display interface brief"], source)
+		bonds = parseH3CBondsAndMLAG(aggOut, outputs["display m-lag summary"], source)
+		ifaceIPs, sviIPs = parseH3CIPBrief(ipOut)
 	case "dptech":
+		aggOut = outputs["show link-aggregation"]
+		ipOut = outputs["show ip interface brief"]
 		ports = parseDPtechInterfaceStatus(outputs["show interface status"], source)
+		bonds = parseDPtechBondsAndMLAG(aggOut, outputs["show m-lag"], source)
+		ifaceIPs, sviIPs = parseDPtechIPBrief(ipOut)
 	case "brocade":
 		ports = parseBrocadeSwitchShow(outputs["switchshow"], source)
 	default:
+		aggOut = outputs["show channel-group summary"]
+		ipOut = outputs["show ip interface brief"]
 		ports = parseCentecInterfaceStatus(outputs["show interface status"], source)
+		bonds = parseCentecBondsAndMLAG(aggOut, outputs["show mlag summary"], source)
+		ifaceIPs, sviIPs = parseCentecIPBrief(ipOut)
 	}
 
 	if len(ports) == 0 {
@@ -637,25 +727,41 @@ func probeSwitchPorts(dev *model.Device, cred *model.DeviceCredential, secret st
 			}
 			log.Printf("[SwitchPorts] %s (%s/%s) cmd=%q 未解析到端口，回显片段: %q", dev.Name, dev.MgmtIP, brand, k, snippet)
 		}
-		return nil, source, fmt.Errorf("已登录交换机（%s），但未解析到物理网口", brand)
+		return nil, fmt.Errorf("已登录交换机（%s），但未解析到物理网口", brand)
 	}
 
-	// 采集交换机 MGMT 带外管理口 MAC（优先 CLI 管理口回显，兜底查本机 /proc/net/arp），回填已有 MGMT 端口
+	// 采集交换机 MGMT 带外管理口 MAC 与 IP（优先 CLI 管理口回显，兜底查本机 /proc/net/arp），回填已有 MGMT 端口
 	mgmtMAC := parseSwitchMgmtMAC(outputs[mgmtCmd])
 	if mgmtMAC == "" {
 		mgmtMAC = lookupLocalARPMAC(dev.MgmtIP)
 	}
-	if mgmtMAC != "" {
+	var mgmtIPs []model.PortIPAddress
+	if ifaceIPs != nil {
+		mgmtIPs = ifaceIPs["MGMT"]
+	}
+	if mgmtMAC != "" || len(mgmtIPs) > 0 {
 		ports = append(ports, model.DevicePort{
-			Name:       "MGMT",
-			Kind:       model.PortKindRJ45,
-			SpeedMbps:  1000,
-			Media:      model.PortMediaCopper,
-			Source:     source,
-			Adapter:    "MGMT",
-			Mac:        mgmtMAC,
-			LinkStatus: "up",
+			Name:        "MGMT",
+			Kind:        model.PortKindRJ45,
+			SpeedMbps:   1000,
+			Media:       model.PortMediaCopper,
+			Source:      source,
+			Adapter:     "MGMT",
+			Mac:         mgmtMAC,
+			LinkStatus:  "up",
+			IPAddresses: dedupSortPortIPs(mgmtIPs),
 		})
 	}
-	return ports, source, nil
+
+	ports, bonds = applySwitchBondsAndIPs(ports, bonds, ifaceIPs)
+	hasBondScan, hasSVIScan := computeSwitchScanFlags(brand, aggOut, ipOut)
+
+	return &switchProbeResult{
+		Ports:       ports,
+		Bonds:       bonds,
+		SVIIPs:      sviIPs,
+		Source:      source,
+		HasBondScan: hasBondScan,
+		HasSVIScan:  hasSVIScan,
+	}, nil
 }

@@ -11,8 +11,10 @@ import {
   Thermometer,
   ChevronRight,
   Trash2,
+  Zap,
 } from 'lucide-react';
 import { RoomRow, Rack, Device, Role } from '../types';
+import { formatPowerWatts, sumRoomPower } from '../utils/power';
 import { api } from '../api/client';
 import { ConfirmDialog } from './ConfirmDialog';
 
@@ -176,9 +178,26 @@ function RackElevationCard({
             )}
           </div>
         </div>
-        <div className="flex items-center justify-between mt-0.5">
-          <span className="text-[11px] text-slate-400 truncate">{rack.name}</span>
-          <span className="text-[10px] font-mono text-slate-500">{used}/{totalU}U</span>
+        <div className="flex items-center justify-between gap-2 mt-0.5">
+          <span className="text-[11px] text-slate-400 truncate min-w-0">{rack.name}</span>
+          <div className="flex items-center gap-2 shrink-0 font-mono text-[10px]">
+            <span
+              className={`inline-flex items-center gap-0.5 ${
+                rack.power_device_count && rack.power_device_count > 0
+                  ? 'text-sky-300'
+                  : 'text-slate-500'
+              }`}
+              title={
+                rack.power_device_count && rack.power_device_count > 0
+                  ? `已统计 ${rack.power_device_count} 台设备功耗`
+                  : '暂无功耗数据'
+              }
+            >
+              <Zap className="w-2.5 h-2.5 shrink-0" />
+              {formatPowerWatts(rack.total_power_watts)}
+            </span>
+            <span className="text-slate-500">{used}/{totalU}U</span>
+          </div>
         </div>
       </div>
 
@@ -230,6 +249,7 @@ export function RowView({ row, userRole, canEditTopology, highlightRackId, onBac
     (a, b) => a.rel_x - b.rel_x || a.rel_y - b.rel_y || a.col_index - b.col_index || a.id - b.id
   );
   const allDevices = racks.flatMap((r) => r.devices || []);
+  const rowPower = sumRoomPower([row]);
   const alerts = allDevices.filter(
     (d) => d.telemetry?.health_status === 'critical' || d.telemetry?.health_status === 'warning'
   ).length;
@@ -284,6 +304,19 @@ export function RowView({ row, userRole, canEditTopology, highlightRackId, onBac
         <div className="flex items-center gap-3">
           <span className="text-xs text-slate-400">{racks.length} 个机柜</span>
           <span className="text-xs text-slate-400">{allDevices.length} 台设备</span>
+          <span
+            className="inline-flex items-center gap-1 text-xs text-slate-400"
+            title={
+              rowPower.deviceCount > 0
+                ? `已统计 ${rowPower.deviceCount} 台在架设备`
+                : '暂无设备功耗数据'
+            }
+          >
+            <Zap className="w-3.5 h-3.5 text-slate-500" />
+            <span>
+              总功耗 <span className="font-mono">{formatPowerWatts(rowPower.totalWatts)}</span>
+            </span>
+          </span>
           {alerts > 0 && (
             <span className="text-xs font-medium text-amber-400">{alerts} 条告警</span>
           )}

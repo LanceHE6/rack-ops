@@ -920,12 +920,22 @@ func parseCentecMacTable(out string) []MacTableEntry {
 
 // ---- Matching Logic ----
 
+var poPortChannelRe = regexp.MustCompile(`(?i)^po\d+`)
+
 func isSkippedMgmtOrVirtualPort(name, slot string) bool {
 	if strings.EqualFold(slot, "MGMT") || strings.EqualFold(slot, "BMC") {
 		return true
 	}
 	low := strings.ToLower(strings.TrimSpace(name))
-	for _, prefix := range []string{"mge", "meth", "mgmt", "vlan", "null", "loop", "bridge-aggregation", "agg", "po", "smart-link", "cpu"} {
+	if poPortChannelRe.MatchString(low) {
+		return true
+	}
+	for _, prefix := range []string{
+		"mge", "meth", "mgmt", "vlan", "null", "loop",
+		"bagg", "ragg", "bond", "eth-trunk",
+		"bridge-aggregation", "route-aggregation", "port-channel", "agg",
+		"smart-link", "cpu",
+	} {
 		if strings.HasPrefix(low, prefix) {
 			return true
 		}

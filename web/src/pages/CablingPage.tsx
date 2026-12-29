@@ -21,7 +21,13 @@ import {
 import { ResizableTable } from '../components/ResizableTable';
 import { ArrowLeft, Cable, Download, RefreshCw, ExternalLink, Wand2, Edit, Unplug, Box } from 'lucide-react';
 import { api } from '../api/client';
-import { CablingLinkRow, Role, User } from '../types';
+import { CablingLinkRow, PortBondBrief, PortIPAddress, Role, User } from '../types';
+import {
+  formatBondStatusLabel,
+  formatBondSummary,
+  formatPortIP,
+  formatPortIPSourceLabel,
+} from '../utils/bond';
 import { hasPermission } from '../utils/permissions';
 import { AutoDiscoverLinksModal } from '../components/AutoDiscoverLinksModal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
@@ -77,6 +83,71 @@ const STATUS_TEXT: Record<string, string> = {
   reserved: '预留',
   fault: '故障',
 };
+
+function bondStatusDotClass(status?: string): string {
+  switch ((status || '').trim().toLowerCase()) {
+    case 'up':
+      return 'bg-emerald-400';
+    case 'degraded':
+      return 'bg-amber-400';
+    case 'down':
+      return 'bg-red-400';
+    default:
+      return 'bg-slate-500';
+  }
+}
+
+function renderEndpointExtras(bond?: PortBondBrief | null, ips?: PortIPAddress[]) {
+  const bondSummary = formatBondSummary(bond);
+  const validIPs = (ips || []).filter((addr) => formatPortIP(addr));
+  if (!bondSummary && validIPs.length === 0) return null;
+
+  const visibleIPs = validIPs.slice(0, 2);
+  const extraCount = validIPs.length - visibleIPs.length;
+
+  const ipTooltipContent = (
+    <div className="space-y-0.5 py-0.5 text-[11px]">
+      {validIPs.map((addr, idx) => {
+        const ipText = formatPortIP(addr);
+        const sourceText = formatPortIPSourceLabel(addr.source);
+        const via = (addr.via || '').trim();
+        return (
+          <div key={`${ipText}-${addr.source}-${via}-${idx}`} className="flex items-center gap-2">
+            <span className="font-mono">{ipText}</span>
+            <span className="text-slate-400">{via ? `${sourceText} ${via}` : sourceText}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  return (
+    <div className="mt-0.5 flex items-center flex-wrap gap-x-2 gap-y-0.5 text-[11px]">
+      {bondSummary && (
+        <Tooltip
+          content={`聚合组 ${bondSummary} / ${formatBondStatusLabel(bond?.link_status)}`}
+          placement="top"
+          className="text-[11px]"
+        >
+          <span className="inline-flex items-center gap-1 font-mono text-indigo-400">
+            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${bondStatusDotClass(bond?.link_status)}`} />
+            <span>{bondSummary}</span>
+          </span>
+        </Tooltip>
+      )}
+      {validIPs.length > 0 && (
+        <Tooltip content={ipTooltipContent} placement="top" className="text-[11px]">
+          <span className="inline-flex items-center flex-wrap gap-x-1.5 gap-y-0.5 font-mono text-cyan-400">
+            {visibleIPs.map((addr, idx) => (
+              <span key={`${formatPortIP(addr)}-${idx}`}>{formatPortIP(addr)}</span>
+            ))}
+            {extraCount > 0 && <span className="text-[10px] text-slate-400">+{extraCount}</span>}
+          </span>
+        </Tooltip>
+      )}
+    </div>
+  );
+}
 
 interface Props {
   role?: Role;
@@ -212,10 +283,18 @@ export function CablingPage({
       l.a_port_name,
       l.a_port_kind,
       KIND_TEXT[l.a_port_kind],
+      l.a_bond_group?.name,
+      l.a_bond_group?.mlag_id,
+      formatBondSummary(l.a_bond_group),
+      ...(l.a_port_ips || []).flatMap((addr) => [addr.ip, formatPortIP(addr), addr.via || '']),
       l.b_device_name,
       l.b_port_name,
       l.b_port_kind,
       l.b_port_kind ? KIND_TEXT[l.b_port_kind] : '',
+      l.b_bond_group?.name,
+      l.b_bond_group?.mlag_id,
+      formatBondSummary(l.b_bond_group),
+      ...(l.b_port_ips || []).flatMap((addr) => [addr.ip, formatPortIP(addr), addr.via || '']),
       l.b_external,
       l.cable_label,
       l.note,
@@ -295,6 +374,10 @@ export function CablingPage({
       '状态',
       '备注',
       '创建时间',
+      '本端聚合组',
+      '本端网口IP',
+      '对端聚合组',
+      '对端网口IP',
     ];
     const rows = filtered.map((l) => [
       l.a_device_name,
@@ -314,6 +397,10 @@ export function CablingPage({
       STATUS_TEXT[l.status] || l.status,
       l.note || '',
       formatDateTime(l.created_at),
+      formatBondSummary(l.a_bond_group),
+      (l.a_port_ips || []).map(formatPortIP).filter(Boolean).join('; '),
+      formatBondSummary(l.b_bond_group),
+      (l.b_port_ips || []).map(formatPortIP).filter(Boolean).join('; '),
     ]);
     const csv = [header, ...rows]
       .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(','))
@@ -353,7 +440,7 @@ export function CablingPage({
           <Input
             size="sm"
             isClearable
-            placeholder="搜索设备 / 端口 / 标签 / 备注"
+            placeholder="搜索设备 / 端口 / 聚合组 / IP / 标签 / 备注"
             value={keyword}
             onValueChange={setKeyword}
             className="w-72 max-w-full"
@@ -506,6 +593,7 @@ export function CablingPage({
                       {KIND_TEXT[l.a_port_kind] || l.a_port_kind || '未知'} {SPEED_TEXT(l.a_port_speed_mbps)}
                     </span>
                   </div>
+                  {renderEndpointExtras(l.a_bond_group, l.a_port_ips)}
                 </TableCell>
                 <TableCell className="px-3 py-2 align-top">
                   {l.b_port_id ? (
@@ -539,6 +627,7 @@ export function CablingPage({
                           {KIND_TEXT[l.b_port_kind] || l.b_port_kind || '未知'} {SPEED_TEXT(l.b_port_speed_mbps)}
                         </span>
                       </div>
+                      {renderEndpointExtras(l.b_bond_group, l.b_port_ips)}
                     </>
                   ) : (
                     <span className="text-amber-300 inline-flex items-center gap-1">
